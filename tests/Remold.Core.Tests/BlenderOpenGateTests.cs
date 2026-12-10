@@ -55,7 +55,7 @@ public sealed class BlenderOpenGateTests
         await vm.OpenInBlenderAsync(new EditRef(install.BlockedPart, editId, "Blocked face"),
             withReferences: false, status);
 
-        Assert.Equal(PartSkinGate.EditRefusal(StreamDump.SkinRefusal.BlendShapes), status.Value);
+        Assert.Equal(PartSkinGate.EditRefusal(StreamDump.SkinRefusal.SkinLayout), status.Value);
         Assert.Equal(revision, session.Revision);
         Assert.Equal(assets, session.Snapshot().ProjectAssets.Count);
         Assert.Empty(Directory.GetFiles(RoundTripsOf(root), "*.gf2session.json", SearchOption.AllDirectories));
@@ -273,7 +273,7 @@ public sealed class BlenderOpenGateTests
         Directory.CreateDirectory(abw);
         long blockedPath = SyntheticBundle.BuildOneSkinnedMesh(
             Path.Combine(abw, blockedHash + ".bundle"), BlockedSlot, Positions, Triangles, Bones,
-            blendShapes: 5);
+            skinWidth: 3);
         long allowedPath = SyntheticBundle.BuildOneSkinnedMesh(
             Path.Combine(abw, allowedHash + ".bundle"), AllowedSlot, Positions, Triangles, Bones);
         var vfs = TestVfs.Create(game.Root,

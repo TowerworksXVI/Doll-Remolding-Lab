@@ -59,12 +59,43 @@ public static class PartTextureResolver
     public static PartTextures Resolve(
         Workbench.SubjectScope scope, BundleReader reader, Func<string, byte[]?> tryDeobfuscate, Outfit outfit, string part, int submeshCount)
     {
+        // groups are taken verbatim from the renderer, empty slots included: order = alignment
+        var byRenderer = RendererResolver.ResolveByRenderer(scope, reader, tryDeobfuscate, outfit, part);
+        return FromRows(byRenderer.Select(mm => new MaterialRow(mm.Material,
+            mm.Maps.Select(m => new BoundMap(m.Slot, m.TextureName, m.BundleHash, m.PathId)).ToList(),
+            mm.Failed)).ToList(), submeshCount);
+    }
+
+    /// <summary>One map a material position binds; a null bundle is a reference that could not be pinned.</summary>
+    private readonly record struct BoundMap(string Slot, string TextureName, string? Bundle, long PathId);
+
+    /// <summary>One renderer material position, in order: empty where the position is, failed where its
+    /// material could not be read.</summary>
+    private readonly record struct MaterialRow(string Material, IReadOnlyList<BoundMap> Maps, bool Failed);
+
+    /// <summary>The same answer for a part no prefab names: a scene's part, whose materials the item's own
+    /// read already holds (<see cref="Workbench.SubjectPart.Materials"/>), in the order its renderer draws
+    /// them. An empty position stays an empty group and a material that could not be read is a failed one,
+    /// exactly as from a prefab. A map that sits outside its bundle's first file is left unpinned (no
+    /// bundle), which every exporter reports by name: the texture exports read a bundle's first file.</summary>
+    public static PartTextures FromMaterials(IReadOnlyList<Workbench.SubjectMaterial> partMaterials,
+        int submeshCount)
+    {
+        var rows = partMaterials.Select(material =>
+            material.IsPlaceholder ? new MaterialRow("", Array.Empty<BoundMap>(), Failed: false)
+            : material.Problem is not null ? new MaterialRow("", Array.Empty<BoundMap>(), Failed: true)
+            : new MaterialRow(material.Name, material.Maps
+                .Select(map => new BoundMap(map.Slot, map.TextureName, map.File == 0 ? map.BundleId : null,
+                    map.PathId))
+                .ToList(), Failed: false)).ToList();
+        return FromRows(rows, submeshCount);
+    }
+
+    private static PartTextures FromRows(IReadOnlyList<MaterialRow> byRenderer, int submeshCount)
+    {
         submeshCount = Math.Max(1, submeshCount);
         var groups = new List<SubmeshMaps>();   // one (base,normal) group per renderer material slot, in submesh order
         var materials = new List<MaterialTextureBindings>();
-
-        // groups are taken verbatim from the renderer, empty slots included: order = alignment
-        var byRenderer = RendererResolver.ResolveByRenderer(scope, reader, tryDeobfuscate, outfit, part);
         // a FAILED slot is a PARTIAL miss even when siblings bind maps; a whole-slot miss stays the
         // caller's separate all-fail report
         bool anyFailed = byRenderer.Any(mm => mm.Failed);
@@ -79,7 +110,7 @@ public static class PartTextureResolver
                 var bindings = new List<BoundTexture>();
                 foreach (var m in mm.Maps)
                 {
-                    var target = new TexTarget(m.TextureName, m.BundleHash, MaterialResolver.IsBaseColor(m.Slot),
+                    var target = new TexTarget(m.TextureName, m.Bundle, MaterialResolver.IsBaseColor(m.Slot),
                         MaterialResolver.IsNormal(m.Slot), "renderer", MaterialResolver.IsRmo(m.Slot), m.PathId,
                         MaterialResolver.IsRamp(m.Slot), MaterialResolver.IsBlend(m.Slot));
                     bindings.Add(new BoundTexture(m.Slot, target));

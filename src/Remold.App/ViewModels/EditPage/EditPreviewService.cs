@@ -45,7 +45,7 @@ internal sealed class EditPreviewService
         string version = _vfs()?.CatalogVersion ?? "unknown";
         // Not cacheable = a game-map sampler the plan expected came back null. That miss may be transient
         // or permanent; the non-caching route is safe for both because storing this render under the
-        // game-identity key would serve the degraded picture to every later textured ask.
+        // mesh's key would serve the degraded picture again to every later ask that misses the same way.
         if (ownMaps || !cacheable)
             return _thumbs.RenderMeshThumb(bytes, recipe.SlotName, samplers, pathId) is { } fresh
                 ? new MeshRender(fresh.Png, fresh.VertexCount) : null;
@@ -61,14 +61,14 @@ internal sealed class EditPreviewService
 
     /// <summary>The game mesh's original vertex count, and nothing else: the cached count where a mesh
     /// thumb already exists, else a decode that neither renders nor writes. The edit preview's
-    /// original-count read takes this — routing it through the rendering path would cache an untextured
-    /// picture under the key the bare part's preview is served from.</summary>
+    /// original-count read takes this: it draws the edit's own geometry, so a render of the game mesh
+    /// here would be a picture nobody shows.</summary>
     internal int? GameMeshVertexCount(RecipePart recipe)
     {
         if (MeshOf(recipe) is not ({ } bundle, var pathId)) return null;
         string version = _vfs()?.CatalogVersion ?? "unknown";
-        if (_thumbs.TryGetCachedMesh(bundle, recipe.SlotName, version, pathId) is { } hit)
-            return hit.VertexCount;
+        if (_thumbs.TryGetCachedVertexCount(bundle, recipe.SlotName, version, pathId) is { } cached)
+            return cached;
         byte[]? bytes;
         try { bytes = _deobfuscate(bundle); }
         catch { bytes = null; }
@@ -95,14 +95,16 @@ internal sealed class EditPreviewService
         return Sampler(path);
     }
 
-    internal string? GameTextureThumb(string bundleId, string textureName)
+    /// <param name="which">The texture's exact identity where the caller holds one, which the thumb is read and
+    /// kept by (<see cref="ThumbnailCache.PathFor"/>).</param>
+    internal string? GameTextureThumb(string bundleId, string textureName, BundleReader.TextureRef which = default)
     {
         if (bundleId.Length == 0 || textureName.Length == 0) return null;
         string version = _vfs()?.CatalogVersion ?? "unknown";
         try
         {
-            return _thumbs.TryGetCachedPath(bundleId, textureName, version)
-                ?? _thumbs.EnsureThumb(_deobfuscate, bundleId, textureName, version);
+            return _thumbs.TryGetCachedPath(bundleId, textureName, version, which)
+                ?? _thumbs.EnsureThumb(_deobfuscate, bundleId, textureName, version, which);
         }
         catch { return null; }
     }
@@ -110,7 +112,7 @@ internal sealed class EditPreviewService
     /// <summary>Resolve a card batch's persistent thumbnails. Every path is checked before any bundle is
     /// opened; remaining requests share one deobfuscation per bundle.</summary>
     internal IReadOnlyList<ThumbnailCache.TextureThumb?> GameTextureThumbs(
-        IReadOnlyList<(string Bundle, string Texture)> requests)
+        IReadOnlyList<(string Bundle, string Texture, BundleReader.TextureRef Which)> requests)
     {
         string version = _vfs()?.CatalogVersion ?? "unknown";
         var result = new ThumbnailCache.TextureThumb?[requests.Count];
@@ -118,7 +120,7 @@ internal sealed class EditPreviewService
         for (int i = 0; i < requests.Count; i++)
         {
             var request = requests[i];
-            result[i] = _thumbs.TryGetCachedTexture(request.Bundle, request.Texture, version);
+            result[i] = _thumbs.TryGetCachedTexture(request.Bundle, request.Texture, version, request.Which);
             if (result[i] is null) missing.Add(i);
         }
         foreach (var group in missing.GroupBy(index => requests[index].Bundle,
@@ -132,7 +134,7 @@ internal sealed class EditPreviewService
             {
                 var request = requests[index];
                 result[index] = _thumbs.EnsureTextureThumb(bytes, request.Bundle,
-                    request.Texture, version);
+                    request.Texture, version, request.Which);
             }
         }
         return result;
@@ -196,6 +198,7 @@ internal sealed class EditPreviewService
             try { return _catalog()?.TierMesh(recipe.MeshAddress, null, 0) ?? (null, default); }
             catch { return (null, default); }
         }
-        return recipe.IsSmrBacked ? (recipe.MeshBundle, recipe.MeshPathId) : (null, default);
+        return recipe.IsSmrBacked
+            ? (recipe.MeshBundle, new MeshSelector(recipe.MeshPathId, null, recipe.MeshFile)) : (null, default);
     }
 }

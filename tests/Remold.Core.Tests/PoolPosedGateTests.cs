@@ -69,16 +69,6 @@ public class PoolPosedGateTests
     }
 
     [Fact]
-    public void The_orphan_refusal_still_answers_first()
-    {
-        // A bone no part TABLES is a foreign-armature diagnosis, and the posed gate must not take that
-        // refusal's place: the remedies are different (re-export the reference vs re-weight onto it).
-        var roster = new[] { Part("body", new uint[] { 10, 40 }, new uint[] { 10 }) };
-        var e = Assert.Throws<InvalidDataException>(() => PoolDerive.Derive(Donor(10, 999), roster));
-        Assert.Contains("that no part of this item has", e.Message);
-    }
-
-    [Fact]
     public void A_roster_that_states_no_weights_is_gated_on_its_tables()
     {
         // The pre-measurement shape: a caller with no weight data leaves the gate reading the table, so
@@ -134,8 +124,7 @@ public class PoolPosedGateTests
     [Fact]
     public void A_held_back_part_of_unknown_bones_is_named_over_any_unposed_bone()
     {
-        // Nothing was read off the part, so nothing rules it out as the one posing the bone — the same
-        // posture the orphan refusal takes over an unknown table.
+        // Nothing was read off the part, so nothing rules it out as the one posing the bone.
         var roster = new[] { Part("body", new uint[] { 10, 40 }, new uint[] { 10 }) };
         var missing = new[] { new PoolDerive.MissingPart("ghost", "bundle 'x' isn't in this install", null) };
 

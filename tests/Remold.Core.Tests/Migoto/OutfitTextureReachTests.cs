@@ -68,11 +68,11 @@ public sealed class OutfitTextureReachTests : IDisposable
         Author(fixture, BaseColor, "skin.png", new Rgba32(10, 20, 30, 255));
         Author(fixture with { Edit = fixture.ClothEdit }, BaseColor, "cloth.png", new Rgba32(200, 20, 30, 255));
 
-        var exception = Assert.Throws<InvalidOperationException>(() => Build(fixture));
+        var exception = Assert.Throws<AuthoredRefusalException>(() => Build(fixture));
 
-        Assert.StartsWith("stock texture 'tex_body_d' is retextured with two different images on VesnaSSR01's ",
+        Assert.Contains("on VesnaSSR01 can't take two different pictures for the original texture 'tex_body_d'",
             exception.Message);
-        Assert.EndsWith("One draw binds one image. Give both changes the same image", exception.Message);
+        Assert.EndsWith("Give both changes the same picture", exception.Message);
     }
 
     [Fact]
@@ -95,12 +95,10 @@ public sealed class OutfitTextureReachTests : IDisposable
         var fixture = Fixture(ClothMap.SameTextureTwoProperties, bodyProperty: "_DetailAlbedo");
         Author(fixture, Property("_DetailAlbedo"), "weave.png", new Rgba32(10, 20, 30, 255));
 
-        var exception = Assert.Throws<InvalidOperationException>(() => Build(fixture));
+        var exception = Assert.Throws<AuthoredRefusalException>(() => Build(fixture));
 
-        Assert.Equal("The original texture 'tex_body_d' is used by Detail color and Detail mask on "
-            + "'c_vesna01_cloth_lod0', so this edit cannot reach Detail color alone at this draw. "
-            + "Leave this picture out, or change the texture for every slot that draws it with a game-wide edit.",
-            exception.Message);
+        Assert.Equal(CoreStrings.BuildMapSharesTexture(CoreStrings.MapDetailColor, "cloth",
+            CoreStrings.MapDetailMask, "tex_body_d"), exception.Message);
     }
 
     // ---- the world: the body (two tiers) and a cloth part (one tier) of one outfit --------------------------

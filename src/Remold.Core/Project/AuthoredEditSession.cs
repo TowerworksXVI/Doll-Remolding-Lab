@@ -38,6 +38,9 @@ public sealed partial class AuthoredEditSession
             throw new InvalidDataException("authored edit session requires valid intent: "
                 + string.Join("; ", errors));
         _project = Clone(project);
+        // Every mod reaches the one mutable model through here, so this is where one saved before pictures
+        // carried a record gains it; its next save writes it.
+        PictureContent.RecordMissing(_project);
     }
 
     /// <summary>A detached snapshot. Callers can inspect it without acquiring ownership of the live model.</summary>
@@ -370,7 +373,21 @@ public sealed partial class AuthoredEditSession
     private static List<TargetSlot> GameSlots(TargetPart target, LegacyResolvedPart resolved)
     {
         var slots = new List<TargetSlot>();
-        RequireExact(resolved.Renderer, () => CoreStrings.SessionPartNotFound);
+        // a part with no mesh has one place to bind: its image
+        if (resolved.Image is { } image)
+        {
+            RequireExact(image, () => CoreStrings.SessionPartNotFound);
+            slots.Add(new TargetSlot
+            {
+                Part = Clone(target),
+                Input = TargetInputKind.Image,
+                Domain = TargetSlotDomain.Game,
+                Image = Clone(image),
+            });
+            return slots;
+        }
+        // a single mesh's part has a mesh and no renderer
+        if (!resolved.MeshOnly) RequireExact(resolved.Renderer, () => CoreStrings.SessionPartNotFound);
         RequireExact(resolved.Mesh, () => CoreStrings.SessionPartMeshNotFound);
         slots.Add(new TargetSlot
         {
@@ -420,7 +437,7 @@ public sealed partial class AuthoredEditSession
 
     private static bool IsTextureInput(TargetInputKind input) => input is
         TargetInputKind.BaseColor or TargetInputKind.Normal or TargetInputKind.Rmo
-        or TargetInputKind.Blend or TargetInputKind.Ramp or TargetInputKind.Texture;
+        or TargetInputKind.Blend or TargetInputKind.Ramp or TargetInputKind.Texture or TargetInputKind.Image;
 
     /// <summary>Refuse a route the install cannot name one object for. The adapter reports the same gap as
     /// blocking migration; here there is no report to carry it, so it is said out loud instead of minting a
@@ -814,17 +831,22 @@ public sealed partial class AuthoredEditSession
     /// <param name="hiddenCentred">geometry only: the return came from a session in which hidden parts
     /// opened centred (see <see cref="ProjectAsset.HiddenCentred"/>), as the record of the session file it
     /// came back through states it.</param>
+    /// <param name="replacementEmptySubmeshes">geometry only: the submeshes of the replacement that hold no
+    /// faces. They keep their positions and take no output slots (see
+    /// <see cref="RecordReplacementOutputs(string, int, IReadOnlyCollection{int})"/>).</param>
     public ExactAssetPublishResult PublishAssetForBinding(ProjectAssetIngressSession ingress,
         ProjectAssetKind kind, string label, ProjectAssetNormalization normalization,
         ProjectAssetSource? source = null, int? replacementSubmeshCount = null,
-        IReadOnlyList<float>? bakedRest = null, IReadOnlyList<float>? shift = null, bool hiddenCentred = false)
+        IReadOnlyList<float>? bakedRest = null, IReadOnlyList<float>? shift = null, bool hiddenCentred = false,
+        IReadOnlyCollection<int>? replacementEmptySubmeshes = null)
     {
         ArgumentNullException.ThrowIfNull(ingress);
         ArgumentNullException.ThrowIfNull(normalization);
         // Normalization is the expensive half and it holds no lock: only the record below is the
         // transaction, which is what lets a caller publish from a worker without stalling the window.
         var staged = StagePublish(Snapshot(), ingress, kind, label, normalization, source,
-            replacementSubmeshCount, new GeometrySpace(bakedRest, shift, hiddenCentred));
+            replacementSubmeshCount, new GeometrySpace(bakedRest, shift, hiddenCentred),
+            replacementEmptySubmeshes);
         try
         {
             if (staged is null) return new ExactAssetPublishResult(ProjectAssetPublishResult.Unchanged, null, null);
@@ -846,7 +868,7 @@ public sealed partial class AuthoredEditSession
     private static StagedPublish? StagePublish(AuthoredProject project,
         ProjectAssetIngressSession ingress, ProjectAssetKind kind, string label,
         ProjectAssetNormalization normalization, ProjectAssetSource? source, int? replacementSubmeshCount,
-        GeometrySpace space)
+        GeometrySpace space, IReadOnlyCollection<int>? replacementEmptySubmeshes = null)
     {
         if (project.RootDir is null) throw new InvalidOperationException("project has no root directory");
         var edit = RequiredEdit(project, ingress.EditDefinitionId);
@@ -908,12 +930,16 @@ public sealed partial class AuthoredEditSession
             }
         }
         catch { DeleteQuietly(staged); throw; }
+        string? content;
+        try { content = kind == ProjectAssetKind.Picture ? PictureContent.Of(staged) : null; }
+        catch { DeleteQuietly(staged); throw; }
         var lineage = source is not null ? Clone(source)
             : ingress.SourceProjectAssetId is { } sourceId
                 ? new ProjectAssetSource { ProjectAssetId = sourceId } : null;
         return new StagedPublish(ingress, kind,
             string.IsNullOrWhiteSpace(label) ? Path.GetFileName(relative) : label.Trim(),
-            assetId, relative, canonical, staged, lineage, replacementSubmeshCount, minted, space);
+            assetId, relative, canonical, staged, lineage, replacementSubmeshCount, minted, space,
+            replacementEmptySubmeshes?.ToArray(), content);
     }
 
     /// <summary>The space a published geometry file sits in: its rest bake, the centre a hidden part was
@@ -952,6 +978,7 @@ public sealed partial class AuthoredEditSession
             BakedRest = staged.Space.BakedRest?.ToList(),
             Shift = staged.Space.Shift?.ToList(),
             HiddenCentred = staged.Space.HiddenCentred ? true : null,
+            ContentSha256 = staged.Content,
         });
         SetBinding(project, edit.Id, new Binding
         {
@@ -960,7 +987,7 @@ public sealed partial class AuthoredEditSession
             ProjectAssetId = staged.AssetId,
         });
         if (staged.ReplacementSubmeshCount is { } count)
-            RecordReplacementOutputs(project, edit.Id, count);
+            RecordReplacementOutputs(project, edit.Id, count, staged.ReplacementEmptySubmeshes);
         // A handed-over transport is done the moment this returns: it has no snapshots to refresh and
         // nothing will ever address it again, so it is owed nothing here.
         if (!ingress.HandedOver)
@@ -982,7 +1009,8 @@ public sealed partial class AuthoredEditSession
     private sealed record StagedPublish(ProjectAssetIngressSession Ingress, ProjectAssetKind Kind,
         string Label, string AssetId, string Relative, string Canonical, string Staged,
         ProjectAssetSource? Lineage, int? ReplacementSubmeshCount,
-        IReadOnlyList<string> MintedDirectories, GeometrySpace Space);
+        IReadOnlyList<string> MintedDirectories, GeometrySpace Space,
+        IReadOnlyCollection<int>? ReplacementEmptySubmeshes = null, string? Content = null);
 
     /// <summary>Apply only the accepted binding rows from a reviewable material-source proposal. Dynamic
     /// and unsupported differences remain visible on the proposal and can never become guessed bindings.</summary>
@@ -1686,6 +1714,7 @@ public sealed partial class AuthoredEditSession
         LogicalBundle = source.LogicalBundle,
         PathId = source.PathId,
         Name = source.Name,
+        File = source.File,
     };
 
     private static TargetSlot Clone(TargetSlot source) => new()
@@ -1703,6 +1732,7 @@ public sealed partial class AuthoredEditSession
         Renderer = Clone(source.Renderer),
         Mesh = source.Mesh is null ? null : Clone(source.Mesh),
         Material = source.Material is null ? null : Clone(source.Material),
+        Image = source.Image is null ? null : Clone(source.Image),
         DrawIndexCount = source.DrawIndexCount,
         MaterialIndexCounts = source.MaterialIndexCounts?.ToArray(),
         MaterialBindingPresent = source.MaterialBindingPresent,
@@ -1962,6 +1992,8 @@ public static class ProjectAssetIngress
             ?? throw new KeyNotFoundException($"edit '{editDefinitionId}' has no binding for slot '{slotId}'");
         string? sourceAssetId = binding.Kind == BindingKind.ProjectAsset ? binding.ProjectAssetId : null;
         string? canonical = null;
+        string identity = "";
+        bool baseline = false;
         if (sourceAssetId is not null)
         {
             var asset = project.ProjectAssets.SingleOrDefault(candidate =>
@@ -1970,6 +2002,10 @@ public static class ProjectAssetIngress
             canonical = Resolve(project, asset.File);
             if (!File.Exists(canonical))
                 throw new FileNotFoundException("project asset file is missing", canonical);
+            // A picture changed outside the app is not what the mod holds, so a return of the same pixels
+            // still lands, through the normalization, rather than reading as no change.
+            identity = FileIdentity(canonical);
+            baseline = PictureContent.Holds(asset, identity);
         }
         if (handOver && unregisteredSource is null)
             throw new InvalidOperationException("a handed-over transport carries its own bytes");
@@ -1997,8 +2033,8 @@ public static class ProjectAssetIngress
             File.Copy(source, outbound, overwrite: false);
         }
         return new ProjectAssetIngressSession(id, editDefinitionId, slotId, sourceAssetId,
-            sourceSnapshot, outbound, returned, canonical is null ? "" : FileIdentity(canonical),
-            hasSemanticBaseline: canonical is not null, startingBindingIdentity: BindingIdentity(binding),
+            sourceSnapshot, outbound, returned, identity,
+            hasSemanticBaseline: baseline, startingBindingIdentity: BindingIdentity(binding),
             mintedDirectories: minted, handedOver: handOver);
     }
 
@@ -2047,6 +2083,7 @@ public static class ProjectAssetIngress
                 : new AuthoredRefusalException(CoreStrings.SessionEditMovedWhileOpen);
 
         string identity = "";
+        bool baseline = false;
         if (expectedAsset is not null)
         {
             var asset = project.ProjectAssets.SingleOrDefault(candidate =>
@@ -2055,9 +2092,11 @@ public static class ProjectAssetIngress
             string canonical = Resolve(project, asset.File);
             if (!File.Exists(canonical)) throw new FileNotFoundException("project asset file is missing", canonical);
             identity = FileIdentity(canonical);
+            // as Begin: a picture changed outside the app is no baseline
+            baseline = PictureContent.Holds(asset, identity);
         }
         return new ProjectAssetIngressSession(Path.GetFileName(directory), editDefinitionId, slotId,
-            expectedAsset, source, outbound, returned, identity, hasSemanticBaseline: expectedAsset is not null,
+            expectedAsset, source, outbound, returned, identity, hasSemanticBaseline: baseline,
             startingBindingIdentity: expectedBinding);
     }
 

@@ -81,6 +81,9 @@
   <data name="BuildCantBeReplaced" xml:space="preserve">
     <value>无法替换“{0}”：{1}。移除此网格修改</value>
   </data>
+  <data name="BuildClaimant" xml:space="preserve">
+    <value>{1}的“{0}”</value>
+  </data>
   <data name="BuildClaimantsNotTellableApart" xml:space="preserve">
     <value>游戏中无法区分“{0}”和“{1}”，因此无法生成此网格修改</value>
   </data>
@@ -129,6 +132,9 @@
   <data name="BuildEncodingTexture" xml:space="preserve">
     <value>正在编码{0}（{1}×{2}）…</value>
   </data>
+  <data name="BuildExpressionsUnreplaceable" xml:space="preserve">
+    <value>“{0}”只能在GPU蒙皮下替换：它使用表情</value>
+  </data>
   <data name="BuildFileOfMesh" xml:space="preserve">
     <value>{0}：{1}</value>
   </data>
@@ -162,8 +168,14 @@
   <data name="BuildHideTextureOnlyNoTier" xml:space="preserve">
     <value>“{0}”被一个按键组隐藏，而它唯一的更改是贴图修改。这需要对该部件自身的绘制加开关，但此安装不渲染它的任何LOD来放置开关。替换该部件，或移除该隐藏</value>
   </data>
+  <data name="BuildImageNotInstalled" xml:space="preserve">
+    <value>当前游戏安装中没有贴图“{0}”。重新扫描，然后再次生成</value>
+  </data>
   <data name="BuildKeepsOriginalMap" xml:space="preserve">
     <value>“{0}”保留了一张此Mod在别处编辑过的原始贴图。没有编辑贴图的子网格保留原始图片。</value>
+  </data>
+  <data name="BuildLeftOutPart" xml:space="preserve">
+    <value>“{0}” · {1}</value>
   </data>
   <data name="BuildMapKindBaseColor" xml:space="preserve">
     <value>基础色</value>
@@ -180,6 +192,9 @@
   <data name="BuildMapKindRmo" xml:space="preserve">
     <value>RMO</value>
   </data>
+  <data name="BuildMapSharesTexture" xml:space="preserve">
+    <value>“{1}”上的{0}无法使用单独的图片：{2}使用同一张原始贴图“{3}”。不要使用这张图片</value>
+  </data>
   <data name="BuildMaterialLacksMap" xml:space="preserve">
     <value>“{2}”的子网格{1}上的材质“{0}”没有{3}贴图，因此编辑后的贴图无处可替换，已跳过。</value>
   </data>
@@ -192,6 +207,9 @@
   <data name="BuildModKeyCycles" xml:space="preserve">
     <value>按键“{0}”开关整个Mod，同时还循环切换一个按键组的{1}个状态。整个Mod的按键用于开关Mod；循环切换多个状态的按键需要单独的按键</value>
   </data>
+  <data name="BuildNeverShows" xml:space="preserve">
+    <value>“{0}”永远不会显示：它只用于按键“{1}”关闭整个Mod的状态。在Mod开启的状态下使用它，或为该按键组设置单独的按键</value>
+  </data>
   <data name="BuildNoOwnMesh" xml:space="preserve">
     <value>{0}没有自己的网格，因此Mod无法判断它何时出现在画面上。对其共用网格的修改在这些网格绘制的任何地方都会生效。</value>
   </data>
@@ -200,6 +218,9 @@
   </data>
   <data name="BuildNotSaved" xml:space="preserve">
     <value>此Mod尚未保存。先保存，再生成</value>
+  </data>
+  <data name="BuildNoteOfEdit" xml:space="preserve">
+    <value>{0}：{1}</value>
   </data>
   <data name="BuildNothingSentBack" xml:space="preserve">
     <value>“{0}”上的网格修改尚未从Blender传回任何内容</value>
@@ -217,7 +238,7 @@
     <value>自此修改从Blender传回以来，“{0}”的原始网格已发生变化，因此新网格可能不会出现在Blender中显示的位置。</value>
   </data>
   <data name="BuildOutfitNotInstalled" xml:space="preserve">
-    <value>当前游戏安装中没有“{0} · {1}”。重新扫描，然后再次生成</value>
+    <value>当前游戏安装中没有“{0}”。重新扫描，然后再次生成</value>
   </data>
   <data name="BuildPartNameTwoMeshes" xml:space="preserve">
     <value>两项网格修改对不同的网格（“{1}”和“{2}”）使用了同一部件名“{0}”，因此不能放在同一个Mod中。移除其中一项网格修改</value>
@@ -226,10 +247,13 @@
     <value>游戏中无法区分“{0}”和“{1}”，而此网格修改需要单独处理“{0}”。无法生成</value>
   </data>
   <data name="BuildPartNotInInstall" xml:space="preserve">
-    <value>在当前游戏安装中，“{0}”不是“{1} · {2}”的部件。重新扫描，然后再次生成</value>
+    <value>在当前游戏安装中，“{0}”不是“{1}”的部件。重新扫描，然后再次生成</value>
   </data>
   <data name="BuildPartNotInOutfit" xml:space="preserve">
-    <value>“{0}”已不再是{1} · {2}的部件。自制作此修改以来，游戏可能已发生变化</value>
+    <value>“{0}”已不再是{1}的部件。自制作此修改以来，游戏可能已发生变化</value>
+  </data>
+  <data name="BuildPictureAlreadyEverywhere" xml:space="preserve">
+    <value>{1}无法只为自己的服装更改原始贴图“{2}”：{0}已经为所有服装更改了它。移除这两处修改中的一处</value>
   </data>
   <data name="BuildPictureFileNameShared" xml:space="preserve">
     <value>此Mod中有两张图片使用同一文件名“{0}”。重命名其中一张，然后再次生成</value>
@@ -248,6 +272,18 @@
   </data>
   <data name="BuildPictureUnsafe" xml:space="preserve">
     <value>无法安全地更改“{1}”上的{0}。{2}没有测得的贴图寄存器覆盖数据。更新本程序的游戏数据，或不使用此图片。</value>
+  </data>
+  <data name="BuildPicturesChanged" xml:space="preserve">
+    <value>以下图片在Doll Remolding Lab之外被更改：{0}。放回原始文件，或在② 编辑中将每张更改后的图片拖放到它的贴图上</value>
+  </data>
+  <data name="BuildPicturesCollide" xml:space="preserve">
+    <value>{0}和{1}无法为原始贴图“{2}”使用两张不同的图片：只能显示其中一张。为二者使用同一张图片</value>
+  </data>
+  <data name="BuildPicturesCollideOnPart" xml:space="preserve">
+    <value>{1}的“{0}”无法为原始贴图“{2}”使用两张不同的图片：“{3}”和“{4}”。为两处修改使用同一张图片</value>
+  </data>
+  <data name="BuildPicturesCollideOnSharedPart" xml:space="preserve">
+    <value>{0}和{1}都绘制“{2}”，因此无法为它的原始贴图“{3}”使用两张不同的图片。为两处修改使用同一张图片</value>
   </data>
   <data name="BuildPositionUnreadable" xml:space="preserve">
     <value>无法读取“{0}”为在Blender中居中打开而移动到的位置。新网格按Blender中显示的位置生成。</value>
@@ -288,6 +324,9 @@
   <data name="BuildReasonTwins" xml:space="preserve">
     <value>游戏中无法区分“{0}”和“{1}”，更改其中一个会同时更改另一个</value>
   </data>
+  <data name="BuildReplacementOnOtherPart" xml:space="preserve">
+    <value>“{0}”和“{1}”绘制同一个网格，因此“{0}”的替换也会显示在“{1}”上。移除“{0}”上的网格修改</value>
+  </data>
   <data name="BuildReplacementOnSiblings" xml:space="preserve">
     <value>“{0}”也由{1}穿着，并与{2}同时出现在画面上。替换同样显示在它们身上。</value>
   </data>
@@ -315,6 +354,54 @@
   <data name="BuildSharingUnmeasuredFor" xml:space="preserve">
     <value>尚未测量{0}的共用网格和贴图。它的修改在游戏中这些网格和贴图绘制的任何地方都会生效。</value>
   </data>
+  <data name="BuildSkinnedBoneNamed" xml:space="preserve">
+    <value>“{0}”</value>
+  </data>
+  <data name="BuildSkinnedFold_One" xml:space="preserve">
+    <value>在{0}上，“{1}”没有骨骼“{2}”，因此新网格的{3}个顶点在此改为跟随“{4}”。</value>
+  </data>
+  <data name="BuildSkinnedFold_Other" xml:space="preserve">
+    <value>在{0}上，“{1}”没有骨骼“{2}”，因此新网格的{3}个顶点在此改为跟随“{4}”。</value>
+  </data>
+  <data name="BuildSkinnedNoAncestor" xml:space="preserve">
+    <value>“{0}”上的新网格绑定了骨骼“{1}”，而在{2}上，该部件既没有该骨骼，也没有它的任何父骨骼。在Blender中将这些顶点绑定到其他骨骼，然后重新发送网格</value>
+  </data>
+  <data name="BuildSkinnedOffTable" xml:space="preserve">
+    <value>“{0}”上的新网格绑定了该部件没有的骨骼：{1}。在Blender中将这些顶点绑定到该部件自己的骨骼，然后重新发送网格</value>
+  </data>
+  <data name="BuildSkinnedOffTableBone_One" xml:space="preserve">
+    <value>“{0}”（{1}个顶点）</value>
+  </data>
+  <data name="BuildSkinnedOffTableBone_Other" xml:space="preserve">
+    <value>“{0}”（{1}个顶点）</value>
+  </data>
+  <data name="BuildSkinnedReduced_One" xml:space="preserve">
+    <value>在{0}上，“{1}”每个顶点使用{2}，因此新网格的{3}个顶点在此仅保留最强的权重。</value>
+  </data>
+  <data name="BuildSkinnedReduced_Other" xml:space="preserve">
+    <value>在{0}上，“{1}”每个顶点使用{2}，因此新网格的{3}个顶点在此仅保留最强的权重。</value>
+  </data>
+  <data name="BuildSkinnedRestateUnsolvable" xml:space="preserve">
+    <value>“{0}”上的新网格无法在{1}上绘制：该部件在那里放置骨骼{2}的方式相差太大，同时绑定到这些骨骼的顶点无法移动以匹配。在Blender中将这些顶点绑定到其中较少的骨骼，然后重新发送网格</value>
+  </data>
+  <data name="BuildSkinnedRestatedBlended_One" xml:space="preserve">
+    <value>其中{0}个顶点绑定到移动幅度不同的骨骼，角色运动时可能略有偏移。</value>
+  </data>
+  <data name="BuildSkinnedRestatedBlended_Other" xml:space="preserve">
+    <value>其中{0}个顶点绑定到移动幅度不同的骨骼，角色运动时可能略有偏移。</value>
+  </data>
+  <data name="BuildSkinnedRestated_One" xml:space="preserve">
+    <value>在{0}上，“{1}”放置某些骨骼的方式与最接近的LOD不同，因此新网格的{2}个顶点已在此移动以匹配。{3}</value>
+  </data>
+  <data name="BuildSkinnedRestated_Other" xml:space="preserve">
+    <value>在{0}上，“{1}”放置某些骨骼的方式与最接近的LOD不同，因此新网格的{2}个顶点已在此移动以匹配。{3}</value>
+  </data>
+  <data name="BuildSkinnedWeights_One" xml:space="preserve">
+    <value>{0}个骨骼权重</value>
+  </data>
+  <data name="BuildSkinnedWeights_Other" xml:space="preserve">
+    <value>{0}个骨骼权重</value>
+  </data>
   <data name="BuildSlotDataNoRamp" xml:space="preserve">
     <value>无法生成“{0}”上的渐变贴图：本程序的贴图槽数据中没有渐变贴图槽。重新安装本程序以恢复数据</value>
   </data>
@@ -322,7 +409,7 @@
     <value>本程序无法读取其贴图槽数据。替换后的网格上部分贴图不会显示，但网格替换本身仍然有效。重新安装本程序以恢复数据。</value>
   </data>
   <data name="BuildSpringBonesUnreplaceable" xml:space="preserve">
-    <value>无法替换“{0}”：它由游戏自身的弹簧骨骼驱动。移除此网格修改</value>
+    <value>“{0}”只能在GPU蒙皮下替换：它由游戏的弹簧骨骼驱动</value>
   </data>
   <data name="BuildStockMaterialUnused" xml:space="preserve">
     <value>“{0}”在{2}上不使用{1}。对{1}的更改在该LOD上不会显示。</value>
@@ -352,7 +439,7 @@
     <value>“{0}”所在的网格与{1}共用。{2}出现在画面上时，它们的网格也显示此修改。</value>
   </data>
   <data name="BuildTierKeepsOriginal" xml:space="preserve">
-    <value>游戏中无法将“{0}”与“{1}”区分开，因此它保留原始网格。</value>
+    <value>“{1}”在{0}上显示原始网格：游戏中无法在那里将它与“{2}”区分开。</value>
   </data>
   <data name="BuildTierNoPlace" xml:space="preserve">
     <value>在{0}上，“{1}”没有位置绘制新网格中使用{2}的部分，因此该部分不会在此LOD绘制。</value>
@@ -361,13 +448,19 @@
     <value>在{0}上，游戏中无法将“{1}”与另一个网格区分开，因此新网格的每个部分都保留它在那里原来所用的原始材质。其中一些可能显示在错误的材质下。</value>
   </data>
   <data name="BuildTierUnprepared" xml:space="preserve">
-    <value>无法准备“{0}”：{1}。它保留原始网格。</value>
+    <value>“{1}”在{0}上显示原始网格：{2}。</value>
   </data>
   <data name="BuildTwinBaseColorRepainted" xml:space="preserve">
     <value>“{0}”和“{1}”只能通过“{0}”的基础色区分，而此Mod会重绘该基础色。重绘后二者都无法识别，因此无法生成此Mod</value>
   </data>
   <data name="BuildTwinBaseColorShared" xml:space="preserve">
     <value>“{0}”使用的基础色正是区分“{1}”的那一张，而此Mod会重绘它。重绘也会改变“{0}”，因此无法生成此Mod</value>
+  </data>
+  <data name="BuildTwinsBothChanged" xml:space="preserve">
+    <value>游戏中无法将“{0}”与“{1}”区分开，因此只能更改其中一个。移除其中一个部件上的修改</value>
+  </data>
+  <data name="BuildTwinsCantBeChanged" xml:space="preserve">
+    <value>游戏中无法区分“{0}”和“{1}”，更改其中一个会同时更改另一个。移除“{0}”上的修改</value>
   </data>
   <data name="BuildTwoPicturesOneTexture" xml:space="preserve">
     <value>“{2}”上的{0}和{1}更改同一张原始贴图“{3}”，无法通过此途径使用两张不同的图片。为两个槽使用同一张图片，或让其中一个保持不变。</value>
@@ -383,6 +476,24 @@
   </data>
   <data name="BuildUnplacedBonesTarget" xml:space="preserve">
     <value>无法生成“{0}”：新网格的权重绑定在只有其他部件使用的骨骼上。游戏文件没有说明“{0}”在其骨架中的位置，因此无法放置这些骨骼。在Blender中将新网格的权重绑定到“{0}”使用的骨骼，或移除这些权重</value>
+  </data>
+  <data name="BuildUnposedBonesLeftOut_One" xml:space="preserve">
+    <value>“{0}”无法在不使用GPU蒙皮的情况下生成：新网格绑定了{1}根骨骼，而参与生成的部件都不会移动它。以下部件未参与生成，可能会移动它：{2}</value>
+  </data>
+  <data name="BuildUnposedBonesLeftOut_Other" xml:space="preserve">
+    <value>“{0}”无法在不使用GPU蒙皮的情况下生成：新网格绑定了{1}根骨骼，而参与生成的部件都不会移动它们。以下部件未参与生成，可能会移动它们：{2}</value>
+  </data>
+  <data name="BuildUnposedBones_One" xml:space="preserve">
+    <value>“{0}”只能在GPU蒙皮下替换：新网格绑定了{1}根此服装中没有任何部件会移动的骨骼</value>
+  </data>
+  <data name="BuildUnposedBones_Other" xml:space="preserve">
+    <value>“{0}”只能在GPU蒙皮下替换：新网格绑定了{1}根此服装中没有任何部件会移动的骨骼</value>
+  </data>
+  <data name="CompatibilityReasonExpressions" xml:space="preserve">
+    <value>原始网格使用表情</value>
+  </data>
+  <data name="CompatibilityReasonSpringBones" xml:space="preserve">
+    <value>原始网格由游戏的弹簧骨骼驱动</value>
   </data>
   <data name="CouldntAction" xml:space="preserve">
     <value>无法{0}。</value>
@@ -546,6 +657,9 @@
   <data name="ExportUvGuideWritten" xml:space="preserve">
     <value>UV    {0}：参考图 → textures/{1}（{2}×{3}，{4}个子网格）</value>
   </data>
+  <data name="GameFilesHeld" xml:space="preserve">
+    <value>游戏正在占用其文件。关闭游戏后再试。</value>
+  </data>
   <data name="GameFilesUnavailable" xml:space="preserve">
     <value>游戏文件不可用。使用“工具 · 定位游戏…”，然后使用“工具 · 重新扫描游戏文件”。</value>
   </data>
@@ -591,6 +705,15 @@
   <data name="GameFolderNotStandardLayout" xml:space="preserve">
     <value>这不是少女前线2：追放的标准安装文件夹结构。</value>
   </data>
+  <data name="GameModelAmbiguous" xml:space="preserve">
+    <value>当前游戏文件中有多个名为“{0}”的模型，因此无法重新找到它。</value>
+  </data>
+  <data name="GameModelNeedsSearch" xml:space="preserve">
+    <value>游戏已更新。请在游戏搜索标签页中搜索游戏，以重新找到“{0}”。</value>
+  </data>
+  <data name="GameModelNotFound" xml:space="preserve">
+    <value>当前游戏文件中没有“{0}”。</value>
+  </data>
   <data name="ImportBuiltBeforeRepairData" xml:space="preserve">
     <value>“{0}”不可编辑。它由版本{1}生成，只有其作者能重新生成。</value>
   </data>
@@ -633,6 +756,15 @@
   <data name="ImportReasonFileTooShort" xml:space="preserve">
     <value>“{0}”只有{1}字节，而记录需要{2}字节</value>
   </data>
+  <data name="ImportReasonGameModelAmbiguous" xml:space="preserve">
+    <value>当前游戏文件中有多个名为“{0}”的模型，而此Mod修改了该游戏模型</value>
+  </data>
+  <data name="ImportReasonGameModelNeedsSearch" xml:space="preserve">
+    <value>游戏已更新，请先在游戏搜索标签页中搜索游戏以找到此Mod修改的游戏模型“{0}”</value>
+  </data>
+  <data name="ImportReasonGameModelNotFound" xml:space="preserve">
+    <value>当前游戏文件中没有此Mod修改的游戏模型“{0}”</value>
+  </data>
   <data name="ImportReasonOldSchema" xml:space="preserve">
     <value>其中注明的结构版本为{0}</value>
   </data>
@@ -656,6 +788,12 @@
   </data>
   <data name="ImportReasonRampStatesUnsaid" xml:space="preserve">
     <value>“{0}” · “{1}”上的渐变贴图用于多个状态，而记录和Mod的mod.ini都没有说明是哪个</value>
+  </data>
+  <data name="ImportReasonSingleImageNeedsSearch" xml:space="preserve">
+    <value>游戏已更新，请先在游戏搜索标签页中搜索游戏以找到此Mod修改的贴图“{0}”</value>
+  </data>
+  <data name="ImportReasonSingleImageNotFound" xml:space="preserve">
+    <value>当前游戏文件中没有此Mod修改的贴图“{0}”</value>
   </data>
   <data name="ImportReasonTextureFormat" xml:space="preserve">
     <value>“{0}”标记的贴图格式本程序无法读取</value>
@@ -768,6 +906,9 @@
   <data name="MapGlitter" xml:space="preserve">
     <value>闪光贴图</value>
   </data>
+  <data name="MapImage" xml:space="preserve">
+    <value>贴图</value>
+  </data>
   <data name="MapMask" xml:space="preserve">
     <value>遮罩</value>
   </data>
@@ -805,10 +946,7 @@
     <value>此网格由折叠的点绘制，无法在Blender中编辑。</value>
   </data>
   <data name="MeshEditExpressions" xml:space="preserve">
-    <value>此网格使用表情，无法在Blender中编辑。</value>
-  </data>
-  <data name="MeshEditSpringBones" xml:space="preserve">
-    <value>此网格由游戏的弹簧骨骼驱动，无法在Blender中编辑。</value>
+    <value>此网格使用表情且没有权重，无法在Blender中编辑。</value>
   </data>
   <data name="MeshEditUnreadableSkin" xml:space="preserve">
     <value>此网格的蒙皮结构无法在Blender中编辑。</value>
@@ -998,18 +1136,6 @@
   </data>
   <data name="ModFolderFileMissing" xml:space="preserve">
     <value>Mod文件夹中缺少“{0}”</value>
-  </data>
-  <data name="OffSkeletonEditVertexBone" xml:space="preserve">
-    <value>“{0}”上的网格修改有{1}个顶点的权重绑定在此对象没有的{2}根骨骼上。在Blender中打开该修改，运行“Check Mesh”，然后重新发送</value>
-  </data>
-  <data name="OffSkeletonEditVertexBones" xml:space="preserve">
-    <value>“{0}”上的网格修改有{1}个顶点的权重绑定在此对象没有的{2}根骨骼上。在Blender中打开该修改，运行“Check Mesh”，然后重新发送</value>
-  </data>
-  <data name="OffSkeletonEditVerticesBone" xml:space="preserve">
-    <value>“{0}”上的网格修改有{1}个顶点的权重绑定在此对象没有的{2}根骨骼上。在Blender中打开该修改，运行“Check Mesh”，然后重新发送</value>
-  </data>
-  <data name="OffSkeletonEditVerticesBones" xml:space="preserve">
-    <value>“{0}”上的网格修改有{1}个顶点的权重绑定在此对象没有的{2}根骨骼上。在Blender中打开该修改，运行“Check Mesh”，然后重新发送</value>
   </data>
   <data name="OffSkeletonNewMeshVertexBone" xml:space="preserve">
     <value>新网格有{0}个顶点的权重绑定在此对象没有的{1}根骨骼上。在Blender中打开该修改，运行“Check Mesh”，然后重新发送</value>
@@ -1294,7 +1420,7 @@
     <value>{0}没有切换任何内容。</value>
   </data>
   <data name="PlanInternalGuard" xml:space="preserve">
-    <value>Doll Remolding Lab无法确定如何生成此内容</value>
+    <value>Doll Remolding Lab的一项内部检查失败，因此无法确定如何生成此内容。这是应用的缺陷，不是Mod的问题。向开发者报告此问题</value>
   </data>
   <data name="PlanKeylessGroupKeyed" xml:space="preserve">
     <value>按键组{0}没有按键。这会阻止生成。为它设置按键，或删除该按键组。</value>
@@ -1324,10 +1450,19 @@
     <value>此生成方式无法停用该效果</value>
   </data>
   <data name="PlanReasonExpressions" xml:space="preserve">
-    <value>原始网格使用表情，因此无法替换其形状</value>
+    <value>原始网格使用表情且没有权重，因此无法替换其形状</value>
   </data>
   <data name="PlanReasonFamilyUnsupported" xml:space="preserve">
     <value>材质族解析不支持“{0}”</value>
+  </data>
+  <data name="PlanReasonGameModelAmbiguous" xml:space="preserve">
+    <value>当前游戏文件中有多个同名模型</value>
+  </data>
+  <data name="PlanReasonGameModelNeedsSearch" xml:space="preserve">
+    <value>游戏已更新，请在游戏搜索标签页中搜索游戏以重新找到此游戏模型</value>
+  </data>
+  <data name="PlanReasonGameModelNotFound" xml:space="preserve">
+    <value>当前游戏文件中没有此游戏模型</value>
   </data>
   <data name="PlanReasonManyMaps" xml:space="preserve">
     <value>原始材质的{1}有{0}张贴图，因此生成时无法选择其中一张</value>
@@ -1383,6 +1518,9 @@
   <data name="PlanReasonNothingToCopy" xml:space="preserve">
     <value>此值的复制来源槽保持原始，因此没有可复制的内容</value>
   </data>
+  <data name="PlanReasonOffTable" xml:space="preserve">
+    <value>新网格绑定了该部件没有的骨骼：{0}。在Blender中将这些顶点绑定到该部件自己的骨骼，然后重新发送网格</value>
+  </data>
   <data name="PlanReasonPartGone" xml:space="preserve">
     <value>当前游戏文件中没有此部件</value>
   </data>
@@ -1395,6 +1533,12 @@
   <data name="PlanReasonSharedDraw" xml:space="preserve">
     <value>此部件在同一组面上绘制多个材质，因此更改其中一个会同时更改其他材质。替换该部件的网格以单独更改此材质，或移除此更改</value>
   </data>
+  <data name="PlanReasonSingleImageNeedsSearch" xml:space="preserve">
+    <value>游戏已更新，请在游戏搜索标签页中搜索游戏以重新找到此贴图</value>
+  </data>
+  <data name="PlanReasonSingleImageNotFound" xml:space="preserve">
+    <value>当前游戏文件中没有此贴图</value>
+  </data>
   <data name="PlanReasonSourceNoMaterial" xml:space="preserve">
     <value>来源槽在当前安装中没有对应的材质</value>
   </data>
@@ -1403,9 +1547,6 @@
   </data>
   <data name="PlanReasonSourceUnreadable" xml:space="preserve">
     <value>无法从当前安装中读取对应的来源材质</value>
-  </data>
-  <data name="PlanReasonSpringBones" xml:space="preserve">
-    <value>原始网格由游戏自身的弹簧骨骼驱动，因此无法替换其形状</value>
   </data>
   <data name="PlanReasonTierMaterialsFixed" xml:space="preserve">
     <value>无法更改{0}上的材质</value>
@@ -1425,6 +1566,9 @@
   <data name="PlanReplaceDropsTextureChanges" xml:space="preserve">
     <value>{0}替换了该部件的网格，因此它对原始贴图的更改不会生效。替换网格改用此修改自己的贴图。</value>
   </data>
+  <data name="PlanReplaceLosesExpressions" xml:space="preserve">
+    <value>“{0}”上的新网格在游戏中不会改变表情。</value>
+  </data>
   <data name="PlanShadingValueNoFaces" xml:space="preserve">
     <value>{0}为材质{1}设置的着色参数不会生效：其替换网格中没有使用材质{1}的面。为该材质指定面，或移除此值。</value>
   </data>
@@ -1433,9 +1577,6 @@
   </data>
   <data name="PoolNoKnownBone" xml:space="preserve">
     <value>新网格的权重没有指向此对象拥有的任何骨骼</value>
-  </data>
-  <data name="PoolOnlyOtherOptions" xml:space="preserve">
-    <value>新网格只使用属于此对象其他衣装或场景选项的骨骼，因此它的任何部分都无法实现替换。将网格的权重重新绑定到此对象自身部件也会移动的骨骼上</value>
   </data>
   <data name="ProjectDamaged" xml:space="preserve">
     <value>此Mod的项目文件已损坏，无法读取。</value>
@@ -1704,6 +1845,12 @@
   <data name="ShadingValueUseSpecularUV2" xml:space="preserve">
     <value>UV2高光开关</value>
   </data>
+  <data name="SingleImageNeedsSearch" xml:space="preserve">
+    <value>游戏已更新。在游戏搜索标签页中搜索游戏以重新找到“{0}”。</value>
+  </data>
+  <data name="SingleImageNotFound" xml:space="preserve">
+    <value>当前游戏文件中没有“{0}”。</value>
+  </data>
   <data name="SkinReasonBlendShapes" xml:space="preserve">
     <value>它有{0}个形态键，替换无法重现</value>
   </data>
@@ -1790,5 +1937,47 @@
   </data>
   <data name="WeaponTypeNumbered" xml:space="preserve">
     <value>类型{0}</value>
+  </data>
+  <data name="SceneAmbiguous" xml:space="preserve">
+    <value>当前游戏文件中有多个名为“{0}”的场景，因此无法重新找到它。</value>
+  </data>
+  <data name="MeshAmbiguous" xml:space="preserve">
+    <value>当前游戏文件中有多个名为“{0}”且顶点数相同的网格，因此无法重新找到它。</value>
+  </data>
+  <data name="PlanReasonSceneNotFound" xml:space="preserve">
+    <value>当前游戏文件中没有此场景</value>
+  </data>
+  <data name="PlanReasonSceneNeedsSearch" xml:space="preserve">
+    <value>游戏已更新，请在游戏搜索标签页中搜索游戏以重新找到此场景</value>
+  </data>
+  <data name="PlanReasonSceneAmbiguous" xml:space="preserve">
+    <value>当前游戏文件中有多个同名场景</value>
+  </data>
+  <data name="PlanReasonMeshNotFound" xml:space="preserve">
+    <value>当前游戏文件中没有此网格</value>
+  </data>
+  <data name="PlanReasonMeshNeedsSearch" xml:space="preserve">
+    <value>游戏已更新，请在游戏搜索标签页中搜索游戏以重新找到此网格</value>
+  </data>
+  <data name="PlanReasonMeshAmbiguous" xml:space="preserve">
+    <value>当前游戏文件中有多个名称和顶点数都相同的网格</value>
+  </data>
+  <data name="ImportReasonSceneNotFound" xml:space="preserve">
+    <value>当前游戏文件中没有此Mod修改的场景“{0}”</value>
+  </data>
+  <data name="ImportReasonSceneNeedsSearch" xml:space="preserve">
+    <value>游戏已更新，请先在游戏搜索标签页中搜索游戏以找到此Mod修改的场景“{0}”</value>
+  </data>
+  <data name="ImportReasonSceneAmbiguous" xml:space="preserve">
+    <value>当前游戏文件中有多个名为“{0}”的场景，而此Mod修改了该场景</value>
+  </data>
+  <data name="ImportReasonMeshNotFound" xml:space="preserve">
+    <value>当前游戏文件中没有此Mod修改的网格“{0}”</value>
+  </data>
+  <data name="ImportReasonMeshNeedsSearch" xml:space="preserve">
+    <value>游戏已更新，请先在游戏搜索标签页中搜索游戏以找到此Mod修改的网格“{0}”</value>
+  </data>
+  <data name="ImportReasonMeshAmbiguous" xml:space="preserve">
+    <value>当前游戏文件中有多个名为“{0}”且顶点数相同的网格，而此Mod修改了该网格</value>
   </data>
 </root>

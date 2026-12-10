@@ -14,13 +14,16 @@ namespace Remold.Core.Migoto;
 
 /// <summary>Persistent completion record for a whole published build. It is deliberately whole-build:
 /// a hit serves the folder and distribution zip together, while any input or output mismatch runs the
-/// normal compiler and publisher.</summary>
+/// normal compiler and publisher. The build mode is an input: the folder has one name in both modes, so
+/// one record serves the folder, and a build in one mode never matches a record the other wrote.</summary>
 internal static class BuildCompletionCache
 {
     private const int Schema = 1;
     private const int SidecarSchema = 1;
 
-    internal sealed record Prepared(string RecordPath, string FinalDir, string ZipPath, bool Zip,
+    /// <param name="OutRoot">where the folder and its zip are published. The zip's name depends on what the
+    /// build held (<see cref="ModBuilder.ZipName"/>), so a record names its own zip.</param>
+    internal sealed record Prepared(string RecordPath, string FinalDir, string OutRoot, bool Zip,
         string InputIdentity, IReadOnlyDictionary<string, string> SourceIdentities);
 
     private sealed record BundleInput(string Name, string Content);
@@ -100,7 +103,7 @@ internal static class BuildCompletionCache
     }
 
     internal static Prepared? Prepare(AuthoredBuildExecution execution, BuildEnv env,
-        string outRoot, bool zip, string completionDir)
+        string outRoot, bool zip, string completionDir, BuildMode mode)
     {
         try
         {
@@ -111,7 +114,6 @@ internal static class BuildCompletionCache
 
             string packageName = ModNaming.PackageFolderName(execution.Project.Info);
             string finalDir = Path.GetFullPath(Path.Combine(outRoot, packageName));
-            string zipPath = Path.GetFullPath(Path.Combine(outRoot, packageName + ".zip"));
             string pathKey = NameKey.Of(finalDir.ToLowerInvariant());
             string recordPath = Path.Combine(completionDir, pathKey + ".json");
             var sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -123,6 +125,7 @@ internal static class BuildCompletionCache
             Add(hash, "catalog", env.CatalogIdentity);
             Add(hash, "catalog-version", env.CatalogVersion ?? "");
             Add(hash, "zip", zip ? "1" : "0");
+            Add(hash, "mode", mode.ToString());
             // The record replays the warnings, notices and progress lines the build showed, in the language
             // it ran in; a build under another UI language must not be served them.
             Add(hash, "ui-language", Catalog.CurrentTag);
@@ -149,7 +152,7 @@ internal static class BuildCompletionCache
             Add(hash, "shader-content", File.Exists(shaderFile) ? FileIdentity(shaderFile) : "missing");
 
             string input = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
-            return new Prepared(recordPath, finalDir, zipPath, zip, input, sources);
+            return new Prepared(recordPath, finalDir, Path.GetFullPath(outRoot), zip, input, sources);
         }
         catch
         {
@@ -176,15 +179,17 @@ internal static class BuildCompletionCache
                         StringComparison.Ordinal)))
                 return false;
             if (!PublishedFolderMatches(prepared.FinalDir, record.Files)) return false;
+            string? zipPath = null;
             if (prepared.Zip)
             {
-                if (record.ZipFile is null || !PublishedFileMatches(prepared.ZipPath, record.ZipFile))
-                    return false;
+                if (record.ZipFile is null) return false;
+                zipPath = ZipPathOf(prepared.OutRoot, record.ZipFile.RelativePath);
+                if (zipPath is null || !PublishedFileMatches(zipPath, record.ZipFile)) return false;
             }
             else if (record.ZipFile is not null) return false;
 
             foreach (string line in record.LogLines) log?.Invoke(line);
-            result = new ModBuilder.Result(prepared.FinalDir, prepared.Zip ? prepared.ZipPath : null,
+            result = new ModBuilder.Result(prepared.FinalDir, zipPath,
                 record.Warnings, record.Infos, record.Diagnostics);
             return true;
         }
@@ -212,8 +217,9 @@ internal static class BuildCompletionCache
                 .OrderBy(file => file, StringComparer.Ordinal)
                 .Select(file => Published(file, Path.GetRelativePath(prepared.FinalDir, file)
                     .Replace(Path.DirectorySeparatorChar, '/'))).ToList();
-            PublishedFile? zipFile = prepared.Zip ? Published(prepared.ZipPath,
-                Path.GetFileName(prepared.ZipPath)) : null;
+            if (prepared.Zip != (result.ZipPath is not null)) return;
+            PublishedFile? zipFile = result.ZipPath is { } builtZip
+                ? Published(builtZip, Path.GetFileName(builtZip)) : null;
             var record = new Completion(Schema, prepared.FinalDir, prepared.Zip, prepared.InputIdentity,
                 bundles, files, zipFile, result.Warnings.ToArray(), result.Infos.ToArray(),
                 result.Diagnostics.ToArray(), logLines.ToArray());
@@ -234,6 +240,12 @@ internal static class BuildCompletionCache
             // The published build is authoritative. Losing its optional reuse record changes no result.
         }
     }
+
+    /// <summary>The recorded zip's path under <paramref name="outRoot"/>, or null when the record names
+    /// anything but a plain file name there.</summary>
+    private static string? ZipPathOf(string outRoot, string recorded) =>
+        recorded.Length > 0 && Path.GetFileName(recorded) == recorded
+            ? Path.GetFullPath(Path.Combine(outRoot, recorded)) : null;
 
     private static bool PublishedFolderMatches(string directory, IReadOnlyList<PublishedFile> expected)
     {

@@ -856,6 +856,27 @@ public sealed class MaterialValueTests : IDisposable
         Assert.Empty(errors);
     }
 
+    /// <summary>A material change handed a draw account with no material draw in it fails a check of the
+    /// app's own, not anything the modder made: it states the planner's shared sentence and keeps its account
+    /// for the log.</summary>
+    [Fact]
+    public void A_material_change_with_no_draw_contract_states_the_shared_self_check_sentence()
+    {
+        var request = ProjectValueRequest("_Anisotropy", "2.5");
+        var empty = Render(request.CurrentSlot, MaterialValueCatalog.UnityPerMaterial592,
+            semantic: "_Anisotropy") with { Contracts = Array.Empty<RenderContract>() };
+
+        var value = MaterialValueBuildSupport.Resolve(request, empty);
+        var effect = MaterialEffectBuildSupport.Resolve(new BuildMaterialEffectRequest(request.RowId,
+                request.EditDefinitionId, request.AuthoredSlot, request.CurrentSlot, "fixture-effect",
+                request.Gate), empty, Array.Empty<MaterialEffectOperation>());
+
+        Assert.Equal(CoreStrings.PlanInternalGuard, value.Decision.Reason);
+        Assert.Contains("no render contracts", value.Decision.Detail);
+        Assert.Equal(CoreStrings.PlanInternalGuard, effect.Decision.Reason);
+        Assert.Contains("no material draw contract", effect.Decision.Detail);
+    }
+
     [Fact]
     public void A_field_absent_from_the_active_layout_refuses()
     {
@@ -2005,6 +2026,27 @@ public sealed class MaterialValueTests : IDisposable
         // garbage bytes are a parse failure, not a crash
         var garbage = new DerivedMaterialEvidence(_ => new byte[] { 1, 2, 3, 4 });
         Assert.Null(garbage.Resolve(MaterialSlot("exact.bundle")));
+    }
+
+    [Fact]
+    public void A_material_outside_its_bundle_s_first_file_is_read_in_its_own_file_and_kept_apart()
+    {
+        // one bundle, one path id, two files: the first-file reader and the other-file reader answer
+        // different materials, and each ask gets its own
+        var asked = new List<(long PathId, int File)>();
+        BundleReader.MaterialShading Shading(string name) => new(name, new HashSet<string>(), 1, 77,
+            new[] { "CAB-elsewhere" }, new Dictionary<string, float> { ["_Value"] = name == "first" ? 1f : 2f },
+            new Dictionary<string, float[]>());
+        var evidence = new DerivedMaterialEvidence(_ => new byte[] { 21 },
+            (_, pathId) => { asked.Add((pathId, 0)); return Shading("first"); },
+            (_, _) => null, _ => "CAB-shader", readDefaults: null,
+            readMaterialInFile: (_, pathId, file) => { asked.Add((pathId, file)); return Shading("other"); });
+        GameAssetRef At(int file) => new() { GameBuild = "100", LogicalBundle = "scene.bundle", PathId = 5, File = file };
+
+        Assert.Equal("first", evidence.ResolveOriginals(At(0))!.Shading.Name);
+        Assert.Equal("other", evidence.ResolveOriginals(At(1))!.Shading.Name);
+        Assert.Equal("first", evidence.ResolveOriginals(At(0))!.Shading.Name);
+        Assert.Equal(new[] { (5L, 0), (5L, 1) }, asked);
     }
 
     [Fact]

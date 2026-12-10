@@ -52,6 +52,7 @@ public sealed partial class ShadingSourcePickerVm : ObservableObject
     public string StateLine => Failure is { Length: > 0 } failure ? failure
         : Read == EditSubjectRead.Reading ? GameFilesGate.SubjectReading
         : Read == EditSubjectRead.Unreadable ? GameFilesGate.SubjectUnreadable
+        : Read == EditSubjectRead.Held ? GameFilesGate.Held
         : Rows.Count == 0 ? Strings.ShadingSourceNoRows
         : MainWindowViewModel.NoMatchLine(Filter, Visible.Count);
 

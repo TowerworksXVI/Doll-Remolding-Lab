@@ -16,4 +16,9 @@ public static class RosterBlacklist
 
     public static bool IsBlacklisted(string name) =>
         Entries.Any(e => name.Contains(e, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A short digest of the entries, for a stored product filtered through them: one stored under
+    /// other entries is not read back.</summary>
+    internal static string PolicyStamp { get; } = Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join('|', Entries))))[..16];
 }

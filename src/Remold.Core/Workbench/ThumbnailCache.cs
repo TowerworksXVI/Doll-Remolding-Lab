@@ -1,7 +1,10 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
@@ -15,8 +18,8 @@ namespace Remold.Core.Workbench;
 /// The persistent, async preview cache for the Outfit Workbench: a decoded Texture2D (base mip, BGRA)
 /// downscaled to fit <see cref="MaxDim"/>×<see cref="MaxDim"/> and written as a PNG under
 /// <c>%LOCALAPPDATA%\DollRemoldingLab\thumbs\&lt;catalogVersion&gt;\&lt;bundleId&gt;\&lt;textureName&gt;.png</c>.
-/// Recipe mesh previews share that version directory under <c>meshes7\&lt;bundleId&gt;\&lt;meshName&gt;.png</c>,
-/// with a vertex-count sidecar so a cache hit can populate the inspector without reopening the game bundle.
+/// Recipe mesh previews share that version directory under
+/// <c>meshes8\&lt;bundleId&gt;\&lt;meshName&gt;.&lt;textureDigest&gt;.png</c>, with a vertex-count sidecar so a cache hit can populate the inspector without reopening the game bundle.
 ///
 /// <para><b>Keying.</b> catalog version + source bundle + asset name — the same (bundle, name) identity the
 /// texture targets use, so two same-named maps from DIFFERENT bundles are distinct thumbs. Bundle and name are
@@ -63,14 +66,29 @@ public sealed class ThumbnailCache
     /// <summary>The on-disk path a thumb for this texture would live at, whether or not it exists yet. Bundle
     /// identity scopes it: the game carries same-named textures in different bundles as distinct
     /// assets.</summary>
-    public string PathFor(string bundleId, string textureName, string catalogVersion) =>
-        Path.Combine(_root, Sanitize(catalogVersion), Sanitize(bundleId), Sanitize(textureName) + ".png");
+    /// <param name="which">The texture's exact identity where the caller holds it: a bundle can ship several
+    /// textures of one name, and a thumb keyed on the name alone would show whichever was read first. Its
+    /// path id joins the key; a read by name keeps the name's own key.</param>
+    public string PathFor(string bundleId, string textureName, string catalogVersion,
+        BundleReader.TextureRef which = default) =>
+        Path.Combine(_root, Sanitize(catalogVersion), Sanitize(bundleId), TextureStem(textureName, which) + ".png");
+
+    private static string TextureStem(string textureName, BundleReader.TextureRef which) =>
+        Sanitize(textureName) + (which.PathId == 0 ? ""
+            : ".path-" + which.PathId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + (which.File == 0 ? "" : ".file-" + which.File.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
+    /// <summary>The read a thumb is made from: the exact object where one is named, else the first texture
+    /// of the name.</summary>
+    private static BundleReader.TextureRef ReadOf(string textureName, BundleReader.TextureRef which) =>
+        which.PathId != 0 ? which : BundleReader.TextureRef.ByName(textureName);
 
     /// <summary>A cache hit: the thumb path if the PNG already exists, else null. Fast — one <c>File.Exists</c>,
     /// no deobfuscate. The batch calls this first to skip deobfuscating a bundle whose thumbs are all cached.</summary>
-    public string? TryGetCachedPath(string bundleId, string textureName, string catalogVersion)
+    public string? TryGetCachedPath(string bundleId, string textureName, string catalogVersion,
+        BundleReader.TextureRef which = default)
     {
-        var p = PathFor(bundleId, textureName, catalogVersion);
+        var p = PathFor(bundleId, textureName, catalogVersion, which);
         return File.Exists(p) ? p : null;
     }
 
@@ -78,13 +96,15 @@ public sealed class ThumbnailCache
     /// thumbnail because the cached PNG is downscaled and cannot answer the card's size line.</summary>
     public readonly record struct TextureThumb(string Path, int Width, int Height);
 
-    private string TextureDimensionsPathFor(string bundleId, string textureName, string catalogVersion) =>
-        Path.ChangeExtension(PathFor(bundleId, textureName, catalogVersion), ".dimensions");
+    private string TextureDimensionsPathFor(string bundleId, string textureName, string catalogVersion,
+        BundleReader.TextureRef which) =>
+        Path.ChangeExtension(PathFor(bundleId, textureName, catalogVersion, which), ".dimensions");
 
-    public TextureThumb? TryGetCachedTexture(string bundleId, string textureName, string catalogVersion)
+    public TextureThumb? TryGetCachedTexture(string bundleId, string textureName, string catalogVersion,
+        BundleReader.TextureRef which = default)
     {
-        string path = PathFor(bundleId, textureName, catalogVersion);
-        string dimensions = TextureDimensionsPathFor(bundleId, textureName, catalogVersion);
+        string path = PathFor(bundleId, textureName, catalogVersion, which);
+        string dimensions = TextureDimensionsPathFor(bundleId, textureName, catalogVersion, which);
         if (!File.Exists(path) || !File.Exists(dimensions)) return null;
         try
         {
@@ -100,35 +120,83 @@ public sealed class ThumbnailCache
     /// <summary>The cached mesh-preview PNG and the original mesh's vertex count.</summary>
     public readonly record struct MeshThumb(string Path, int VertexCount);
 
-    /// <summary>The on-disk PNG path for a recipe mesh. Bundle identity is part of the key because the game
-    /// carries same-named mesh copies in different bundles. The <c>meshes7</c> directory is the render-format
-    /// discriminator: textured, Blender-handed and scene-rest-uprighted like the export, sampling the
-    /// subject model's RECONCILED materials. The key carries no texture identity, so it is only correct
-    /// while the catalog version plus the model's material reconciliation pin what each submesh samples —
-    /// a change to how a part's materials resolve must bump this directory, which orphans the old renders
-    /// instead of serving them with the wrong maps (<c>meshes6</c> predates reconciled materials,
-    /// <c>meshes5</c>'s count-only read could cache untextured renders). A selector
+    /// <summary>The on-disk PNG path for a recipe mesh rendered with these submesh textures. Bundle identity
+    /// is part of the key because the game carries same-named mesh copies in different bundles. The
+    /// <paramref name="submeshTextures"/> join the key as a digest of their pixels, so two parts that share one
+    /// game mesh but sample different maps are two entries, and no caller can store a render under a key that
+    /// does not name what it sampled. The <c>meshes8</c> directory is the render-format discriminator:
+    /// textured, Blender-handed and scene-rest-uprighted like the export. A change to what a render bakes in
+    /// must bump it, which orphans the old renders instead of serving them (<c>meshes7</c> keyed no texture
+    /// identity and served one owner's maps for every owner of a shared mesh). A selector
     /// <paramref name="which"/> other than a read by name joins the key, since it selects among same-named
     /// copies (<see cref="MeshSelector"/>).</summary>
-    public string MeshPathFor(string bundleId, string meshName, string catalogVersion, MeshSelector which = default) =>
-        Path.Combine(_root, Sanitize(catalogVersion), "meshes7", Sanitize(bundleId),
-            Sanitize(meshName) + (which == default ? "" : "." + Sanitize(which.Token)) + ".png");
+    public string MeshPathFor(string bundleId, string meshName, string catalogVersion,
+        IReadOnlyList<MeshPreviewRenderer.PreviewTexture?>? submeshTextures, MeshSelector which = default) =>
+        Path.Combine(MeshDirFor(bundleId, catalogVersion),
+            MeshStem(meshName, which) + "." + TextureDigest(submeshTextures) + ".png");
 
+    private string MeshDirFor(string bundleId, string catalogVersion) =>
+        Path.Combine(_root, Sanitize(catalogVersion), "meshes8", Sanitize(bundleId));
+
+    private static string MeshStem(string meshName, MeshSelector which) =>
+        Sanitize(meshName) + (which == default ? "" : "." + Sanitize(which.Token));
+
+    // The vertex count is a property of the geometry alone, so its sidecar carries no texture digest: every
+    // textured render of one mesh shares it, and the count-only read needs no samplers to find it.
     private string MeshCountPathFor(string bundleId, string meshName, string catalogVersion, MeshSelector which = default) =>
-        Path.ChangeExtension(MeshPathFor(bundleId, meshName, catalogVersion, which), ".vertices");
+        Path.Combine(MeshDirFor(bundleId, catalogVersion), MeshStem(meshName, which) + ".vertices");
 
-    /// <summary>A mesh cache hit requires both the rendered PNG and its parseable vertex-count sidecar. A
-    /// partial/crashed write is a miss and will be regenerated from the game bundle.</summary>
-    public MeshThumb? TryGetCachedMesh(string bundleId, string meshName, string catalogVersion, MeshSelector which = default)
+    /// <summary>The texture part of a mesh key: a digest over each submesh position's sampler, in order,
+    /// with an absent sampler distinct from any present one and a shorter list distinct from a longer one.
+    /// Equal digests mean the renderer would sample identical pixels at every position.</summary>
+    internal static string TextureDigest(IReadOnlyList<MeshPreviewRenderer.PreviewTexture?>? submeshTextures)
     {
-        var path = MeshPathFor(bundleId, meshName, catalogVersion, which);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        Span<byte> header = stackalloc byte[12];
+        int count = submeshTextures?.Count ?? 0;
+        BinaryPrimitives.WriteInt32LittleEndian(header, count);
+        hash.AppendData(header[..4]);
+        for (int i = 0; i < count; i++)
+        {
+            if (submeshTextures![i] is not { } texture)
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(header, -1);
+                hash.AppendData(header[..4]);
+                continue;
+            }
+            BinaryPrimitives.WriteInt32LittleEndian(header, texture.Width);
+            BinaryPrimitives.WriteInt32LittleEndian(header[4..], texture.Height);
+            BinaryPrimitives.WriteInt32LittleEndian(header[8..], texture.Pixels.Length);
+            hash.AppendData(header);
+            hash.AppendData(MemoryMarshal.AsBytes(texture.Pixels.AsSpan()));
+        }
+        return Convert.ToHexString(hash.GetHashAndReset(), 0, 16).ToLowerInvariant();
+    }
+
+    /// <summary>A mesh cache hit requires both the PNG rendered with exactly these submesh textures and the
+    /// mesh's parseable vertex-count sidecar. A partial/crashed write is a miss and will be regenerated from
+    /// the game bundle.</summary>
+    public MeshThumb? TryGetCachedMesh(string bundleId, string meshName, string catalogVersion,
+        IReadOnlyList<MeshPreviewRenderer.PreviewTexture?>? submeshTextures, MeshSelector which = default)
+    {
+        var path = MeshPathFor(bundleId, meshName, catalogVersion, submeshTextures, which);
+        if (!File.Exists(path)) return null;
+        return TryGetCachedVertexCount(bundleId, meshName, catalogVersion, which) is { } count
+            ? new MeshThumb(path, count) : null;
+    }
+
+    /// <summary>The cached original vertex count of a mesh some textured render has already stored, or
+    /// null. Reads no PNG and needs no samplers: the count-only route.</summary>
+    public int? TryGetCachedVertexCount(string bundleId, string meshName, string catalogVersion,
+        MeshSelector which = default)
+    {
         var countPath = MeshCountPathFor(bundleId, meshName, catalogVersion, which);
-        if (!File.Exists(path) || !File.Exists(countPath)) return null;
+        if (!File.Exists(countPath)) return null;
         try
         {
             if (int.TryParse(File.ReadAllText(countPath), System.Globalization.NumberStyles.None,
                     System.Globalization.CultureInfo.InvariantCulture, out int count) && count >= 0)
-                return new MeshThumb(path, count);
+                return count;
         }
         catch { /* an unreadable sidecar is a cache miss */ }
         return null;
@@ -139,17 +207,16 @@ public sealed class ThumbnailCache
 
     /// <summary>Decode the recipe-named mesh from an already-deobfuscated bundle, render it, and atomically
     /// cache the PNG plus original vertex count. Any failure returns null and leaves no valid cache entry.
-    /// <paramref name="submeshTextures"/> feeds the renderer's per-submesh base-color sampling and is baked
-    /// into the cached PNG — vanilla thumbs sample vanilla maps, both pinned by the catalog version.
+    /// <paramref name="submeshTextures"/> feeds the renderer's per-submesh base-color sampling, is baked
+    /// into the cached PNG, and keys it (<see cref="MeshPathFor"/>).
     ///
-    /// <para><b>Vanilla renders only.</b> The mesh key is catalog version + bundle + mesh (+ selector) and
-    /// carries NO texture identity, so an entry made from a modder-supplied map would be served to every
-    /// later project asking for that game mesh. A render sampling ANY edited or authored map must therefore
-    /// go through <see cref="RenderMeshThumb"/>, which neither reads nor writes this cache.</para></summary>
+    /// <para><b>Vanilla renders only.</b> The cache is install-wide and outlives any one project, so a render
+    /// sampling ANY edited or authored map goes through <see cref="RenderMeshThumb"/>, which neither reads
+    /// nor writes it: those pixels belong to one project.</para></summary>
     public MeshThumb? EnsureMeshThumb(byte[] deobfuscatedBundle, string bundleId, string meshName, string catalogVersion,
         IReadOnlyList<MeshPreviewRenderer.PreviewTexture?>? submeshTextures = null, MeshSelector which = default)
     {
-        var hit = TryGetCachedMesh(bundleId, meshName, catalogVersion, which);
+        var hit = TryGetCachedMesh(bundleId, meshName, catalogVersion, submeshTextures, which);
         if (hit is not null) return hit;
 
         try
@@ -157,7 +224,8 @@ public sealed class ThumbnailCache
             var render = RenderMesh(deobfuscatedBundle, meshName, submeshTextures, which);
             if (render is not { } r) return null;
             using var image = r.Image;
-            return WriteMeshThumb(image, bundleId, meshName, catalogVersion, r.VertexCount, which);
+            return WriteMeshThumb(image, bundleId, meshName, catalogVersion, r.VertexCount,
+                submeshTextures, which);
         }
         catch { return null; }
     }
@@ -178,7 +246,7 @@ public sealed class ThumbnailCache
 
     /// <summary>Render a mesh preview to PNG bytes WITHOUT touching the persisted cache — neither a hit nor
     /// a write. The route for a render whose maps are the modder's own (see <see cref="EnsureMeshThumb"/>):
-    /// those pixels belong to one project, and this cache is keyed only by game identity. Null on any
+    /// those pixels belong to one project, and this cache is shared by every project. Null on any
     /// decode/render failure, exactly as the cached route.</summary>
     public MeshRender? RenderMeshThumb(byte[] deobfuscatedBundle, string meshName,
         IReadOnlyList<MeshPreviewRenderer.PreviewTexture?>? submeshTextures = null, MeshSelector which = default)
@@ -221,9 +289,10 @@ public sealed class ThumbnailCache
     /// hit, never deobfuscating. Returns the PNG path, or null on any failure (not cached). The
     /// single-call convenience; the batch uses the byte[] overload to reuse one deobfuscated bundle across
     /// all its textures.</summary>
-    public string? EnsureThumb(Func<string, byte[]?> tryDeobfuscate, string bundleId, string textureName, string catalogVersion)
+    public string? EnsureThumb(Func<string, byte[]?> tryDeobfuscate, string bundleId, string textureName, string catalogVersion,
+        BundleReader.TextureRef which = default)
     {
-        var hit = TryGetCachedPath(bundleId, textureName, catalogVersion);
+        var hit = TryGetCachedPath(bundleId, textureName, catalogVersion, which);
         if (hit is not null) return hit;
 
         byte[]? deobfuscated;
@@ -231,30 +300,31 @@ public sealed class ThumbnailCache
         catch { deobfuscated = null; }
         if (deobfuscated is null) return null;   // deobfuscation failure — not cached, retried on re-selection
 
-        return EnsureThumb(deobfuscated, bundleId, textureName, catalogVersion);
+        return EnsureThumb(deobfuscated, bundleId, textureName, catalogVersion, which);
     }
 
     /// <summary>Ensure a thumb exists from an already-deobfuscated bundle. No-ops fast on a cache hit. The
     /// <paramref name="bundleId"/> scopes the cache path only; the decode uses the supplied bytes. Returns
     /// the PNG path, or null if the texture is absent or won't decode.</summary>
-    public string? EnsureThumb(byte[] deobfuscatedBundle, string bundleId, string textureName, string catalogVersion)
-        => EnsureTextureThumb(deobfuscatedBundle, bundleId, textureName, catalogVersion)?.Path;
+    public string? EnsureThumb(byte[] deobfuscatedBundle, string bundleId, string textureName, string catalogVersion,
+        BundleReader.TextureRef which = default)
+        => EnsureTextureThumb(deobfuscatedBundle, bundleId, textureName, catalogVersion, which)?.Path;
 
     /// <summary>The batch form: ensures both pixels and source dimensions from bytes the caller already
     /// deobfuscated once for every missing texture in the bundle.</summary>
     public TextureThumb? EnsureTextureThumb(byte[] deobfuscatedBundle, string bundleId,
-        string textureName, string catalogVersion)
+        string textureName, string catalogVersion, BundleReader.TextureRef which = default)
     {
-        var hit = TryGetCachedTexture(bundleId, textureName, catalogVersion);
+        var hit = TryGetCachedTexture(bundleId, textureName, catalogVersion, which);
         if (hit is not null) return hit;
 
         try
         {
-            var dec = new BundleReader().GetTexture(deobfuscatedBundle, textureName);
+            var dec = new BundleReader().GetTexture(deobfuscatedBundle, ReadOf(textureName, which));
             if (dec is null) return null;   // texture not in this bundle — not cached
             // GetTexture returns Unity's native bottom-up rows; flip to top-down like TextureExport does.
             return WriteTextureThumb(dec.Value.Bgra, dec.Value.Width, dec.Value.Height, flip: true,
-                bundleId, textureName, catalogVersion);
+                bundleId, textureName, catalogVersion, which);
         }
         catch { return null; }   // decode fault — never cached
     }
@@ -265,22 +335,22 @@ public sealed class ThumbnailCache
     // ---- pixels → downscaled PNG on disk ----
 
     private TextureThumb WriteTextureThumb(byte[] bgra, int width, int height, bool flip,
-        string bundleId, string textureName, string catalogVersion)
+        string bundleId, string textureName, string catalogVersion, BundleReader.TextureRef which)
     {
         using var image = Image.LoadPixelData<Bgra32>(bgra, width, height);
         if (flip) image.Mutate(x => x.Flip(FlipMode.Vertical));
-        return WriteTextureThumb(image, width, height, bundleId, textureName, catalogVersion);
+        return WriteTextureThumb(image, width, height, bundleId, textureName, catalogVersion, which);
     }
 
     private TextureThumb WriteTextureThumb(Image<Bgra32> image, int sourceWidth, int sourceHeight,
-        string bundleId, string textureName, string catalogVersion)
+        string bundleId, string textureName, string catalogVersion, BundleReader.TextureRef which)
     {
         var (w, h) = FitWithin(image.Width, image.Height, MaxDim);
         if (w != image.Width || h != image.Height)
             image.Mutate(x => x.Resize(w, h));
 
-        var path = PathFor(bundleId, textureName, catalogVersion);
-        var dimensionsPath = TextureDimensionsPathFor(bundleId, textureName, catalogVersion);
+        var path = PathFor(bundleId, textureName, catalogVersion, which);
+        var dimensionsPath = TextureDimensionsPathFor(bundleId, textureName, catalogVersion, which);
         var dir = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(dir);
         // first write into this version dir: clear any orphaned temps a killed process left
@@ -306,9 +376,10 @@ public sealed class ThumbnailCache
     }
 
     private MeshThumb WriteMeshThumb(Image<Rgba32> image, string bundleId, string meshName,
-        string catalogVersion, int vertexCount, MeshSelector which = default)
+        string catalogVersion, int vertexCount,
+        IReadOnlyList<MeshPreviewRenderer.PreviewTexture?>? submeshTextures, MeshSelector which = default)
     {
-        var path = MeshPathFor(bundleId, meshName, catalogVersion, which);
+        var path = MeshPathFor(bundleId, meshName, catalogVersion, submeshTextures, which);
         var countPath = MeshCountPathFor(bundleId, meshName, catalogVersion, which);
         var dir = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(dir);

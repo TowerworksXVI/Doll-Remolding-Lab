@@ -23,17 +23,23 @@ public sealed partial class AuthoredEditSession
     /// replacement no longer has is a place nothing draws, and a slot left behind would be an answer the
     /// build could never ship. Another edit taking a value from one of them refuses the whole command by
     /// name, the way deleting the edit that owns it does. Project assets those slots named are left alone —
-    /// a file no binding uses is still the user's file.</para></summary>
-    public void RecordReplacementOutputs(string editDefinitionId, int submeshCount)
+    /// a file no binding uses is still the user's file.</para>
+    ///
+    /// <para>A submesh with no faces (<paramref name="emptySubmeshes"/>) is the same place nothing draws,
+    /// wherever it sits: it keeps its position, so the submeshes after it keep theirs, and it holds no
+    /// outputs. Its material is then one no output folds onto, which the Edit page shows as the original
+    /// maps the replacement does not draw.</para></summary>
+    public void RecordReplacementOutputs(string editDefinitionId, int submeshCount,
+        IReadOnlyCollection<int>? emptySubmeshes = null)
     {
         if (submeshCount < 0)
             throw new ArgumentOutOfRangeException(nameof(submeshCount),
                 "a replacement cannot have a negative number of submeshes");
-        Change(project => RecordReplacementOutputs(project, editDefinitionId, submeshCount));
+        Change(project => RecordReplacementOutputs(project, editDefinitionId, submeshCount, emptySubmeshes));
     }
 
     private static void RecordReplacementOutputs(AuthoredProject project, string editDefinitionId,
-        int submeshCount)
+        int submeshCount, IReadOnlyCollection<int>? emptySubmeshes = null)
     {
         var edit = RequiredEdit(project, editDefinitionId);
         if (edit.Kind != EditDefinitionKind.Content)
@@ -77,6 +83,7 @@ public sealed partial class AuthoredEditSession
             string? ShaderProperty)>();
         for (int submesh = 0; submesh < submeshCount; submesh++)
         {
+            if (emptySubmeshes?.Contains(submesh) == true) continue;
             int materialPosition = MaterialPosition(submesh);
             if (materialPosition < 0) continue;
             foreach (var slot in game.Where(slot => slot.MaterialSlotIndex == materialPosition))

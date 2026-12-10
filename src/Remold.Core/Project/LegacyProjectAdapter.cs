@@ -50,13 +50,19 @@ public sealed record LegacyProjectAdaptation(AuthoredProject Project, MigrationR
 
 /// <summary>One schema-1 renderer slot re-anchored in the current install. The adapter receives this
 /// structural answer rather than treating a surviving name or path id as cross-build authority.</summary>
+/// <param name="Image">The part's one image where the part has no mesh (a single image's part); the renderer
+/// and mesh are then empty and there are no materials.</param>
+/// <param name="MeshOnly">The part has a mesh and no renderer (a single mesh's part): the renderer is empty,
+/// and nothing about the part names one.</param>
 public sealed record LegacyResolvedPart(
     TargetPart Target,
     GameAssetRef Renderer,
     GameAssetRef Mesh,
     IReadOnlyList<LegacyResolvedMaterial> Materials,
     IReadOnlyList<LegacyResolvedTier>? Tiers = null,
-    IReadOnlyList<int>? MaterialIndexCounts = null);
+    IReadOnlyList<int>? MaterialIndexCounts = null,
+    GameAssetRef? Image = null,
+    bool MeshOnly = false);
 
 public sealed record LegacyResolvedTier(
     string LegacyRendererSlot,
@@ -1092,6 +1098,7 @@ public static class LegacyProjectAdapter
             LogicalBundle = source.LogicalBundle,
             PathId = source.PathId,
             Name = source.Name,
+            File = source.File,
         };
 
         /// <summary>One game object's identity, for telling two REACHES of the same object apart from two

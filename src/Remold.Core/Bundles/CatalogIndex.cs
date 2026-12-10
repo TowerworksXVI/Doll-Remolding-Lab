@@ -93,17 +93,20 @@ public sealed class CatalogIndex
     /// mesh it carries where it names both halves of one; else its recipe address's owning bundle and load
     /// key; else whatever bundle it names, read by name. Catalog-only — nothing is opened to answer, so a
     /// route asks it wherever it stands and reads the bundle only where it already did.</summary>
+    /// <param name="serializedFile">The serialized file of <paramref name="serializedBundle"/> the mesh sits in,
+    /// where it is not the first.</param>
     public (string? Bundle, MeshSelector Which) TierMesh(string? address, string? serializedBundle,
-        long serializedPathId) =>
-        TierMesh(address, serializedBundle, serializedPathId, ResolveAddress, LoadKeyForAddress);
+        long serializedPathId, int serializedFile = 0) =>
+        TierMesh(address, serializedBundle, serializedPathId, ResolveAddress, LoadKeyForAddress, serializedFile);
 
     /// <summary><see cref="TierMesh(string?, string?, long)"/> over any catalog's two address answers, for a
     /// caller that holds them as functions (a build environment).</summary>
     public static (string? Bundle, MeshSelector Which) TierMesh(string? address, string? serializedBundle,
-        long serializedPathId, Func<string, string?> ownerOf, Func<string, string?>? loadKeyOf)
+        long serializedPathId, Func<string, string?> ownerOf, Func<string, string?>? loadKeyOf,
+        int serializedFile = 0)
     {
         if (!string.IsNullOrEmpty(serializedBundle) && serializedPathId != 0)
-            return (serializedBundle, serializedPathId);
+            return (serializedBundle, new MeshSelector(serializedPathId, null, serializedFile));
         if (!string.IsNullOrEmpty(address) && ownerOf(address) is { } owner)
             return (owner, MeshSelector.ByLoadKey(loadKeyOf?.Invoke(address)));
         return (string.IsNullOrEmpty(serializedBundle) ? null : serializedBundle, default);

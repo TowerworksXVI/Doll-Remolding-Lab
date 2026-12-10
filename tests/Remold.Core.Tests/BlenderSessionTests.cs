@@ -61,8 +61,10 @@ public class BlenderSessionTests
             new BlenderSessionEdit("edit-long", "Long", HoldsAuthoredMesh: true),
             new BlenderSessionEdit("edit-maps", "Blue", HoldsAuthoredMesh: false),
         };
-        var notices = MainWindowViewModel.BlenderOpenNotices(new[] { "hair" },
-            wardrobeUnreadable: true, new[] { "cloth_d" });
+        var notices = MainWindowViewModel.BlenderOpenNotices(new[] { "hair" }, new[]
+        {
+            new MainWindowViewModel.UnreadMaterial("cloth1", "Lace", new[] { "_BaseMap" }),
+        });
         BlenderBridge.WriteSession(glb, "body1_lod0", new[]
         {
             new SessionPart("body1_lod0", Edited: true, EditId: "edit-long", Edits: edits,
@@ -795,46 +797,55 @@ public class BlenderSessionTests
         Assert.True(model.LogicalNodes.Single(n => n.Name == "hips").WorldMatrix.Translation.Length() < 1e-5f);
     }
 
-    /// <summary>In an open-all session the lead part (the body) decides where every joint its build rule
-    /// covers stands, as a Build on the body poses it: a bone it lists but doesn't weight stands where the
-    /// rule puts it, not at its stale bind, and a bone only another part lists stands where the body's rule
-    /// puts it.</summary>
+    /// <summary>In an open-all session every joint of an included part's table stands at that part's own
+    /// bind, and a bone two parts bind differently stands where the lead part (the body) binds it. The rests
+    /// are read off each part's GAME skin, so an edited body whose re-read skin no longer lists a bone of its
+    /// table still decides where that bone stands.</summary>
     [Fact]
-    public void ACombinedSession_StandsTheJointsTheBodysRuleCovers_WhereTheRulePutsThem()
+    public void ACombinedSession_StandsEveryTableJointAtItsOwnPartsBind_AndADisputedOneAtTheLeads()
     {
         using var g = new TempGame();
         const uint HB = 0x0B0B_0B0B, HS = 0x5A5A_5A5A, HC = 0x0C0C_0C0C;
-        // the body weights HB and lists HS stale; the cloth weights HC and lists HS apart from the body
-        var body = new MeshGltf.RiggedPart(Triangle("body_lod0"), new MeshSkin
+        // the body weights HB and lists HS; the cloth weights HC and lists HS apart from the body
+        var bodySkin = new MeshSkin
         {
             BoneHashes = new[] { HB, HS },
             BindPoses = new List<Matrix4x4> { Matrix4x4.CreateTranslation(0, -1, 0), Matrix4x4.CreateTranslation(0, -2, 0) },
-        });
-        var cloth = new MeshGltf.RiggedPart(Triangle("cloth_lod0"), new MeshSkin
+        };
+        var clothSkin = new MeshSkin
         {
             BoneHashes = new[] { HC, HS },
             BindPoses = new List<Matrix4x4> { Matrix4x4.CreateTranslation(0, -3, 0), Matrix4x4.CreateTranslation(0, -2.5f, 0) },
-        });
-        var bodyRule = new Dictionary<uint, Matrix4x4>
-        {
-            [HB] = Matrix4x4.CreateTranslation(0, -1, 0),
-            [HS] = Matrix4x4.CreateTranslation(0, -2.2f, 0),
-            [HC] = Matrix4x4.CreateTranslation(0, -3.3f, 0),
         };
+        var cloth = new MeshGltf.RiggedPart(Triangle("cloth_lod0"), clothSkin);
         string Resolve(uint h) => $"bone_{h:x8}";
+        var rests = AssetExporter.TableRests(new (MeshSkin, Matrix4x4?, IReadOnlyList<Matrix4x4>?)[]
+        {
+            (bodySkin, null, null), (clothSkin, null, null),
+        });
 
-        var ruled = g.At("ruled.glb");
-        MeshGltf.ExportCombinedRiggedGlb(new[] { cloth, body }, Resolve, ruled, lead: 1,
-            leadRests: AssetExporter.LeadRests(bodyRule, uprighting: null));
-        Assert.Equal(1f, JointY(ruled, HB), 5);
-        Assert.Equal(2.2f, JointY(ruled, HS), 5);
-        Assert.Equal(3.3f, JointY(ruled, HC), 5);
+        var full = g.At("full.glb");
+        MeshGltf.ExportCombinedRiggedGlb(new[] { cloth, new MeshGltf.RiggedPart(Triangle("body_lod0"), bodySkin) },
+            Resolve, full, lead: 1, leadRests: rests);
+        Assert.Equal(1f, JointY(full, HB), 5);
+        Assert.Equal(2f, JointY(full, HS), 5);
+        Assert.Equal(3f, JointY(full, HC), 5);
 
-        // without the rule, the lead's own table stands its joints, and the cloth's own bind the rest
+        // the body edited down to HB alone: the cloth lists HS first, and still the body's bind stands it
+        var editedBody = new MeshGltf.RiggedPart(Triangle("body_lod0"), new MeshSkin
+        {
+            BoneHashes = new[] { HB },
+            BindPoses = new List<Matrix4x4> { Matrix4x4.CreateTranslation(0, -1, 0) },
+        });
+        var edited = g.At("edited.glb");
+        MeshGltf.ExportCombinedRiggedGlb(new[] { cloth, editedBody }, Resolve, edited, lead: 1, leadRests: rests);
+        Assert.Equal(2f, JointY(edited, HS), 5);
+        Assert.Equal(3f, JointY(edited, HC), 5);
+
+        // without the rests, the cloth's own bind stands the bone it lists first
         var plain = g.At("plain.glb");
-        MeshGltf.ExportCombinedRiggedGlb(new[] { cloth, body }, Resolve, plain, lead: 1);
-        Assert.Equal(2f, JointY(plain, HS), 5);
-        Assert.Equal(3f, JointY(plain, HC), 5);
+        MeshGltf.ExportCombinedRiggedGlb(new[] { cloth, editedBody }, Resolve, plain, lead: 1);
+        Assert.Equal(2.5f, JointY(plain, HS), 5);
 
         static float JointY(string glb, uint hash) => SharpGLTF.Schema2.ModelRoot.Load(glb)
             .LogicalNodes.Single(n => n.Name.EndsWith($"{hash:x8}", StringComparison.Ordinal)).WorldMatrix.Translation.Y;
@@ -946,13 +957,12 @@ public class BlenderSessionTests
         // and the geometry is the raw bind-space bytes the compile round trips, on both
         Assert.Equal(MeshGltf.ImportGlb(combined, "weapon_lod0").Channels["Vertex"],
                      MeshGltf.ImportGlb(lone).Channels["Vertex"]);
-        // the lone armature spans the SUBJECT: the body's bones stand in the weapon's rig too, so weight can
-        // be painted onto them there — as zero-weighted joints appended AFTER the weapon's own bone, which
-        // keeps that bone on the index its geometry names while the body's bones still import as bones
+        // the lone armature carries the weapon's own bone and nothing of the body's: a replacement of the
+        // weapon may weight only its own table
         var loneModel = SharpGLTF.Schema2.ModelRoot.Load(lone);
         foreach (var bodyBone in SessionBones)
-            Assert.Contains(loneModel.LogicalNodes, n => n.Name == $"bone_{bodyBone:x8}");
-        Assert.Equal(new[] { joint }.Concat(SessionBones.Select(b => $"bone_{b:x8}")).ToArray(),
+            Assert.DoesNotContain(loneModel.LogicalNodes, n => n.Name == $"bone_{bodyBone:x8}");
+        Assert.Equal(new[] { joint },
             Enumerable.Range(0, loneModel.LogicalSkins.Single().JointsCount)
                       .Select(i => loneModel.LogicalSkins.Single().Joints[i].Name).ToArray());
 
@@ -960,10 +970,55 @@ public class BlenderSessionTests
             .LogicalNodes.Single(n => n.Name == node).WorldMatrix;
     }
 
-    /// <summary>A lone open reads every OTHER part of the outfit for its bones alone. Those reads are the
-    /// only ones allowed to fail quietly: the part being opened decoded fine, so a sibling's bundle held by
-    /// the game costs that sibling's bones, not the session. The alternative is an open that used to work
-    /// refusing with the BUSY remedy over a file it never needed.</summary>
+    /// <summary>A face opens in Blender as any part does: its bind-pose mesh, with no shape keys, rigged to its
+    /// own bones. Sent back unchanged, it compiles onto the face's mesh, blend shapes and all, back to the
+    /// face's own vertices.</summary>
+    [Fact]
+    public void AFace_OpensAsItsBindPoseMeshWithoutShapeKeys_AndCompilesBackOntoItsOwnMesh()
+    {
+        using var g = new TempGame();
+        var abw = g.At("AssetBundles_Windows");
+        Directory.CreateDirectory(abw);
+        const string faceLogical = "fffffffffffffffffffffffffffffff1.bundle";
+        const string facePhys = "55555555555555555555555555555555";
+        var positions = new float[] { 0, 1.4f, 0, 0.08f, 1.4f, 0, 0.08f, 1.5f, 0.02f, 0, 1.5f, 0.04f };
+        var triangles = new[] { 0, 1, 2, 0, 2, 3 };
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(abw, facePhys + ".bundle"), "face1_lod0",
+            positions, triangles, SessionBones, bundleName: faceLogical, blendShapes: 7);
+        var vfs = TestVfs.Create(g.Root, Array.Empty<(string, string)>(), null, (faceLogical, facePhys));
+        var dec = vfs.TryDeobfuscateLogical(faceLogical)!;
+        var field = new Remold.Core.Bundles.BundleReader().GetMeshField(dec, "face1_lod0")!;
+        Assert.True(Remold.Core.Migoto.StreamDump.LosesExpressions(field));
+        var lone = g.At(Path.Combine("meshes", "face1_lod0.glb"));
+
+        var done = AssetExporter.BuildRiggedGlbs(g.Root, vfs, new Outfit(0, "VesnaSSR01", OutfitKind.Base),
+            "Vesna", new List<(string, string, string, string?, IReadOnlyList<float>?, Remold.Core.Bundles.MeshSelector, string?)>
+            {
+                ("face1", faceLogical, "face1_lod0", lone, null, 0L, null),
+            }, g.At("textures"));
+
+        Assert.Equal(new[] { "face1" }, done.ToArray());
+        var model = SharpGLTF.Schema2.ModelRoot.Load(lone);
+        Assert.All(model.LogicalMeshes.SelectMany(m => m.Primitives), p => Assert.Equal(0, p.MorphTargetsCount));
+        Assert.Equal(UnityMesh.Decode(field).Channels["Vertex"], MeshGltf.ImportGlb(lone).Channels["Vertex"]);
+        Assert.Equal(SessionBones, MeshGltf.ReadRiggedGlb(lone)!.Value.Skin.BoneHashes.ToArray());
+
+        // the file sent back unchanged compiles onto the face, blend shapes and all
+        var compiled = Remold.Core.Migoto.SwapCompile.CompilePart(dec, "face1_lod0", lone, g.At("compiled"));
+        Assert.Equal(4, compiled.VertexCount);
+        var stream0 = File.ReadAllBytes(Path.Combine(g.At("compiled"), "stream0.buf"));
+        var raw = MeshRaw.From(new Remold.Core.Bundles.BundleReader().GetMeshField(dec, "face1_lod0")!);
+        var own = raw.StreamBytes(raw.StreamIds.IndexOf(0));
+        for (int v = 0; v < 4; v++)
+            for (int a = 0; a < 3; a++)
+                Assert.Equal(BitConverter.ToSingle(own, v * 40 + a * 4), BitConverter.ToSingle(stream0, v * 40 + a * 4), 5);
+    }
+
+    /// <summary>A lone open reads every OTHER part of the outfit for its bones alone — the ancestors that
+    /// hold the opened part's own bones come from there. Those reads are the only ones allowed to fail
+    /// quietly: the part being opened decoded fine, so a sibling's bundle held by the game costs the bones
+    /// that sibling supplies, not the session. The alternative is an open that used to work refusing with the
+    /// BUSY remedy over a file it never needed.</summary>
     [Fact]
     public void ALoneOpen_ASiblingsBundleLocked_OpensWithoutThatSiblingsBones()
     {
@@ -975,10 +1030,20 @@ public class BlenderSessionTests
         const string clothPhys = "33333333333333333333333333333333";
         const string bodyPhys = "44444444444444444444444444444444";
         var bodyFile = Path.Combine(abw, bodyPhys + ".bundle");
-        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(abw, clothPhys + ".bundle"), "cloth1_lod0",
-            SessionTri, SessionIdx, new[] { 33u }, bundleName: clothLogical);
-        SyntheticBundle.BuildOneSkinnedMesh(bodyFile, "body1_lod0",
-            SessionTri, SessionIdx, SessionBones, bundleName: bodyLogical);
+        // one chain, root/Hip_M/Head_M: the body tables root and hip, the cloth the head alone, so the
+        // body's bones are the ancestors that hold the cloth's
+        var nodes = new[]
+        {
+            new SyntheticBundle.RigNode("root", -1, 0f, 0f, 0f),
+            new SyntheticBundle.RigNode("Hip_M", 0, 0f, 0.9f, 0f),
+            new SyntheticBundle.RigNode("Head_M", 1, 0.1f, 0.7f, 0f),
+        };
+        uint root = BoneTable.Hash("root"), hip = BoneTable.Hash("root/Hip_M"),
+            head = BoneTable.Hash("root/Hip_M/Head_M");
+        SyntheticBundle.BuildSelfRiggedMesh(Path.Combine(abw, clothPhys + ".bundle"), "cloth1_lod0",
+            SessionTri, SessionIdx, new[] { head }, nodes, skinBones: new[] { 2 }, bundleName: clothLogical);
+        SyntheticBundle.BuildSelfRiggedMesh(bodyFile, "body1_lod0",
+            SessionTri, SessionIdx, new[] { root, hip }, nodes, skinBones: new[] { 0, 1 }, bundleName: bodyLogical);
         var vfs = TestVfs.Create(g.Root, Array.Empty<(string, string)>(), null,
             (clothLogical, clothPhys), (bodyLogical, bodyPhys));
         // no combinedOut: the body row carries no GlbOut either, so it is read for its SKELETON alone
@@ -988,12 +1053,12 @@ public class BlenderSessionTests
             ("body1", bodyLogical, "body1_lod0", null, null, 0L, null),
         };
         var outfit = new Outfit(0, "VesnaSSR01", OutfitKind.Base);
+        uint[] Joints(string glb) => MeshGltf.ReadRiggedGlb(glb)!.Value.Skin.BoneHashes.ToArray();
 
-        // unlocked, the sibling's bones do stand in the lone part's rig — the fixture has something to lose
+        // unlocked, the body's bones hold the cloth's head in its rig — the fixture has something to lose
         var open = g.At(Path.Combine("meshes", "cloth1_lod0.glb"));
         AssetExporter.BuildRiggedGlbs(g.Root, vfs, outfit, "Vesna", Spec(open), g.At("textures"));
-        Assert.All(SessionBones, h => Assert.Contains(SharpGLTF.Schema2.ModelRoot.Load(open).LogicalNodes,
-            n => n.Name == $"bone_{h:x8}"));
+        Assert.Equal(new[] { head, root, hip }, Joints(open));
 
         var busy = g.At(Path.Combine("meshes", "busy.glb"));
         var log = new ListLog();
@@ -1003,14 +1068,60 @@ public class BlenderSessionTests
             Assert.Equal(new[] { "cloth1" }, done.ToArray());          // the open completed
         }
 
-        var model = SharpGLTF.Schema2.ModelRoot.Load(busy);
-        Assert.Equal(new[] { "bone_00000021" },                        // its own bone, and only its own
-            Enumerable.Range(0, model.LogicalSkins.Single().JointsCount)
-                      .Select(i => model.LogicalSkins.Single().Joints[i].Name).ToArray());
-        Assert.All(SessionBones, h => Assert.DoesNotContain(model.LogicalNodes, n => n.Name == $"bone_{h:x8}"));
+        Assert.Equal(new[] { head }, Joints(busy));                     // its own bone, and only its own
         // and never silently: one line, naming the part whose bones are missing
         Assert.Single(log.Lines, l => l.Contains("body1")
             && CatalogShape.Of(CoreStrings.ExportBonesMissingGameRunning(CatalogShape.Any)).IsMatch(l));
+    }
+
+    /// <summary>The session tells the bridge each writable skinned part's own bones, read off the record its
+    /// rigged build wrote, so a send weighting any other bone is stopped in Blender. A part the session only
+    /// shows, and a part with no skin, are told nothing: neither sends weights.
+    ///
+    /// <para>Route: OpenSessionBlenderAsync → AssetExporter.BuildRiggedGlbs (the record) →
+    /// PreviewMaps.ReadOwnBones → MainWindowViewModel.SessionPartForBlender →
+    /// BlenderBridge.WriteSession.</para></summary>
+    [Fact]
+    public void TheSession_TellsTheBridgeEachWritableSkinnedPartsOwnBones()
+    {
+        using var g = new TempGame();
+        var abw = g.At("AssetBundles_Windows");
+        Directory.CreateDirectory(abw);
+        const string bodyLogical = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1.bundle";
+        const string bodyPhys = "44444444444444444444444444444444";
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(abw, bodyPhys + ".bundle"), "body1_lod0",
+            SessionTri, SessionIdx, SessionBones, bundleName: bodyLogical);
+        var vfs = TestVfs.Create(g.Root, Array.Empty<(string, string)>(), null, (bodyLogical, bodyPhys));
+        var rigged = g.At(Path.Combine("parts", "body1_lod0.rigged.glb"));
+        AssetExporter.BuildRiggedGlbs(g.Root, vfs, new Outfit(0, "VesnaSSR01", OutfitKind.Base), "Vesna",
+            new List<(string, string, string, string?, IReadOnlyList<float>?, Remold.Core.Bundles.MeshSelector, string?)>
+            {
+                ("body1", bodyLogical, "body1_lod0", rigged, null, 0L, null),
+            }, g.At("textures"));
+        var own = PreviewMaps.ReadOwnBones(rigged);
+        Assert.Equal(SessionBones.Select(b => b.ToString("x8")), own);
+
+        var parts = new[]
+        {
+            MainWindowViewModel.SessionPartForBlender("body1_lod0", false, writable: true, unskinned: false,
+                null, null, "Edit 1", null, label: "body1", ownBones: own),
+            MainWindowViewModel.SessionPartForBlender("cloth1_lod0", false, writable: false, unskinned: false,
+                null, null, null, null, label: "cloth1", ownBones: own),
+            MainWindowViewModel.SessionPartForBlender("prop1_lod0", false, writable: true, unskinned: true,
+                null, null, "Edit 1", null, label: "prop1", ownBones: own),
+        };
+        var session = g.At("composition.glb");
+        BlenderBridge.WriteSession(session, null, parts);
+
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(BlenderBridge.SessionPath(session)));
+        var entries = doc.RootElement.GetProperty("parts").EnumerateArray()
+            .ToDictionary(e => e.GetProperty("name").GetString()!);
+        Assert.Equal(own, entries["body1_lod0"].GetProperty("ownBones").EnumerateArray()
+            .Select(b => b.GetString()!).ToArray());
+        Assert.False(entries["cloth1_lod0"].TryGetProperty("ownBones", out _));
+        Assert.False(entries["prop1_lod0"].TryGetProperty("ownBones", out _));
+        // and the document reads back with them
+        Assert.Equal(own, BlenderBridge.ReadSessionDocument(session)!.Parts[0].OwnBones);
     }
 
     /// <summary>A synchronous progress sink: <see cref="Progress{T}"/> posts through the sync context, so a
@@ -1229,34 +1340,6 @@ public class BlenderSessionTests
         // the control: cloth1 carries the same image and it is cloth1's own, so nothing ships
         Assert.DoesNotContain(BlenderMaterialReturn.Normalize(
             MeshGltf.ReadSubmeshMaps(combined, "cloth1_lod0", clothWorkspace), g.At("cloth-return")), r => r.Asks);
-    }
-
-    /// <summary>An open that could read every map says nothing extra; one that couldn't NAMES them, once, on
-    /// the line that stays put. The names are what make the miss reportable — there is no log file behind this
-    /// line — and past three the rest are counted. No fix clause: nothing the modder does changes it.</summary>
-    [Fact]
-    public void TheOpensStatusLine_NamesTheUnreadableTexturesOnceOrNotAtAll()
-    {
-        Assert.Empty(MainWindowViewModel.BlenderOpenNotices(Array.Empty<string>(), false,
-            Array.Empty<string>()));
-        Assert.Equal(Strings.TexturesUnreadable_One("cloth_a_d"), Notice("cloth_a_d"));
-        Assert.Equal(Strings.TexturesUnreadable_Other(Catalog.List(new[] { "cloth_a_d", "cloth_b_d" })),
-            Notice("cloth_b_d", "cloth_a_d"));
-        Assert.Equal(Strings.TexturesUnreadable_Other(Catalog.List(new[] { "body_d", "cloth_a_d", "cloth_b_d" })),
-            Notice("cloth_a_d", "body_d", "cloth_b_d"));
-        Assert.Equal(Strings.TexturesUnreadable_Other(Catalog.List(new[]
-            {
-                "body_d", "cloth_a_d", "cloth_b_d", Strings.MoreTextures_One(1),
-            })),
-            Notice("cloth_a_d", "body_d", "cloth_b_d", "face_d"));
-        Assert.Equal(Strings.TexturesUnreadable_Other(Catalog.List(new[]
-            {
-                "body_d", "cloth_a_d", "cloth_b_d", Strings.MoreTextures_Other(2),
-            })),
-            Notice("cloth_a_d", "body_d", "cloth_b_d", "face_d", "hair_d"));
-
-        static string Notice(params string[] textures) => Assert.Single(
-            MainWindowViewModel.BlenderOpenNotices(Array.Empty<string>(), false, textures));
     }
 
     /// <summary>The deliberate cross-part texture link, through the shape the app really produces: the target

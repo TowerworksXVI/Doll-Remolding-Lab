@@ -21,20 +21,22 @@ using Xunit;
 namespace Remold.Core.Tests;
 
 /// <summary>
-/// The armature a rigged export carries spans the SUBJECT, not the geometry it draws: a bone another part
-/// of the outfit poses stands in the rig too, so weight can be painted onto it and every part of one
-/// subject shares one skeleton. The properties that has to hold onto:
+/// The armature a rigged export carries is the part's OWN bone table — the only bones a build lets its
+/// replacement weight — plus the subject's ancestors that hold those bones in the hierarchy. A combined
+/// session's one shared armature is the union of its included parts' own tables and their ancestors. Bones
+/// the skin does not list join it as a tail, and the properties that has to hold onto:
 /// (1) those bones are skin JOINTS, appended as a zero-weighted TAIL after every joint the geometry poses —
 ///     joints because Blender's glTF importer makes armature bones out of the skin's joints and their node
-///     ancestors alone, and a bone carried any other way imports as a loose empty nothing can be painted
-///     against. The tail is what keeps the joints the geometry poses on the indices and the order they would
-///     have had with no extras, so a send that touched nothing re-splits onto the same bones and
-///     JOINTS_0/WEIGHTS_0 don't move a byte. The prefix-and-order pair is the invariant; the glb's BYTES are
-///     not, and the connector-prefix case below shows where they part company;
-/// (2) they are hash-named, so weight painted onto one comes back on a joint the compile can resolve;
-/// (3) a bone the geometry itself poses keeps its own placement, and one the subject's parts disagree about
-///     joins no armature at all;
-/// (4) a workspace glb written before any of this still round-trips.
+///     ancestors alone, and a bone carried any other way imports as a loose empty. The tail is what keeps
+///     the joints the geometry poses on the indices and the order they would have had with no extras, so a
+///     send that touched nothing re-splits onto the same bones and JOINTS_0/WEIGHTS_0 don't move a byte.
+///     The prefix-and-order pair is the invariant; the glb's BYTES are not, and the connector-prefix case
+///     below shows where they part company;
+/// (2) they are hash-named, so weight painted onto one comes back on a joint the send check and the compile
+///     can name;
+/// (3) a bone the geometry itself poses keeps its own placement;
+/// (4) an edit that weights a bone outside its part's table opens with that bone and its weights in place;
+/// (5) a workspace glb written before any of this still round-trips.
 /// </summary>
 public class SubjectArmatureTests
 {
@@ -121,23 +123,35 @@ public class SubjectArmatureTests
         return ModelRoot.Load(path);
     }
 
-    // ---------------------------------------------------------------- the armature spans the subject
+    /// <summary>The head bone as a tail joint, standing where the subject binds it — the shape a combined
+    /// session's shared armature gives a part the bone another included part owns.</summary>
+    private static IReadOnlyList<MeshGltf.ExtraBone> HeadTail() =>
+        new[] { new MeshGltf.ExtraBone(HHead, Paths[HHead], Matrix4x4.CreateTranslation(RestUnity[HHead])) };
 
+    // ---------------------------------------------------------------- the part's own bones and their ancestors
+
+    /// <summary>A lone part's armature carries nothing of another part's: the cloth tables root and hip, so
+    /// the hair's head bone is not offered at all. A part tabling the head alone carries the root and the
+    /// hip that hold it, hash-named and standing where the subject binds them.</summary>
     [Fact]
-    public void ALonePartsArmature_CarriesAnotherPartsBone_AsANodeOnItsRealPath()
+    public void ALonePartsArmature_CarriesItsOwnBonesAndTheAncestorsThatHoldThem_AndNothingElse()
     {
         using var g = new TempGame();
-        var extras = AssetExporter.ExtraBones(TwoPartSubject(), new[] { HRoot, HHip }, uprighting: null);
-        Assert.Equal(new[] { HHead }, extras.Select(e => e.Hash).ToArray());
+        Assert.Empty(AssetExporter.ExtraBones(TwoPartSubject(), new[] { HRoot, HHip }, uprighting: null));
 
-        var model = ExportAndReload(g.At("cloth_lod0.glb"), Skin(HRoot, HHip), extras);
+        var extras = AssetExporter.ExtraBones(TwoPartSubject(), new[] { HHead }, uprighting: null);
+        Assert.Equal(new[] { HRoot, HHip }, extras.Select(e => e.Hash).ToArray());
 
+        var model = ExportAndReload(g.At("hair_lod0.glb"), Skin(HHead), extras);
+        var skin = model.LogicalSkins.Single();
+        Assert.Equal(new[] { NodeName(HHead), NodeName(HRoot), NodeName(HHip) },
+            Enumerable.Range(0, skin.JointsCount).Select(i => skin.Joints[i].Name).ToArray());
         var head = model.LogicalNodes.Single(n => n.Name == NodeName(HHead));
         Assert.Equal(NodeName(HHip), head.VisualParent!.Name);        // parented on root/Hip_M/Head_M
-        // the rig is the mesh's own space: Unity rest with X reflected
-        var t = head.WorldMatrix.Translation;
-        Assert.Equal(-RestUnity[HHead].X, t.X, 4);
-        Assert.Equal(RestUnity[HHead].Y, t.Y, 4);
+        // the ancestor stands where the subject binds it, in the mesh's own space: Unity rest with X reflected
+        var hip = model.LogicalNodes.Single(n => n.Name == NodeName(HHip));
+        Assert.Equal(-RestUnity[HHip].X, hip.WorldMatrix.Translation.X, 4);
+        Assert.Equal(RestUnity[HHip].Y, hip.WorldMatrix.Translation.Y, 4);
     }
 
     [Fact]
@@ -149,8 +163,7 @@ public class SubjectArmatureTests
         var plainJoints = plain.LogicalSkins.Single();
         var plainNames = Enumerable.Range(0, plainJoints.JointsCount).Select(i => plainJoints.Joints[i].Name).ToArray();
 
-        var union = ExportAndReload(g.At("union.glb"), skin,
-            AssetExporter.ExtraBones(TwoPartSubject(), new[] { HRoot, HHip }, uprighting: null));
+        var union = ExportAndReload(g.At("union.glb"), skin, HeadTail());
 
         var unionSkin = union.LogicalSkins.Single();
         var unionNames = Enumerable.Range(0, unionSkin.JointsCount).Select(i => unionSkin.Joints[i].Name).ToArray();
@@ -291,7 +304,7 @@ public class SubjectArmatureTests
         using var g = new TempGame();
         var ws = g.At("cloth_lod0.glb");
         MeshGltf.ExportRiggedGlb(Part("cloth_lod0", 2), Skin(HRoot, HHip), h => Paths.GetValueOrDefault(h), ws,
-            extraBones: AssetExporter.ExtraBones(TwoPartSubject(), new[] { HRoot, HHip }, uprighting: null));
+            extraBones: HeadTail());
 
         // what Blender hands back once the modder paints the head bone: the node joins the skin under the
         // very name the export gave it, carrying half of vertex 2
@@ -327,7 +340,7 @@ public class SubjectArmatureTests
         using var g = new TempGame();
         var ws = g.At("cloth_lod0.glb");
         MeshGltf.ExportRiggedGlb(Part("cloth_lod0", 2), Skin(HRoot, HHip), h => Paths.GetValueOrDefault(h), ws,
-            extraBones: AssetExporter.ExtraBones(TwoPartSubject(), new[] { HRoot, HHip }, uprighting: null));
+            extraBones: HeadTail());
         // the workspace side carries a zero-weight tail joint of its own, which is what the compare has to
         // read past on BOTH sides (SendBackGeometry keys on bone hash, absent-as-zero)
         Assert.Contains(HHead, MeshGltf.ImportPayload(ws, lenient: true).SkinJointHashes!);
@@ -400,7 +413,7 @@ public class SubjectArmatureTests
         using var g = new TempGame();
         var ws = g.At("cloth_lod0.glb");
         MeshGltf.ExportRiggedGlb(Part("cloth_lod0", 2), Skin(HRoot, HHip), h => Paths.GetValueOrDefault(h), ws,
-            extraBones: AssetExporter.ExtraBones(TwoPartSubject(), new[] { HRoot, HHip }, uprighting: null));
+            extraBones: HeadTail());
 
         var read = MeshGltf.ReadRiggedGlb(ws);
 
@@ -583,25 +596,53 @@ public class SubjectArmatureTests
     }
 
     /// <summary>The extras computation reads "posed" off the parts' skins, so an unreduced edited part —
-    /// whose skin spans the subject — leaves it with nothing to add. That is what would let a stale
-    /// workspace file be the only thing placing the subject's spare bones.</summary>
+    /// whose skin still lists a bone it does not ride — leaves it with nothing to add. That is what would
+    /// let a stale workspace file be the only thing placing a bone another included part owns.</summary>
     [Fact]
-    public void CombinedExtraBones_WithAnEditedPart_FindsTheSubjectsSpareBones_OnlyOnceItIsReduced()
+    public void CombinedExtraBones_WithAnEditedPart_FindsAnIncludedPartsBone_OnlyOnceItIsReduced()
     {
         using var g = new TempGame();
         var ws = g.At("cloth_lod0.glb");
         MeshGltf.ExportRiggedGlb(Part("cloth_lod0", 2), Skin(HRoot, HHip), h => Paths.GetValueOrDefault(h), ws,
-            extraBones: AssetExporter.ExtraBones(TwoPartSubject(), new[] { HRoot, HHip }, uprighting: null));
+            extraBones: HeadTail());
         var read = MeshGltf.ReadRiggedGlb(ws)!.Value;
+        var ownTables = new HashSet<uint> { HRoot, HHip, HHead };
 
         var raw = AssetExporter.CombinedExtraBones(TwoPartSubject(),
-            new[] { new MeshGltf.RiggedPart(read.Mesh, read.Skin) });
-        Assert.Empty(raw);                                   // the whole subject reads as posed
+            new[] { new MeshGltf.RiggedPart(read.Mesh, read.Skin) }, ownTables);
+        Assert.Empty(raw);                                   // the stale tail reads as posed
 
         var reduced = MeshSkin.WeightedOnly(read.Mesh, read.Skin)!.Value;
         var healed = AssetExporter.CombinedExtraBones(TwoPartSubject(),
-            new[] { new MeshGltf.RiggedPart(reduced.Mesh, reduced.Skin) });
+            new[] { new MeshGltf.RiggedPart(reduced.Mesh, reduced.Skin) }, ownTables);
         Assert.Equal(new[] { HHead }, healed.Select(e => e.Hash).ToArray());
+    }
+
+    /// <summary>The shared armature is the UNION of the included parts' own tables: a subject bone no
+    /// included part tables is not carried, unless it is an ancestor of one that is.</summary>
+    [Fact]
+    public void CombinedExtraBones_CarryTheIncludedPartsOwnTablesAndTheirAncestors_AndNothingElse()
+    {
+        var skeleton = AssetExporter.SubjectSkeleton(
+            new[]
+            {
+                (Skin(HRoot, HHip), (IReadOnlyList<string>?)null, (Matrix4x4?)null),
+                (Skin(HRoot, HHead), (IReadOnlyList<string>?)null, (Matrix4x4?)null),
+                (Skin(HRoot, HArm), (IReadOnlyList<string>?)null, (Matrix4x4?)null),
+            },
+            h => Paths.GetValueOrDefault(h));
+        // an edit riding the head alone, whose own table is root and head
+        var parts = new[] { new MeshGltf.RiggedPart(Part("hair_lod0", 1), Skin(HHead)) };
+
+        // root from the table, hip as the ancestor holding the head — and the arm, which only a part
+        // outside the session tables, stays off
+        Assert.Equal(new[] { HRoot, HHip },
+            AssetExporter.CombinedExtraBones(skeleton, parts, new HashSet<uint> { HRoot, HHead })
+                .Select(e => e.Hash).ToArray());
+        // a second included part tabling the arm brings it in
+        Assert.Equal(new[] { HRoot, HHip, HArm },
+            AssetExporter.CombinedExtraBones(skeleton, parts, new HashSet<uint> { HRoot, HHead, HArm })
+                .Select(e => e.Hash).ToArray());
     }
 
     /// <summary>A bone the subject's parts bind in different places still joins the combined armature, stood
@@ -644,7 +685,7 @@ public class SubjectArmatureTests
         };
         var combined = g.At("_combined.glb");
         MeshGltf.ExportCombinedRiggedGlb(parts, h => Paths.GetValueOrDefault(h), combined,
-            AssetExporter.CombinedExtraBones(skeleton, parts));
+            AssetExporter.CombinedExtraBones(skeleton, parts, new HashSet<uint> { HRoot, HHip }));
 
         var skin = ModelRoot.Load(combined).LogicalSkins.Single();
         Assert.Contains(NodeName(HHip),
@@ -747,91 +788,52 @@ public class SubjectArmatureTests
         // every bone is named once, in the order the parts were read, and the hip keeps the FIRST part's rest
         Assert.Equal(new[] { HRoot, HHip, HHead }, skeleton.Select(b => b.Hash).ToArray());
         Assert.Equal(RestUnity[HHip], skeleton.Single(b => b.Hash == HHip).BindRest.Translation);
-        // so a part that doesn't pose the hip is offered it like any other bone
-        Assert.Contains(HHip,
-            AssetExporter.ExtraBones(skeleton, new[] { HRoot }, uprighting: null).Select(e => e.Hash));
+        // so a part whose head the hip holds carries it there, like any other ancestor
+        var hip = AssetExporter.ExtraBones(skeleton, new[] { HHead }, uprighting: null).Single(e => e.Hash == HHip);
+        Assert.Equal(RestUnity[HHip], hip.RestWorld.Translation);
     }
 
-    /// <summary>A tail bone stands where the build poses it: the bind the reference states for it in the
-    /// EXPORTED part's own mesh space (<see cref="Remold.Core.Mesh.BindReference"/>), which can sit away from
-    /// the rest of the part that named it first.</summary>
+    /// <summary>An ancestor stands where the subject's skeleton rests it: the bind rest of the part that named
+    /// it first, whatever another part's bind says about the same bone.</summary>
     [Fact]
-    public void ExtraBones_StandATailBoneWhereTheReferencePlacesIt()
+    public void ExtraBones_StandAnAncestorWhereTheSubjectsSkeletonRestsIt()
     {
-        // the body names the head; the exported cloth's mesh space is offset 4 cm from the body's, so the
-        // reference carries the head's bind 4 cm up
+        // the body names the hip; a second part binds it 4 cm up
         var body = Skin(HRoot, HHip, HHead);
-        var skeleton = AssetExporter.SubjectSkeleton(
-            new[] { (body, (IReadOnlyList<string>?)null, (Matrix4x4?)null) }, h => Paths.GetValueOrDefault(h));
-
-        var tail = AssetExporter.ExtraBones(skeleton, new[] { HRoot, HHip }, uprighting: null,
-            reference: HeadFourCentimetresUp).Single();
-
-        Assert.Equal(HHead, tail.Hash);
-        Assert.Equal(RestUnity[HHead].Y + 0.04f, tail.RestWorld.Translation.Y, 5);
-        // and with no reference for it, it stays where the body put it
-        Assert.Equal(RestUnity[HHead], AssetExporter.ExtraBones(skeleton, new[] { HRoot, HHip },
-            uprighting: null).Single().RestWorld.Translation);
-    }
-
-    /// <summary>A lone export restates its skin to the reference wherever the reference names a bone: a
-    /// bone the part weights keeps its own bind (which is what the reference states for it), and a bone it
-    /// only tables stands where the build poses it. With no reference, nothing moves.</summary>
-    [Fact]
-    public void StandUnder_RestatesOnlyTheBonesTheReferenceNames()
-    {
-        var skin = Skin(HRoot, HHip, HHead);
-        var moved = Matrix4x4.CreateTranslation(0, -1.7f, 0);
-
-        var stood = AssetExporter.StandUnder(skin, new Dictionary<uint, Matrix4x4>
+        var higher = new MeshSkin
         {
-            [HHip] = skin.BindPoses[1],
-            [HHead] = moved,
-        });
-
-        Assert.Equal(skin.BoneHashes, stood.BoneHashes);
-        Assert.Equal(new[] { skin.BindPoses[0], skin.BindPoses[1], moved }, stood.BindPoses);
-        Assert.Same(skin, AssetExporter.StandUnder(skin, null));
-    }
-
-    private static Dictionary<uint, Matrix4x4> HeadFourCentimetresUp => new()
-    {
-        [HHead] = Matrix4x4.CreateTranslation(-RestUnity[HHead] - new Vector3(0, 0.04f, 0)),
-    };
-
-    /// <summary>The reference is stated in the exported part's BIND space, and the uprighting the glb bakes
-    /// stands that space up, so the reference comes first.</summary>
-    [Fact]
-    public void ExtraBones_ApplyTheReferenceBeforeTheUprighting()
-    {
+            BoneHashes = new[] { HHip },
+            BindPoses = new[] { Matrix4x4.CreateTranslation(-RestUnity[HHip] - new Vector3(0, 0.04f, 0)) },
+        };
         var skeleton = AssetExporter.SubjectSkeleton(
-            new[] { (Skin(HRoot, HHip, HHead), (IReadOnlyList<string>?)null, (Matrix4x4?)null) },
-            h => Paths.GetValueOrDefault(h));
-        var g = Matrix4x4.CreateRotationX(MathF.PI / 2);
+            new[]
+            {
+                (body, (IReadOnlyList<string>?)null, (Matrix4x4?)null),
+                (higher, (IReadOnlyList<string>?)null, (Matrix4x4?)null),
+            }, h => Paths.GetValueOrDefault(h));
 
-        var tail = AssetExporter.ExtraBones(skeleton, new[] { HRoot, HHip }, g, reference: HeadFourCentimetresUp).Single();
+        var hip = AssetExporter.ExtraBones(skeleton, new[] { HHead }, uprighting: null).Single(e => e.Hash == HHip);
 
-        Assert.Equal(RestUnity[HHead].Y + 0.04f, tail.RestWorld.Translation.Z, 4);   // +Y, then swung onto +Z
+        Assert.Equal(RestUnity[HHip], hip.RestWorld.Translation);
     }
 
     [Fact]
     public void ExtraBones_ComposeTheUprightingTheExportBakes()
     {
         var g = Matrix4x4.CreateRotationX(MathF.PI / 2);
-        var upright = AssetExporter.ExtraBones(TwoPartSubject(), new[] { HRoot, HHip }, g).Single();
+        var upright = AssetExporter.ExtraBones(TwoPartSubject(), new[] { HHead }, g).Single(e => e.Hash == HHip);
 
-        Assert.Equal(RestUnity[HHead].Y, upright.RestWorld.Translation.Z, 4);   // +Y swung onto +Z
+        Assert.Equal(RestUnity[HHip].Y, upright.RestWorld.Translation.Z, 4);   // +Y swung onto +Z
         Assert.Equal(0f, upright.RestWorld.Translation.Y, 4);
-        Assert.Equal(RestUnity[HHead].X, upright.RestWorld.Translation.X, 4);   // the rotation axis is untouched
+        Assert.Equal(RestUnity[HHip].X, upright.RestWorld.Translation.X, 4);   // the rotation axis is untouched
     }
 
 
-    // ---------------------------------------------------------- the tail offers only PAINTABLE bones
+    // ---------------------------------------------------------- the open carries the part's OWN bones
     //
-    // The armature spans the subject so weight can be painted onto another part's bone — but a build only
-    // ACCEPTS that paint when some pool candidate of the part actually poses the bone (PoolDerive's posed
-    // gate, over PoolDerive.PoolCandidates). Offering the rest hands the modder bones every send is certain
-    // to be refused at. The tail is filtered to the valid set; the part's own joints never are.
+    // A build lets a replacement weight only the bones of the part it replaces — the part's full-detail
+    // bone table — so that table, plus the ancestors that hold it in the hierarchy, is what a lone open
+    // carries. Nothing a roster says about other parts widens or narrows it.
 
     private const string FilterClothLogical = "f1111111111111111111111111111111.bundle";
     private const string FilterHairLogical = "f2222222222222222222222222222222.bundle";
@@ -843,14 +845,13 @@ public class SubjectArmatureTests
     /// alone — which the mesh lookup at path id 0 does not match.</summary>
     private const string MiscasedHairSlot = "HAIR1_LOD0";
 
-    /// <summary>A two-part subject for the filter: a cloth part posing root+hip and a hair part posing
-    /// root+head, each in its own bundle. <paramref name="hairTablesArm"/> gives the hair the arm bone at
-    /// ZERO weight — tabled, posed by nobody. <paramref name="hairUnreadable"/> takes its weights past
-    /// measurement while its bone table still reads, which is the shape the build holds a part back for.
-    /// <paramref name="hairSubSeed"/> is what the manifest stub SAYS the hair bundle holds — the content
-    /// identity, so a fixture changes it to stand for a game update rewriting that bundle.
-    /// <paramref name="hairInManifest"/> false leaves the hair in the catalog and out of the manifest,
-    /// which is a bundle nothing can locate.</summary>
+    /// <summary>A two-part subject: a cloth part posing root+hip and a hair part posing root+head, each in
+    /// its own bundle. <paramref name="hairTablesArm"/> gives the hair the arm bone at ZERO weight — tabled,
+    /// posed by nobody. <paramref name="hairUnreadable"/> takes its weights past measurement while its bone
+    /// table still reads, which is the shape the build holds a part back for. <paramref name="hairSubSeed"/>
+    /// is what the manifest stub SAYS the hair bundle holds — the content identity, so a fixture changes it
+    /// to stand for a game update rewriting that bundle. <paramref name="hairInManifest"/> false leaves the
+    /// hair in the catalog and out of the manifest, which is a bundle nothing can locate.</summary>
     private static GameVfs FilterBundles(TempGame g, bool hairTablesArm = false, bool hairUnreadable = false,
         byte hairSubSeed = 2, bool hairInManifest = true)
     {
@@ -866,18 +867,13 @@ public class SubjectArmatureTests
             new TestVfs.Bundle(FilterHairLogical, FilterHairPhys, hairSubSeed, hairInManifest));
     }
 
-    /// <summary>That subject's candidacy roster as the app hands it over — every part, with the flags the
-    /// four candidacy rules read. The hair is the one carrying the interesting flag in each case.
-    /// <paramref name="hairMesh"/> overrides the slot name the hair row addresses its mesh by.</summary>
-    private static AssetExporter.SubjectRoster FilterRoster(string hairToken = "hair1",
-        bool hairCastsShadows = true, VisibilityOverride hairVisibility = VisibilityOverride.None,
-        string? hairMesh = null) =>
+    /// <summary>That subject's roster as the app hands it over — every part. <paramref name="hairMesh"/>
+    /// overrides the slot name the hair row addresses its mesh by.</summary>
+    private static AssetExporter.SubjectRoster FilterRoster(string? hairMesh = null) =>
         new(new[]
         {
-            new AssetExporter.RosterPart(ClothSlot, "cloth1", FilterClothLogical, 0, true,
-                VisibilityOverride.None),
-            new AssetExporter.RosterPart(hairMesh ?? HairSlot, hairToken, FilterHairLogical, 0,
-                hairCastsShadows, hairVisibility),
+            new AssetExporter.RosterPart(ClothSlot, FilterClothLogical, 0),
+            new AssetExporter.RosterPart(hairMesh ?? HairSlot, FilterHairLogical, 0),
         });
 
     /// <summary>One LONE cloth export of that subject — the hair joins as a skeleton-only row, exactly as
@@ -897,117 +893,253 @@ public class SubjectArmatureTests
         return MeshGltf.ReadRiggedGlb(glb)!.Value.Skin.BoneHashes.ToArray();
     }
 
-    /// <summary>The unfiltered control for an omission test: the same subject, same export, no roster — so
-    /// the bone the filtered run must leave off is proved to have been on offer in the first place. Without
-    /// it a test asserting absence passes just as well against a subject that never had the bone.</summary>
-    private static uint[] UnfilteredClothJoints(bool hairTablesArm = false, bool hairUnreadable = false)
+    /// <summary>A roster whose rows all name bundles that don't exist: every row fails to measure, so
+    /// candidacy is unknown for the whole subject.</summary>
+    private static AssetExporter.SubjectRoster UnreadableRoster() =>
+        new(new[]
+        {
+            new AssetExporter.RosterPart(ClothSlot, "nosuchbundle1", 0),
+            new AssetExporter.RosterPart(HairSlot, "nosuchbundle2", 0),
+        });
+
+    /// <summary>The lone cloth carries its own table and nothing of the hair's, whatever the roster: none,
+    /// every part, one no row of which reads, and one that leaves the cloth out. Only the unreadable roster
+    /// reports, and what it reports is that nothing about the subject was measured.</summary>
+    [Fact]
+    public void ALoneOpen_CarriesThePartsOwnTable_WhateverTheRosterSays()
     {
+        var rosters = new (string Name, AssetExporter.SubjectRoster? Roster)[]
+        {
+            ("none", null),
+            ("always", FilterRoster()),
+            ("unreadable", UnreadableRoster()),
+            ("hair only", new AssetExporter.SubjectRoster(new[]
+            {
+                new AssetExporter.RosterPart(HairSlot, FilterHairLogical, 0),
+            })),
+        };
+        foreach (var (name, roster) in rosters)
+        {
+            using var g = new TempGame();
+            var degraded = new List<string>();
+            Assert.True(new[] { HRoot, HHip }.SequenceEqual(LoneClothJoints(g, FilterBundles(g), roster, degraded)),
+                name);
+            Assert.Equal(name == "unreadable" ? new[] { ClothSlot, HairSlot, AssetExporter.RosterUnfiltered }
+                : Array.Empty<string>(), degraded.ToArray());
+        }
+    }
+
+    /// <summary>The table is the part's bone table, not the bones it weights: a bone the game's own mesh
+    /// carries at zero weight is one a build skins a replacement through, so it is offered. The same bone
+    /// tabled by a SIBLING is not.</summary>
+    [Fact]
+    public void ALoneOpen_CarriesABoneThePartTablesWithoutWeighting_AndNotOneOnlyASiblingTables()
+    {
+        using var g = new TempGame();
+        Assert.Equal(new[] { HRoot, HHip, HArm }, LoneClothJoints(g, ArmTablingClothBundles(g), FilterRoster()));
+
         using var h = new TempGame();
-        return LoneClothJoints(h, FilterBundles(h, hairTablesArm, hairUnreadable), roster: null);
+        Assert.Equal(new[] { HRoot, HHip },
+            LoneClothJoints(h, FilterBundles(h, hairTablesArm: true), FilterRoster()));
     }
 
+    /// <summary>The record beside the part's own glb lists its table, in table order, which is what the
+    /// Blender session's send check reads.</summary>
     [Fact]
-    public void ALoneTail_OffersASiblingsBone_WhenTheSiblingCanPoolForThisPart()
+    public void ALoneOpen_RecordsThePartsOwnTableBesideItsGlb()
     {
         using var g = new TempGame();
-        var joints = LoneClothJoints(g, FilterBundles(g), FilterRoster());
+        LoneClothJoints(g, ArmTablingClothBundles(g), FilterRoster());
 
-        Assert.Equal(new[] { HRoot, HHip }, joints.Take(2).ToArray());   // its own joints, on their own indices
-        Assert.Contains(HHead, joints);                                  // the hair's bone, paintable
+        Assert.Equal(new[] { HRoot, HHip, HArm }.Select(h => h.ToString("x8")),
+            PreviewMaps.ReadOwnBones(g.At(Path.Combine("meshes", ClothSlot + ".glb"))));
     }
 
-    /// <summary>The untouched-send invariant: the filter selects among the APPENDED bones only, so the
-    /// part's own joint prefix is byte-for-byte the prefix it would have had with no filter and with no
-    /// tail at all.</summary>
-    [Fact]
-    public void TheFilter_LeavesThePartsOwnJointPrefixAlone()
-    {
-        using var g = new TempGame();
-        // the hair is Fight-only, so its bone is filtered out of an Always part's tail entirely
-        var filtered = LoneClothJoints(g, FilterBundles(g), FilterRoster(hairToken: "hair1_Fight"));
-        using var h = new TempGame();
-        var unfiltered = LoneClothJoints(h, FilterBundles(h), roster: null);
-
-        Assert.Equal(new[] { HRoot, HHip }, filtered);                     // nothing but its own joints left
-        Assert.Equal(filtered, unfiltered.Take(filtered.Length).ToArray());  // …and they are the same joints
-        Assert.Equal(new[] { HHead }, unfiltered.Skip(2).ToArray());       // which the unfiltered tail follows
-    }
-
-    [Fact]
-    public void ALoneTail_OmitsABonePosedOnlyByAPresenceExcludedPart()
-    {
-        Assert.Contains(HHead, UnfilteredClothJoints());   // on offer with no roster to judge it
-
-        using var g = new TempGame();
-        // on screen only in combat, while the cloth draws everywhere: it can't vouch for a bone
-        var joints = LoneClothJoints(g, FilterBundles(g), FilterRoster(hairToken: "hair1_Fight"));
-
-        Assert.DoesNotContain(HHead, joints);
-    }
-
-    [Fact]
-    public void ALoneTail_OmitsABonePosedOnlyByAShadowOffPart()
-    {
-        Assert.Contains(HHead, UnfilteredClothJoints());
-
-        using var g = new TempGame();
-        var joints = LoneClothJoints(g, FilterBundles(g), FilterRoster(hairCastsShadows: false));
-
-        Assert.DoesNotContain(HHead, joints);
-    }
-
-    [Fact]
-    public void ALoneTail_OmitsABonePosedOnlyByAPartTheGameCanWithhold()
-    {
-        Assert.Contains(HHead, UnfilteredClothJoints());
-
-        using var g = new TempGame();
-        var joints = LoneClothJoints(g, FilterBundles(g),
-            FilterRoster(hairVisibility: VisibilityOverride.CoatList));
-
-        Assert.DoesNotContain(HHead, joints);
-    }
-
-    /// <summary>Weighted, never tabled: a bone every candidate merely carries at zero weight is exactly what
-    /// the build's posed gate refuses, so it never reaches a tail either — even though the subject's
-    /// skeleton has it, read off that part's bone table.</summary>
-    [Fact]
-    public void ALoneTail_OmitsABoneTheCandidatesOnlyTable()
-    {
-        using var g = new TempGame();
-        var vfs = FilterBundles(g, hairTablesArm: true);
-
-        Assert.Contains(HArm, LoneClothJoints(g, vfs, roster: null));   // the skeleton really does carry it
-        using var h = new TempGame();
-        var joints = LoneClothJoints(h, FilterBundles(h, hairTablesArm: true), FilterRoster());
-
-        Assert.Contains(HHead, joints);        // the hair POSES this one
-        Assert.DoesNotContain(HArm, joints);   // …and only tables this one
-    }
-
-    /// <summary>A part whose weights can't be measured is left out of the candidacy roster altogether, as
-    /// the build holds it back from pool derivation: offering it with its bone TABLE standing in for a posed
-    /// set would put back the very bones the posed gate exists to refuse.</summary>
-    [Fact]
-    public void ALoneTail_OmitsABonePosedOnlyByAPartWhoseWeightsCannotBeRead()
-    {
-        // the same unmeasurable hair, with no roster: its bone is still on the skeleton and still offered
-        Assert.Contains(HHead, UnfilteredClothJoints(hairUnreadable: true));
-
-        using var g = new TempGame();
-        var joints = LoneClothJoints(g, FilterBundles(g, hairUnreadable: true), FilterRoster());
-
-        Assert.Equal(new[] { HRoot, HHip }, joints);
-    }
-
-    // ------------------------------------------------------- the same tail, measured as few times as it can be
+    // ------------------------------------------------- where a bone the part tables but does not weight stands
     //
-    // Nothing below may change WHAT a run offers — only how much reading and summing it took to get there.
-    // Two savings, and one counter each: the export loop already fetched the mesh field for every part it
-    // reads, so the candidacy pass reuses it instead of fetching it again (MeshReads); and the mesh-derived
-    // half of candidacy is fixed by the bundle's bytes, so it is memoized by content across runs
-    // (WeightScans). Every test here asserts the joints alongside the counter — a fast wrong tail is a
-    // regression, not an optimization.
+    // The game's skinning pass poses every bone of a part's table by the part's own bind, weighted or not, so
+    // that is where the bone stands in Blender, whatever bind a sibling that weights it states.
+
+    /// <summary>A cloth tabling the arm at zero weight, bound where the arm rests, beside a hair that weights
+    /// the arm and binds it half a metre higher. Both parts share one placement in the rig, so nothing about
+    /// where they sit sets them apart.</summary>
+    private static GameVfs ArmBoundApartBundles(TempGame g)
+    {
+        var abw = g.At("AssetBundles_Windows");
+        Directory.CreateDirectory(abw);
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(abw, FilterClothPhys + ".bundle"), ClothSlot,
+            SessionTri, SessionIdx, new[] { HRoot, HHip }, bundleName: FilterClothLogical,
+            tabledOnlyBones: new[] { HArm },
+            bindPoses: new Dictionary<uint, Matrix4x4> { [HArm] = Matrix4x4.CreateTranslation(-ArmRest) });
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(abw, FilterHairPhys + ".bundle"), HairSlot,
+            SessionTri, SessionIdx, new[] { HRoot, HHead, HArm }, bundleName: FilterHairLogical,
+            bindPoses: new Dictionary<uint, Matrix4x4> { [HArm] = Matrix4x4.CreateTranslation(-ArmRaised) });
+        return TestVfs.Create(g.Root, Array.Empty<(string, string)>(), null,
+            (FilterClothLogical, FilterClothPhys), (FilterHairLogical, FilterHairPhys));
+    }
+
+    private static readonly Vector3 ArmRest = new(0.30f, 1.20f, 0);
+    private static readonly Vector3 ArmRaised = new(0.30f, 1.70f, 0);
+
+    /// <summary>One run over <see cref="ArmBoundApartBundles"/> with a roster of both parts, each placed at
+    /// the rig's origin: the lone cloth file, or with <paramref name="combinedOrder"/> a combined session of
+    /// the parts in that order. Returns the arm joint's world position in the file written.</summary>
+    private static Vector3 ArmJointIn(TempGame g, string[]? combinedOrder = null)
+    {
+        var vfs = ArmBoundApartBundles(g);
+        Directory.CreateDirectory(g.At("meshes"));
+        var lone = g.At(Path.Combine("meshes", ClothSlot + ".glb"));
+        var combined = g.At(Path.Combine("meshes", "_combined.glb"));
+        var rows = new Dictionary<string, (string, string, string, string?, IReadOnlyList<float>?, MeshSelector, string?)>
+        {
+            ["cloth1"] = ("cloth1", FilterClothLogical, ClothSlot, combinedOrder is null ? lone : null, null, 0L, null),
+            ["hair1"] = ("hair1", FilterHairLogical, HairSlot, null, null, 0L, null),
+        };
+        var spec = (combinedOrder ?? new[] { "cloth1", "hair1" }).Select(t => rows[t]).ToList();
+        AssetExporter.BuildRiggedGlbsCore(g.Root, vfs, new Outfit(0, "VesnaSSR01", OutfitKind.Base), "Vesna",
+            spec, g.At("textures"), null, combinedOrder is null ? null : combined, null, FilterRoster(), null,
+            new CandidacyCache(null), default,
+            placementOf: (_, _) => new RigPlacement.Placed(Matrix4x4.Identity, null, null));
+        var glb = combinedOrder is null ? lone : combined;
+        var node = ModelRoot.Load(glb).LogicalNodes.Single(n => n.Name.EndsWith($"{HArm:x8}", StringComparison.Ordinal));
+        return node.WorldMatrix.Translation;
+    }
+
+    /// <summary>A bone the part lists and does not weight stands at the part's OWN bind in its lone file,
+    /// even though the hair beside it weights the bone and binds it half a metre higher.
+    ///
+    /// <para>Route: OpenSessionBlenderAsync → AssetExporter.BuildRiggedGlbs (per-part) → the part's game
+    /// skin → MeshGltf.ExportRiggedGlb.</para></summary>
+    [Fact]
+    public void ALoneOpen_StandsABoneThePartTablesWithoutWeighting_AtThePartsOwnBind()
+    {
+        using var g = new TempGame();
+        var arm = ArmJointIn(g);
+
+        // glTF reflects X; the cloth's own bind, not the hair's
+        Assert.Equal(-ArmRest.X, arm.X, 4);
+        Assert.Equal(ArmRest.Y, arm.Y, 4);
+    }
+
+    /// <summary>In a combined session the shared armature stands a bone two included parts bind differently
+    /// where the lead part binds it: the body, else the session's first part. With the cloth first, the arm
+    /// stands at the cloth's own bind though the hair weights it elsewhere; with the hair first, at the
+    /// hair's.
+    ///
+    /// <para>Route: OpenSessionBlenderAsync's combined build → AssetExporter.BuildRiggedGlbs with combinedOut
+    /// → AssetExporter.TableRests → MeshGltf.ExportCombinedRiggedGlb.</para></summary>
+    [Fact]
+    public void ACombinedSession_StandsABoneTwoPartsBindDifferently_WhereTheLeadBindsIt()
+    {
+        using (var g = new TempGame())
+            Assert.Equal(ArmRest.Y, ArmJointIn(g, new[] { "cloth1", "hair1" }).Y, 4);
+        using (var h = new TempGame())
+            Assert.Equal(ArmRaised.Y, ArmJointIn(h, new[] { "hair1", "cloth1" }).Y, 4);
+    }
+
+    /// <summary>An edit that weights a bone its part tables but the game's own part does not weight opens
+    /// with that bone at the part's own bind, wherever the edit's file stood it — here at the hair's bind,
+    /// half a metre up — and with its weights in place.
+    ///
+    /// <para>Route: OpenSessionBlenderAsync → PrepareSessionPartGlb's refit of the edit onto this run's
+    /// rigged build of the part.</para></summary>
+    [Fact]
+    public void ALoneOpenOfAnEditWeightingABoneThePartOnlyTables_StandsItAtThePartsOwnBind()
+    {
+        using var g = new TempGame();
+        ArmJointIn(g);
+        var rigged = g.At(Path.Combine("meshes", ClothSlot + ".glb"));
+
+        // the edit: vertex 2 half on the hip, half on the arm, whose joint the file stands at the hair's bind
+        var painted = Part(ClothSlot, 2);
+        painted.Channels["BlendIndices"][8] = 1f;
+        painted.Channels["BlendWeight"][8] = 0.5f;
+        painted.Channels["BlendIndices"][9] = 2f;
+        painted.Channels["BlendWeight"][9] = 0.5f;
+        var skin = new MeshSkin
+        {
+            BoneHashes = new[] { HRoot, HHip, HArm },
+            BindPoses = new[]
+            {
+                Matrix4x4.Identity, Matrix4x4.Identity, Matrix4x4.CreateTranslation(-ArmRaised),
+            },
+        };
+        var edit = g.At("cloth_edit.glb");
+        MeshGltf.ExportRiggedGlb(painted, skin, _ => null, edit);
+
+        var prepared = g.At("cloth_prepared.glb");
+        Assert.True(MainWindowViewModel.PrepareSessionPartGlb(rigged, edit, ClothSlot, prepared, null));
+
+        var arm = ModelRoot.Load(prepared).LogicalNodes
+            .Single(n => n.Name.EndsWith($"{HArm:x8}", StringComparison.Ordinal)).WorldMatrix.Translation;
+        Assert.Equal(ArmRest.Y, arm.Y, 4);
+        var payload = MeshGltf.ImportPayload(prepared, ClothSlot);
+        Assert.Equal(Array.IndexOf(payload.SkinJointHashes!, HArm), payload.JointIndices![2 * 4 + 1]);
+        Assert.Equal(0.5f, payload.JointWeights![2 * 4 + 1], 3);
+    }
+
+    // ------------------------------------------------- the ancestors that hold a part's bones
+
+    private const string AncestorBodyLogical = "a1111111111111111111111111111111.bundle";
+    private const string AncestorHairLogical = "a2222222222222222222222222222222.bundle";
+    private const string AncestorBodyPhys = "99999999999999999999999999999991";
+    private const string AncestorHairPhys = "99999999999999999999999999999992";
+
+    /// <summary>A body tabling root and hip, and a hair tabling the head alone, both rigged on the same
+    /// root/Hip_M/Head_M chain. The hair's own table holds no ancestor of its head.</summary>
+    private static GameVfs AncestorBundles(TempGame g)
+    {
+        var abw = g.At("AssetBundles_Windows");
+        Directory.CreateDirectory(abw);
+        var nodes = new[]
+        {
+            new SyntheticBundle.RigNode("root", -1, 0f, 0f, 0f),
+            new SyntheticBundle.RigNode("Hip_M", 0, 0f, 0.9f, 0f),
+            new SyntheticBundle.RigNode("Head_M", 1, 0.1f, 0.7f, 0f),
+        };
+        SyntheticBundle.BuildSelfRiggedMesh(Path.Combine(abw, AncestorBodyPhys + ".bundle"), "body1_lod0",
+            SessionTri, SessionIdx, new[] { BoneTable.Hash("root"), BoneTable.Hash("root/Hip_M") }, nodes,
+            skinBones: new[] { 0, 1 }, bundleName: AncestorBodyLogical);
+        SyntheticBundle.BuildSelfRiggedMesh(Path.Combine(abw, AncestorHairPhys + ".bundle"), "hair1_lod0",
+            SessionTri, SessionIdx, new[] { BoneTable.Hash("root/Hip_M/Head_M") }, nodes,
+            skinBones: new[] { 2 }, bundleName: AncestorHairLogical);
+        return TestVfs.Create(g.Root, Array.Empty<(string, string)>(), null,
+            (AncestorBodyLogical, AncestorBodyPhys), (AncestorHairLogical, AncestorHairPhys));
+    }
+
+    /// <summary>Through the real build: the lone hair carries its head and, appended after it, the root and
+    /// hip the body's skeleton holds it by — and nothing else of the body's. With the body left out of the
+    /// run the subject's skeleton has no such bones, and the head stands alone.</summary>
+    [Fact]
+    public void ALoneOpen_CarriesTheAncestorsThatHoldThePartsBones_FromTheSubjectsSkeleton()
+    {
+        uint root = BoneTable.Hash("root"), hip = BoneTable.Hash("root/Hip_M"),
+            head = BoneTable.Hash("root/Hip_M/Head_M");
+        uint[] HairJoints(bool withBody)
+        {
+            using var g = new TempGame();
+            var vfs = AncestorBundles(g);
+            Directory.CreateDirectory(g.At("meshes"));
+            var glb = g.At(Path.Combine("meshes", "hair1_lod0.glb"));
+            var specs = new List<(string, string, string, string?, IReadOnlyList<float>?, Remold.Core.Bundles.MeshSelector, string?)>();
+            if (withBody) specs.Add(("body1", AncestorBodyLogical, "body1_lod0", null, null, 0L, null));
+            specs.Add(("hair1", AncestorHairLogical, "hair1_lod0", glb, null, 0L, null));
+            AssetExporter.BuildRiggedGlbs(g.Root, vfs, new Outfit(0, "VesnaSSR01", OutfitKind.Base), "Vesna",
+                specs, g.At("textures"));
+            return MeshGltf.ReadRiggedGlb(glb)!.Value.Skin.BoneHashes.ToArray();
+        }
+
+        Assert.Equal(new[] { head, root, hip }, HairJoints(withBody: true));
+        Assert.Equal(new[] { head }, HairJoints(withBody: false));
+    }
+
+    // ------------------------------------------------------- the candidacy pass, measured as few times as it can be
+    //
+    // The roster's measurement names the subject's hidden bones; it never changes which bones are carried or
+    // where they stand. Two savings, and one counter each: the export loop already fetched the mesh field for
+    // every part it reads, so the candidacy pass reuses it instead of fetching it again (MeshReads); and the
+    // measurement is fixed by the bundle's bytes, so it is memoized by content across runs (WeightScans).
+    // Every test here asserts the joints alongside the counter.
 
     /// <summary>The same lone cloth export as <see cref="LoneClothJoints"/>, on a candidacy cache the test
     /// owns so it can read the counters back. <paramref name="includeHair"/> false drops the hair from the
@@ -1030,7 +1162,7 @@ public class SubjectArmatureTests
 
     /// <summary>OPT 1: a roster row the export loop already read costs the candidacy pass NO read of its
     /// own. Both parts of this subject are export rows — the cloth for its glb, the hair for its share of
-    /// the skeleton — so the pass fetches nothing, and the tail is the one the filter wrote before.</summary>
+    /// the skeleton — so the pass fetches nothing.</summary>
     [Fact]
     public void TheCandidacyPass_ReadsNoMeshTheExportLoopAlreadyRead()
     {
@@ -1040,19 +1172,17 @@ public class SubjectArmatureTests
 
         Assert.Equal(0, cache.MeshReads);
         Assert.Equal(2, cache.WeightScans);     // both rows still measured — once each, in the loop
-        Assert.Equal(new[] { HRoot, HHip }, joints.Take(2).ToArray());
-        Assert.Contains(HHead, joints);
+        Assert.Equal(new[] { HRoot, HHip }, joints);
     }
 
     /// <summary>…and the counter is real: a roster row the export never reads still costs one bundle read
-    /// and one field fetch, and its candidacy still lands (the presence-excluded hair takes its bone off the
-    /// tail).</summary>
+    /// and one field fetch.</summary>
     [Fact]
     public void TheCandidacyPass_StillReadsARosterRowTheExportSkipped()
     {
         using var g = new TempGame();
         var cache = new CandidacyCache(null);
-        var joints = LoneClothJoints(g, FilterBundles(g), FilterRoster(hairToken: "hair1_Fight"), cache,
+        var joints = LoneClothJoints(g, FilterBundles(g), FilterRoster(), cache,
             includeHair: false);
 
         Assert.Equal(1, cache.BundleReads);      // the hair's bundle, which no export row opened
@@ -1064,18 +1194,16 @@ public class SubjectArmatureTests
     /// that hands it a field selects <c>m_Name</c> case-SENSITIVELY at path id 0. A roster row differing
     /// from its export row only in case therefore addresses a mesh the loop never read, and must take the
     /// same route — and reach the same answer — as a row the export never touched at all. Claiming it in the
-    /// loop would answer a row the gap pass drops, and the tail and the degraded report would both move
-    /// depending on whether the part happened to be exported.</summary>
+    /// loop would answer a row the gap pass drops, and the degraded report would move depending on whether
+    /// the part happened to be exported.</summary>
     [Fact]
     public void AMiscasedRosterRow_MeasuresLikeARowTheExportNeverRead()
     {
-        // the control that gives the assertions below their teeth: when the names agree, the row measures,
-        // nothing degrades, and the hair's bone IS on offer
+        // the control that gives the assertions below their teeth: when the names agree, the row measures
+        // and nothing degrades
         using var ok = new TempGame();
         var agreeingDegraded = new List<string>();
-        var agreeing = LoneClothJoints(ok, FilterBundles(ok), FilterRoster(), new CandidacyCache(null),
-            agreeingDegraded);
-        Assert.Contains(HHead, agreeing);
+        LoneClothJoints(ok, FilterBundles(ok), FilterRoster(), new CandidacyCache(null), agreeingDegraded);
         Assert.Empty(agreeingDegraded);
 
         // the export loop reads "hair1_lod0"; the roster row names it in upper case
@@ -1093,13 +1221,12 @@ public class SubjectArmatureTests
         Assert.Equal(new[] { MiscasedHairSlot }, gapDegraded.ToArray());
         Assert.Equal(gapDegraded, loopDegraded);
         Assert.Equal(throughGap, throughLoop);
-        Assert.DoesNotContain(HHead, throughLoop);   // unmeasured ⇒ not a candidate ⇒ not offered
     }
 
     /// <summary>OPT 2: the mesh-derived half of candidacy is a function of the bundle's bytes, so a second
-    /// open of the same subject sums no skin stream at all — and writes the very same tail.</summary>
+    /// open of the same subject sums no skin stream at all — and writes the very same armature.</summary>
     [Fact]
-    public void AWarmCandidacyMemo_SumsNoWeightsAndWritesTheSameTail()
+    public void AWarmCandidacyMemo_SumsNoWeightsAndWritesTheSameArmature()
     {
         using var g = new TempGame();
         var vfs = FilterBundles(g);
@@ -1115,7 +1242,6 @@ public class SubjectArmatureTests
         Assert.Equal(0, warm.WeightScans);
         Assert.Equal(2, warm.Hits);
         Assert.Equal(first, second);
-        Assert.Contains(HHead, second);
 
         // Keys are one-way and payloads are packed hashes, so nothing game-derived lands in the file.
         var text = File.ReadAllText(memo);
@@ -1123,10 +1249,10 @@ public class SubjectArmatureTests
         Assert.DoesNotContain(HairSlot, text, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>A <see cref="CandidacyCache"/> UNIT test, straight against the cache: no export runs here
-    /// and no tail is owed. The memo is read whole on the first lookup of an open, so it is capped, and the
-    /// cap must evict the least recently touched — a subject the modder is working on now must not be thrown
-    /// out for one they opened last month.</summary>
+    /// <summary>A <see cref="CandidacyCache"/> UNIT test, straight against the cache: no export runs here.
+    /// The memo is read whole on the first lookup of an open, so it is capped, and the cap must evict the
+    /// least recently touched — a subject the modder is working on now must not be thrown out for one they
+    /// opened last month.</summary>
     [Fact]
     public void TheCandidacyMemo_KeepsItsMostRecentRowsWhenItFills()
     {
@@ -1151,16 +1277,14 @@ public class SubjectArmatureTests
 
     /// <summary>A memo hit spares the GAP pass the BUNDLE, not just the scan. The key is minted from the
     /// manifest's stated content identity, so the memo is asked before anything is opened: a roster row the
-    /// export never read costs the second open no segment read, no de-XOR, no field fetch and no sum. Keyed
-    /// on a hash of the bytes instead, every one of those rows would still be read and deobfuscated in full
-    /// before the memo could be consulted at all, which is the dear half.</summary>
+    /// export never read costs the second open no segment read, no de-XOR, no field fetch and no sum.</summary>
     [Fact]
     public void AWarmCandidacyMemo_SparesTheGapPassItsRead()
     {
         using var g = new TempGame();
         var vfs = FilterBundles(g);
         var memo = g.At("candidacy.json");
-        var roster = FilterRoster(hairToken: "hair1_Fight");
+        var roster = FilterRoster();
 
         var cold = new CandidacyCache(memo);
         var first = LoneClothJoints(g, vfs, roster, cold, includeHair: false);
@@ -1177,7 +1301,7 @@ public class SubjectArmatureTests
     }
 
     /// <summary>A memo that won't parse is not an error — it is a cold one. Everything is measured afresh,
-    /// the tail is the same, and the file is taken over so the run after it is warm again.</summary>
+    /// the armature is the same, and the file is taken over so the run after it is warm again.</summary>
     [Fact]
     public void ACorruptCandidacyMemo_ReMeasuresAndTakesTheFileOver()
     {
@@ -1191,8 +1315,7 @@ public class SubjectArmatureTests
 
         Assert.Equal(2, over.WeightScans);
         Assert.Equal(0, over.Hits);
-        Assert.Equal(new[] { HRoot, HHip }, joints.Take(2).ToArray());
-        Assert.Contains(HHead, joints);
+        Assert.Equal(new[] { HRoot, HHip }, joints);
 
         var after = new CandidacyCache(memo);
         Assert.Equal(joints, LoneClothJoints(g, vfs, FilterRoster(), after));
@@ -1202,7 +1325,7 @@ public class SubjectArmatureTests
     /// <summary>The key is the bundle's CONTENT: the same names over different content is a miss. This is a
     /// game update in miniature — one bundle rewritten (different vertex blob, same mesh name, same bones)
     /// and the manifest restating what that bundle now holds, which is the identity the memo reads. The
-    /// updated bundle re-measures, the untouched one is still served, and the tail must not move.</summary>
+    /// updated bundle re-measures, the untouched one is still served, and the armature must not move.</summary>
     [Fact]
     public void ChangedBundleContent_MissesTheMemoAndReMeasures()
     {
@@ -1344,8 +1467,7 @@ public class SubjectArmatureTests
     }
 
     /// <summary>A part whose weights can't be measured is never memoized as anything, so it degrades on
-    /// every run alike — the caller is told the same thing warm as it is cold, and offers the same tail.
-    /// A memo that quietly stopped reporting a drop would let a caller keep a tail it must not keep.</summary>
+    /// every run alike — the caller is told the same thing warm as it is cold.</summary>
     [Fact]
     public void AnUnmeasurableRow_DegradesTheSameWarmAsCold()
     {
@@ -1371,122 +1493,9 @@ public class SubjectArmatureTests
         Assert.Equal(2, warm.WeightScans);
     }
 
-    /// <summary>The combined session ships ONE armature every part binds to, so its tail can only be the
-    /// UNION of what its parts could each paint. A bone valid for one included part and not another is
-    /// offered; a lone session is where a part gets its exact set.</summary>
-    [Fact]
-    public void ACombinedTail_TakesTheUnionOfTheIncludedPartsValidSets()
-    {
-        var roster = new[]
-        {
-            new PoolDerive.PartBones(ClothSlot, new HashSet<uint> { HRoot, HHip },
-                PosedBones: new HashSet<uint> { HRoot, HHip }),
-            new PoolDerive.PartBones(HairSlot, new HashSet<uint> { HRoot, HHead },
-                Presence: new PartPresence(PresenceContext.Fight, PartPresence.NoVariant),
-                PosedBones: new HashSet<uint> { HRoot, HHead }),
-        };
-        // the combat-only hair pools for nobody but itself, so its bone is valid for it and not for the cloth
-        Assert.DoesNotContain(HHead, AssetExporter.ValidTailBones(roster, ClothSlot));
-        Assert.Contains(HHead, AssetExporter.ValidTailBones(roster, HairSlot));
-
-        var parts = new[] { new MeshGltf.RiggedPart(Part("cloth_lod0", 1), Skin(HRoot)) };
-        var union = new HashSet<uint>(AssetExporter.ValidTailBones(roster, ClothSlot));
-        union.UnionWith(AssetExporter.ValidTailBones(roster, HairSlot));
-
-        Assert.Equal(new[] { HHip, HHead },
-            AssetExporter.CombinedExtraBones(TwoPartSubject(), parts, union).Select(e => e.Hash).ToArray());
-        // …and one part's own set alone would have dropped it — which is what the union is there to prevent
-        Assert.Equal(new[] { HHip },
-            AssetExporter.CombinedExtraBones(TwoPartSubject(), parts,
-                AssetExporter.ValidTailBones(roster, ClothSlot)).Select(e => e.Hash).ToArray());
-    }
-
-    /// <summary>The combined fixture: a cloth part TABLING the arm at zero weight on top of the two bones it
-    /// poses, beside the hair. The arm is then a subject bone no candidate poses — on the skeleton, and off
-    /// every filtered tail.</summary>
-    private static GameVfs ArmTablingClothBundles(TempGame g)
-    {
-        var abw = g.At("AssetBundles_Windows");
-        Directory.CreateDirectory(abw);
-        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(abw, FilterClothPhys + ".bundle"), ClothSlot,
-            SessionTri, SessionIdx, new[] { HRoot, HHip }, bundleName: FilterClothLogical,
-            tabledOnlyBones: new[] { HArm });
-        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(abw, FilterHairPhys + ".bundle"), HairSlot,
-            SessionTri, SessionIdx, new[] { HRoot, HHead }, bundleName: FilterHairLogical);
-        return TestVfs.Create(g.Root, Array.Empty<(string, string)>(), null,
-            (FilterClothLogical, FilterClothPhys), (FilterHairLogical, FilterHairPhys));
-    }
-
-    /// <summary>One COMBINED session over that fixture, written to <paramref name="name"/>, and the cloth's
-    /// joint hashes in it. The cloth comes from a workspace glb riding one bone: reduced to the bones its
-    /// geometry rides, it leaves hip and arm to the shared tail.</summary>
-    private static uint[] CombinedJoints(TempGame g, GameVfs vfs, string name,
-        AssetExporter.SubjectRoster? roster, ICollection<string>? degraded = null)
-    {
-        Directory.CreateDirectory(g.At("meshes"));
-        var ws = g.At(Path.Combine("meshes", "cloth_edit.glb"));
-        if (!File.Exists(ws))
-            MeshGltf.ExportRiggedGlb(Part(ClothSlot, 1), Skin(HRoot), h => Paths.GetValueOrDefault(h), ws);
-        var combined = g.At(Path.Combine("meshes", name + ".glb"));
-        AssetExporter.BuildRiggedGlbs(g.Root, vfs, new Outfit(0, "VesnaSSR01", OutfitKind.Base), "Vesna",
-            new List<(string, string, string, string?, IReadOnlyList<float>?, Remold.Core.Bundles.MeshSelector, string?)>
-            {
-                ("cloth1", FilterClothLogical, ClothSlot, null, null, 0L, ws),
-                ("hair1", FilterHairLogical, HairSlot, null, null, 0L, null),
-            },
-            g.At("textures"), combinedOut: combined, roster: roster, rosterDegraded: degraded);
-        return MeshGltf.ImportPayload(combined, ClothSlot).SkinJointHashes!;
-    }
-
-    /// <summary>The combined ROUTE really does apply it. An edited part's re-read skin is reduced to the
-    /// bones its geometry rides, which is what leaves the rest of its game bone table standing as tail —
-    /// including one it only tabled, which no candidate poses and the session must not offer.</summary>
-    [Fact]
-    public void ACombinedSession_FiltersTheTailItAppends()
-    {
-        using var g = new TempGame();
-        var vfs = ArmTablingClothBundles(g);
-
-        var unfiltered = CombinedJoints(g, vfs, "unfiltered", null);
-        Assert.Contains(HHip, unfiltered);
-        Assert.Contains(HArm, unfiltered);      // the bone nothing poses, offered by the old rule
-
-        var filtered = CombinedJoints(g, vfs, "filtered", FilterRoster());
-        Assert.Contains(HHip, filtered);        // the cloth poses this one, so it stays paintable
-        Assert.DoesNotContain(HArm, filtered);  // …and nothing poses this one
-    }
-
-    // ------------------------------------------------------- unknown candidacy offers MORE, never less
-    //
-    // Filtering is only ever sound where the roster was actually read. Where it wasn't — every row failing,
-    // or the exported part missing from the rows that did — the answer is "unknown", and unknown must widen
-    // the offer back to the whole skeleton rather than narrow it to nothing.
-
-    /// <summary>A roster whose rows all name bundles that don't exist. Every row fails to measure, so nothing
-    /// was learned about the subject — which is a different answer from learning that its parts pose
-    /// nothing, and an empty valid set would have filtered the entire tail away.</summary>
-    private static AssetExporter.SubjectRoster UnreadableRoster() =>
-        new(new[]
-        {
-            new AssetExporter.RosterPart(ClothSlot, "cloth1", "nosuchbundle1", 0, true, VisibilityOverride.None),
-            // Fight-gated: had this row read, it would have taken the head bone off an Always part's tail,
-            // so the head surviving proves the fallback and not a filter that happened to admit it
-            new AssetExporter.RosterPart(HairSlot, "hair1_Fight", "nosuchbundle2", 0, true, VisibilityOverride.None),
-        });
-
-    [Fact]
-    public void ALoneTail_ARosterNoRowOfWhichReads_IsUnfiltered()
-    {
-        using var g = new TempGame();
-        var joints = LoneClothJoints(g, FilterBundles(g), UnreadableRoster());
-
-        Assert.Equal(new[] { HRoot, HHip }, joints.Take(2).ToArray());   // its own joints, unmoved
-        Assert.Contains(HHead, joints);                                  // …and the whole skeleton behind them
-    }
-
-    /// <summary>The caller is told twice over: the drop narrows the tail (degraded), and the bundle's bytes
-    /// were unavailable this run (unreadable) — a rerun may read them, so a caller caching the result keyed
-    /// on content identities alone must not keep this one.</summary>
+    /// <summary>The caller is told twice over: the drop leaves the hidden bones fewer parts to rest on
+    /// (degraded), and the bundle's bytes were unavailable this run (unreadable) — a rerun may read them, so
+    /// a caller caching the result keyed on content identities alone must not keep this one.</summary>
     [Fact]
     public void ARosterRowWhoseBundleWillNotRead_IsReportedUnreadable()
     {
@@ -1496,19 +1505,19 @@ public class SubjectArmatureTests
         // the cloth row reads; only the hair names a bundle that isn't there
         var roster = new AssetExporter.SubjectRoster(new[]
         {
-            new AssetExporter.RosterPart(ClothSlot, "cloth1", FilterClothLogical, 0, true, VisibilityOverride.None),
-            new AssetExporter.RosterPart(HairSlot, "hair1", "nosuchbundle", 0, true, VisibilityOverride.None),
+            new AssetExporter.RosterPart(ClothSlot, FilterClothLogical, 0),
+            new AssetExporter.RosterPart(HairSlot, "nosuchbundle", 0),
         });
         var joints = LoneClothJoints(g, FilterBundles(g), roster, degraded, unreadable);
 
         Assert.Equal(new[] { HairSlot }, degraded.ToArray());
         Assert.Equal(new[] { HairSlot }, unreadable.ToArray());
-        Assert.DoesNotContain(HHead, joints);   // the surviving row still filtered — the drop is what's reported
+        Assert.Equal(new[] { HRoot, HHip }, joints);
     }
 
     /// <summary>A row whose bundle DID serve its bytes but which holds no such mesh is a fact of the
     /// content: the same catalog serves the same bytes to every rerun, so the drop repeats identically and
-    /// the tail it shaped is cacheable. Degraded says the tail narrowed; unreadable stays empty — the
+    /// the result it shaped is cacheable. Degraded says the measurement narrowed; unreadable stays empty — the
     /// distinction the combined-session cache gate rests on, since every character's face row degrades
     /// this deterministic way on every open.</summary>
     [Fact]
@@ -1519,8 +1528,8 @@ public class SubjectArmatureTests
         var unreadable = new List<string>();
         var roster = new AssetExporter.SubjectRoster(new[]
         {
-            new AssetExporter.RosterPart(ClothSlot, "cloth1", FilterClothLogical, 0, true, VisibilityOverride.None),
-            new AssetExporter.RosterPart("ghost", "ghost1", FilterHairLogical, 0, true, VisibilityOverride.None),
+            new AssetExporter.RosterPart(ClothSlot, FilterClothLogical, 0),
+            new AssetExporter.RosterPart("ghost", FilterHairLogical, 0),
         });
         LoneClothJoints(g, FilterBundles(g), roster, degraded, unreadable);
 
@@ -1528,65 +1537,15 @@ public class SubjectArmatureTests
         Assert.Empty(unreadable);
     }
 
-    [Fact]
-    public void ALoneTail_AnExportedPartTheRosterDoesNotCarry_IsUnfiltered()
-    {
-        // control: with the cloth listed, the combat-only hair's bone is filtered off its tail
-        using var c = new TempGame();
-        Assert.DoesNotContain(HHead,
-            LoneClothJoints(c, FilterBundles(c), FilterRoster(hairToken: "hair1_Fight")));
-
-        using var g = new TempGame();
-        var degraded = new List<string>();
-        // the same roster minus the exported part's own row: PoolCandidates would read an unlisted target as
-        // an unconditional non-target, excluding every conditional sibling AND losing the part's own posed
-        // set. Unknown candidacy is not "nothing is valid".
-        var roster = new AssetExporter.SubjectRoster(new[]
-        {
-            new AssetExporter.RosterPart(HairSlot, "hair1_Fight", FilterHairLogical, 0, true,
-                VisibilityOverride.None),
-        });
-        var joints = LoneClothJoints(g, FilterBundles(g), roster, degraded);
-
-        Assert.Equal(new[] { HRoot, HHip }, joints.Take(2).ToArray());
-        Assert.Contains(HHead, joints);
-        Assert.Contains(AssetExporter.RosterUnfiltered, degraded);
-    }
-
-    /// <summary>The combined route ships ONE armature, so an included slot whose candidacy is unknown takes
-    /// the whole union to unfiltered: narrowing by the slots that did read would hide bones the unknown part
-    /// may well have been able to paint.</summary>
-    [Fact]
-    public void ACombinedTail_AnIncludedSlotTheRosterDoesNotCarry_LeavesTheWholeUnionUnfiltered()
-    {
-        using var g = new TempGame();
-        var vfs = ArmTablingClothBundles(g);
-        var degraded = new List<string>();
-
-        // control: both slots listed, so the bone nothing poses is filtered off the shared tail
-        Assert.DoesNotContain(HArm, CombinedJoints(g, vfs, "listed", FilterRoster(), null));
-
-        var hairOnly = new AssetExporter.SubjectRoster(new[]
-        {
-            new AssetExporter.RosterPart(HairSlot, "hair1", FilterHairLogical, 0, true, VisibilityOverride.None),
-        });
-        var joints = CombinedJoints(g, vfs, "unlisted", hairOnly, degraded);
-
-        Assert.Contains(HArm, joints);
-        Assert.Contains(AssetExporter.RosterUnfiltered, degraded);
-    }
-
-    // ------------------------------------------------- a dropped bone an offered bone hangs off comes back
+    // ------------------------------------------------- an ancestor of a carried bone is a hash-named joint
     //
-    // MeshGltf registers every '/'-split prefix of an offered bone's path as a node, so the filter cannot
-    // actually remove an ANCESTOR of a bone it keeps — it can only strip its hash suffix and park it at the
-    // origin. Blender imports joint ancestors as bones either way, and paint on a hash-less one is dropped
-    // silently on the way back instead of meeting the build's posed gate. So the ancestor stays a real
-    // hash-named tail joint, which is the pre-filter behaviour and the loud one.
+    // MeshGltf registers every '/'-split prefix of a joint's path as a node, so an ancestor left out of the
+    // tail would still be in the file — stripped of its hash suffix and parked at the origin. Carried as a
+    // hash-named joint it stands where the subject binds it, and paint on it meets the send check by name.
 
-    /// <summary>The review's probe: root posed by the exported part, root/Hip_M and root/Hip_M/Head_M posed
-    /// by a sibling, root/Arm_M by another — and only the head admitted. The hip is the ancestor;
-    /// the arm is the control, an omission with no offered descendant behind it.</summary>
+    /// <summary>Root posed by one part, root/Hip_M and root/Hip_M/Head_M by a second, root/Arm_M by a third.
+    /// A part owning the head alone is held by the root and the hip; the arm is the control, a bone no
+    /// carried bone hangs off.</summary>
     private static IReadOnlyList<AssetExporter.SubjectBone> AncestorProbeSkeleton() =>
         AssetExporter.SubjectSkeleton(
             new[]
@@ -1598,32 +1557,31 @@ public class SubjectArmatureTests
             h => Paths.GetValueOrDefault(h));
 
     [Fact]
-    public void ALoneTail_ABoneTheFilterDropsThatAnOfferedBoneHangsOff_StaysAHashNamedJoint()
+    public void ALoneArmature_AnAncestorOfItsOwnBone_IsAHashNamedJoint()
     {
         using var g = new TempGame();
-        var extras = AssetExporter.ExtraBones(AncestorProbeSkeleton(), new[] { HRoot }, uprighting: null,
-            new HashSet<uint> { HHead });
+        var extras = AssetExporter.ExtraBones(AncestorProbeSkeleton(), new[] { HHead }, uprighting: null);
 
-        // skeleton order kept, the hip restored ahead of the head it parents, the arm still gone
-        Assert.Equal(new[] { HHip, HHead }, extras.Select(e => e.Hash).ToArray());
+        // skeleton order kept, the arm gone
+        Assert.Equal(new[] { HRoot, HHip }, extras.Select(e => e.Hash).ToArray());
 
-        var model = ExportAndReload(g.At("cloth_lod0.glb"), Skin(HRoot), extras);
+        var model = ExportAndReload(g.At("hair_lod0.glb"), Skin(HHead), extras);
         var skin = model.LogicalSkins.Single();
         var joints = Enumerable.Range(0, skin.JointsCount).Select(i => skin.Joints[i].Name).ToArray();
 
-        Assert.Equal(new[] { NodeName(HRoot), NodeName(HHip), NodeName(HHead) }, joints);
-        // the failure this guards: the hip present as a bare, hash-less node paint would be dropped from
+        Assert.Equal(new[] { NodeName(HHead), NodeName(HRoot), NodeName(HHip) }, joints);
+        // the failure this guards: the hip present as a bare, hash-less node
         Assert.DoesNotContain(model.LogicalNodes, n => n.Name == "Hip_M");
         Assert.DoesNotContain(model.LogicalNodes, n => n.Name == NodeName(HArm));
     }
 
     [Fact]
-    public void ACombinedTail_ABoneTheFilterDropsThatAnOfferedBoneHangsOff_StaysAHashNamedJoint()
+    public void ACombinedArmature_AnAncestorOfAnIncludedPartsBone_IsAHashNamedJoint()
     {
         using var g = new TempGame();
         var parts = new[] { new MeshGltf.RiggedPart(Part("cloth_lod0", 1), Skin(HRoot)) };
         var extras = AssetExporter.CombinedExtraBones(AncestorProbeSkeleton(), parts,
-            new HashSet<uint> { HHead });
+            new HashSet<uint> { HRoot, HHead });
 
         Assert.Equal(new[] { HHip, HHead }, extras.Select(e => e.Hash).ToArray());
 
@@ -1638,30 +1596,35 @@ public class SubjectArmatureTests
         Assert.DoesNotContain(model.LogicalNodes, n => n.Name == NodeName(HArm));
     }
 
-    // --------------------------------------------- the shared armature offers the UNION, not one part's set
+    // --------------------------------------------- the shared armature is the UNION of the parts' own tables
     //
-    // A combined session ships ONE armature every part binds to, so a per-part tail is structurally
-    // impossible: the filter has to widen to the union of the included parts' valid sets. The two halves of
-    // that — it is at least each member's set, and it is still a filter — need a fixture where the members'
-    // sets are DISJOINT, which is what the two scene contexts buy: a Fight part and a Dorm part are never
-    // on screen together, so neither can vouch for the other and each certifies its own bones alone.
+    // A combined session ships ONE armature every part binds to, so it carries every included part's own
+    // table: each part sees the bones its neighbours own, and the send check, not the armature, keeps each
+    // part to its own.
 
-    /// <summary>Cloth in combat, hair in the dorm, each addressing its own bundle of the filter fixture.
-    /// Neither covers the other's presence, so the cloth's valid set is its own posed bones and the hair's is
-    /// its own — disjoint past the shared root.</summary>
-    private static AssetExporter.SubjectRoster ContextSplitRoster() =>
-        new(new[]
-        {
-            new AssetExporter.RosterPart(ClothSlot, "cloth1_Fight", FilterClothLogical, 0, true,
-                VisibilityOverride.None),
-            new AssetExporter.RosterPart(HairSlot, "hair1_Dorm", FilterHairLogical, 0, true,
-                VisibilityOverride.None),
-        });
+    /// <summary>The combined fixture: a cloth part TABLING the arm at zero weight on top of the two bones it
+    /// poses, beside the hair.</summary>
+    private static GameVfs ArmTablingClothBundles(TempGame g)
+    {
+        var abw = g.At("AssetBundles_Windows");
+        Directory.CreateDirectory(abw);
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(abw, FilterClothPhys + ".bundle"), ClothSlot,
+            SessionTri, SessionIdx, new[] { HRoot, HHip }, bundleName: FilterClothLogical,
+            tabledOnlyBones: new[] { HArm });
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(abw, FilterHairPhys + ".bundle"), HairSlot,
+            SessionTri, SessionIdx, new[] { HRoot, HHead }, bundleName: FilterHairLogical);
+        return TestVfs.Create(g.Root, Array.Empty<(string, string)>(), null,
+            (FilterClothLogical, FilterClothPhys), (FilterHairLogical, FilterHairPhys));
+    }
 
-    /// <summary>One COMBINED session over that fixture with BOTH parts opened from a workspace glb riding
-    /// the root alone. Reduced that far, every other bone of the subject is left to the SHARED tail — which
-    /// is the only place a union is observable, since a bone any included part still poses is that part's own
-    /// joint whatever the filter says. Returns the shared armature's joint hashes.</summary>
+    /// <summary>A bone no part of the fixtures tables, carried only as a zero-weight joint of a stale
+    /// workspace file.</summary>
+    private const uint HStale = 0x5555_5555;
+
+    /// <summary>One COMBINED session over a fixture with BOTH parts opened from a workspace glb riding the
+    /// root alone — the cloth's also carrying <see cref="HStale"/> at zero weight, as a file from an older
+    /// session might. Reduced that far, every other bone the shared armature carries is the tail's doing.
+    /// Returns the shared armature's joint hashes.</summary>
     private static uint[] CombinedUnionJoints(TempGame g, GameVfs vfs, string name,
         AssetExporter.SubjectRoster? roster)
     {
@@ -1669,7 +1632,8 @@ public class SubjectArmatureTests
         var clothWs = g.At(Path.Combine("meshes", "cloth_edit.glb"));
         var hairWs = g.At(Path.Combine("meshes", "hair_edit.glb"));
         if (!File.Exists(clothWs))
-            MeshGltf.ExportRiggedGlb(Part(ClothSlot, 1), Skin(HRoot), h => Paths.GetValueOrDefault(h), clothWs);
+            MeshGltf.ExportRiggedGlb(Part(ClothSlot, 1), Skin(HRoot), h => Paths.GetValueOrDefault(h), clothWs,
+                extraBones: new[] { new MeshGltf.ExtraBone(HStale, "root/Stale_M", Matrix4x4.Identity) });
         if (!File.Exists(hairWs))
             MeshGltf.ExportRiggedGlb(Part(HairSlot, 1), Skin(HRoot), h => Paths.GetValueOrDefault(h), hairWs);
         var combined = g.At(Path.Combine("meshes", name + ".glb"));
@@ -1683,65 +1647,121 @@ public class SubjectArmatureTests
         return MeshGltf.ImportPayload(combined, ClothSlot).SkinJointHashes!;
     }
 
-    /// <summary>The shared tail carries a bone only the cloth vouches for AND a bone only the hair vouches
-    /// for, and still refuses the one nothing poses. Either member's set alone would drop half of that, and
-    /// no filter at all would keep the arm.
+    /// <summary>The shared armature carries the cloth's own hip, the hair's own head and the arm the hair
+    /// only tables — every included part's table — whatever the roster says, and not the stale joint no
+    /// part tables.
     ///
     /// <para>Route: OpenSessionBlenderAsync's combined build → AssetExporter.BuildRiggedGlbs with
-    /// combinedOut → its per-slot ValidFor union → MeshGltf.ExportCombinedRiggedGlb's appended tail.</para></summary>
+    /// combinedOut → the union of the included parts' game tables → MeshGltf.ExportCombinedRiggedGlb's
+    /// appended tail.</para></summary>
     [Fact]
-    public void ACombinedTail_IsTheUnionOfTheIncludedPartsValidSets()
+    public void ACombinedSession_CarriesTheUnionOfTheIncludedPartsOwnTables_AndNothingElse()
+    {
+        foreach (var roster in new[] { null, FilterRoster() })
+        {
+            using var g = new TempGame();
+            var joints = CombinedUnionJoints(g, FilterBundles(g, hairTablesArm: true), "combined", roster);
+            Assert.Equal(new[] { HRoot, HHip, HHead, HArm }, joints);
+            Assert.DoesNotContain(HStale, joints);
+        }
+    }
+
+    /// <summary>An edit already weighting a bone outside its part's table opens in a LONE session with that
+    /// bone in the armature and its weights where they were, so the modder can move them: the prepare keeps
+    /// every bone the edit's geometry rides and appends the part's own offer after them.
+    ///
+    /// <para>Route: OpenSessionBlenderAsync → PrepareSessionParts → PrepareSessionPartGlb's refit of the
+    /// edit onto this run's rigged build of the part.</para></summary>
+    [Fact]
+    public void ALoneOpenOfAnEditWeightingAnotherPartsBone_KeepsThatBoneAndItsWeights()
     {
         using var g = new TempGame();
-        // the hair TABLES the arm without posing it, so the subject skeleton carries a bone no candidate can
-        // ever certify — the control that says the union is still a filter
-        var vfs = FilterBundles(g, hairTablesArm: true);
+        LoneClothJoints(g, FilterBundles(g), FilterRoster());
+        var rigged = g.At(Path.Combine("meshes", ClothSlot + ".glb"));
 
-        // with no roster the whole skeleton is on offer, arm included
-        Assert.Equal(new[] { HRoot, HHip, HHead, HArm }, CombinedUnionJoints(g, vfs, "unfiltered", null));
+        // the edit: vertex 2 half on the cloth's hip, half on the hair's head
+        var painted = Part(ClothSlot, 2);
+        painted.Channels["BlendIndices"][8] = 1f;
+        painted.Channels["BlendWeight"][8] = 0.5f;
+        painted.Channels["BlendIndices"][9] = 2f;
+        painted.Channels["BlendWeight"][9] = 0.5f;
+        var edit = g.At("cloth_edit.glb");
+        MeshGltf.ExportRiggedGlb(painted, Skin(HRoot, HHip, HHead), h => Paths.GetValueOrDefault(h), edit);
 
-        var joints = CombinedUnionJoints(g, vfs, "filtered", ContextSplitRoster());
+        var prepared = g.At("cloth_prepared.glb");
+        Assert.True(MainWindowViewModel.PrepareSessionPartGlb(rigged, edit, ClothSlot, prepared, null));
 
-        // the hip is the combat cloth's alone, the head the dorm hair's alone, and both are offered
-        Assert.Equal(new[] { HRoot, HHip, HHead }, joints);
+        var payload = MeshGltf.ImportPayload(prepared, ClothSlot);
+        int head = Array.IndexOf(payload.SkinJointHashes!, HHead);
+        Assert.True(head >= 0, "the head bone the edit weights is in the armature");
+        Assert.Equal(head, payload.JointIndices![2 * 4 + 1]);
+        Assert.Equal(0.5f, payload.JointWeights![2 * 4 + 1], 3);
+    }
 
-        // …while the LONE cloth, judged by the very same roster, gets its own exact set and no more: the
-        // hair is off screen whenever the cloth is on it, so it vouches for nothing here
-        using var h = new TempGame();
-        Assert.Equal(new[] { HRoot, HHip },
-            LoneClothJoints(h, FilterBundles(h, hairTablesArm: true), ContextSplitRoster()));
+    /// <summary>The same in a COMBINED session: the edited part's re-read skin keeps every bone its geometry
+    /// rides, so its paint on a bone no included part tables stays in the shared armature, on that part's
+    /// own joint.
+    ///
+    /// <para>Route: OpenSessionBlenderAsync's combined build → AssetExporter.BuildRiggedGlbs's edited branch
+    /// (MeshSkin.WeightedOnly) → MeshGltf.ExportCombinedRiggedGlb.</para></summary>
+    [Fact]
+    public void ACombinedOpenOfAnEditWeightingABoneNoPartTables_KeepsThatBoneAndItsWeights()
+    {
+        using var g = new TempGame();
+        var vfs = FilterBundles(g);
+        Directory.CreateDirectory(g.At("meshes"));
+        // the hair's edit, weighting the arm on vertex 2 — a bone neither part's table holds
+        var painted = Part(HairSlot, 2);
+        painted.Channels["BlendIndices"][8] = 1f;
+        painted.Channels["BlendWeight"][8] = 0.5f;
+        painted.Channels["BlendIndices"][9] = 2f;
+        painted.Channels["BlendWeight"][9] = 0.5f;
+        var hairWs = g.At(Path.Combine("meshes", "hair_edit.glb"));
+        MeshGltf.ExportRiggedGlb(painted, Skin(HRoot, HHead, HArm), h => Paths.GetValueOrDefault(h), hairWs);
+        var combined = g.At(Path.Combine("meshes", "combined.glb"));
+        AssetExporter.BuildRiggedGlbs(g.Root, vfs, new Outfit(0, "VesnaSSR01", OutfitKind.Base), "Vesna",
+            new List<(string, string, string, string?, IReadOnlyList<float>?, Remold.Core.Bundles.MeshSelector, string?)>
+            {
+                ("cloth1", FilterClothLogical, ClothSlot, null, null, 0L, null),
+                ("hair1", FilterHairLogical, HairSlot, null, null, 0L, hairWs),
+            },
+            g.At("textures"), combinedOut: combined, roster: FilterRoster());
+
+        var payload = MeshGltf.ImportPayload(combined, HairSlot);
+        int arm = Array.IndexOf(payload.SkinJointHashes!, HArm);
+        Assert.True(arm >= 0, "the arm the edit weights is in the shared armature");
+        Assert.Equal(arm, payload.JointIndices![2 * 4 + 1]);
+        Assert.Equal(0.5f, payload.JointWeights![2 * 4 + 1], 3);
     }
 
     // -------------------------------------------------- the app's half: the rows it hands the export
     //
-    // The filter is only as good as the roster the app assembles for it. Two strings that are NOT the same
-    // string (the representative slot name the roster is keyed on, and the part token presence classifies
-    // from), two forward routes to a mesh (recipe address through the catalog, or bundle + path id), and two
-    // prefab flags two of the four candidacy rules read.
+    // The hidden bones are only as good as the roster the app assembles for them. Two forward routes to a
+    // mesh (recipe address through the catalog, or bundle + path id), keyed by the representative slot name,
+    // and the renderer and rest pose that place each part in its rig.
 
     /// <summary>The catalog + subject model in, the roster rows out — including the SMR route's two halves,
     /// which are required together: a bundle with no path id cannot select among a bundle's same-named
     /// copies, so such a part falls back to its recipe address like any other.
     ///
     /// <para>A part neither route reaches stays out, and that is not a neutral omission: it measures
-    /// nothing, so it vouches for no sibling, and every OTHER part's tail narrows by exactly what it would
-    /// have covered. (Its own tail goes the other way — an unlisted part has unknown candidacy and is
-    /// offered everything.) Which is why the resolution here has to be the build's own, half for half.</para>
+    /// nothing and has no placement to read, so the bones only it weights are never named hidden. Which is
+    /// why the resolution here has to be the build's own, half for half.</para>
     ///
-    /// <para>Route: OpenSessionBlenderAsync → MainWindowViewModel.ExportRoster →
-    /// MainWindowViewModel.ExportRosterRows.</para></summary>
+    /// <para>Route: OpenSessionBlenderAsync → MainWindowViewModel.ExportRosterRows.</para></summary>
     [Fact]
-    public void ExportRosterRows_ResolveEachPartsBundle_AndCarryTheFlagsCandidacyReads()
+    public void ExportRosterRows_ResolveEachPartsBundle_AndCarryItsPlaceInTheRig()
     {
         var catalog = CatalogIndex.ForTest(new[] { ("addr_cloth", "cloth.bundle"), ("addr_belt", "belt.bundle") });
+        var pose = new RigPose("pose.bundle", 12);
         var model = new SubjectModel("Vesna", "VesnaSSR01", SubjectSource.Prefab, new[]
         {
             // recipe-backed: the address resolves through the catalog, and no path id selects it
             new SubjectPart("cloth1", ClothSlot, "addr_cloth", Array.Empty<SubjectMaterial>(),
-                CastsShadows: false),
+                RendererBundle: "prefab.bundle", RendererPathId: 5, Pose: pose),
             // smr-backed: bundle + path id, its (absent) address never consulted
             new SubjectPart("hair1", HairSlot, "", Array.Empty<SubjectMaterial>(),
-                MeshBundle: "hair.bundle", MeshPathId: 77, Visibility: VisibilityOverride.CoatList),
+                MeshBundle: "hair.bundle", MeshPathId: 77),
             // HALF the smr route: a bundle, but no path id to select inside it — the address decides
             new SubjectPart("belt1", "belt1_lod0", "addr_belt", Array.Empty<SubjectMaterial>(),
                 MeshBundle: "belt_smr.bundle", MeshPathId: 0),
@@ -1752,31 +1772,25 @@ public class SubjectArmatureTests
             new SubjectPart("boot1", "boot1_lod0", "", Array.Empty<SubjectMaterial>()),
             // an address this catalog doesn't carry
             new SubjectPart("glove1", "glove1_lod0", "addr_missing", Array.Empty<SubjectMaterial>()),
-        }, Skeleton: null, Problems: Array.Empty<string>(), PartsPoolAlone: true);
-        var scheme = new[] { new PartScheme.Slot(1, new[] { new PartScheme.Variant(1, true, new[] { "cloth1" }) }) };
+        }, Skeleton: null, Problems: Array.Empty<string>());
 
-        var roster = MainWindowViewModel.ExportRosterRows(catalog, model, scheme);
+        var roster = MainWindowViewModel.ExportRosterRows(catalog, model);
 
         // keyed by SLOT name, in model order, and the three unreachable parts left out
         Assert.Equal(new[] { ClothSlot, HairSlot, "belt1_lod0" }, roster.Parts.Select(p => p.Mesh).ToArray());
-        Assert.Same(scheme, roster.Scheme);
-        // the subject's own pooling rule rides along: it decides whether a sibling may vouch at all
-        Assert.True(roster.PartsPoolAlone);
 
         var cloth = roster.Parts[0];
-        Assert.Equal("cloth1", cloth.Token);      // the token presence classifies from — NOT the slot name
         Assert.Equal("cloth.bundle", cloth.SourceBundle);
         // recipe-backed: the load key its address names selects the mesh, read where the bundle is opened
         Assert.Equal(MeshSelector.ByLoadKey("addr_cloth"), cloth.Which);
-        Assert.False(cloth.CastsShadows);
-        Assert.Equal(VisibilityOverride.None, cloth.Visibility);
+        // what places the part in its rig rides along
+        Assert.Equal("prefab.bundle", cloth.RendererBundle);
+        Assert.Equal(5, cloth.RendererPathId);
+        Assert.Equal(pose, cloth.Pose);
 
         var hair = roster.Parts[1];
-        Assert.Equal("hair1", hair.Token);
         Assert.Equal("hair.bundle", hair.SourceBundle);
         Assert.Equal((MeshSelector)77L, hair.Which);
-        Assert.True(hair.CastsShadows);
-        Assert.Equal(VisibilityOverride.CoatList, hair.Visibility);
 
         // the half-smr part took the ADDRESS's bundle and load key, not the bundle its MeshBundle names —
         // taking the smr route on a bundle alone would read a mesh by name out of a bundle that ships
@@ -1786,37 +1800,9 @@ public class SubjectArmatureTests
         Assert.Equal(MeshSelector.ByLoadKey("addr_belt"), belt.Which);
     }
 
-    /// <summary>What a failed wardrobe-table read costs, and how long it is believed for.
-    ///
-    /// <para>Unreadable tables are the WORSE of the two answers a null scheme can carry: every modular part
-    /// classifies unknown, no sibling vouches for another, and the tail falls back to the part's own posed
-    /// bones — bones a build would have accepted paint on are simply not offered. So an open says it.</para>
-    ///
-    /// <para>And a failure that will answer the same way every time is kept rather than re-read: only a
-    /// lock earns another four-table read next open. Not-found is an IOException by inheritance and a fact
-    /// of the install by nature, which is exactly where "retry every I/O failure" gets it wrong.</para>
-    ///
-    /// <para>Route: OpenSessionBlenderAsync → MainWindowViewModel.ExportRoster → ExportScheme's memo →
-    /// the open's own status line.</para></summary>
-    [Fact]
-    public void UnreadableWardrobeTables_AreSaidOutLoud_AndReReadOnlyWhenARetryCouldDiffer()
-    {
-        Assert.Empty(MainWindowViewModel.BlenderOpenNotices(Array.Empty<string>(), false,
-            Array.Empty<string>()));
-        Assert.Equal(Strings.BlenderWardrobeUnreadable, Assert.Single(MainWindowViewModel.BlenderOpenNotices(
-            Array.Empty<string>(), true, Array.Empty<string>())));
-
-        Assert.True(MainWindowViewModel.RetryTableRead(new IOException("the file is in use")));
-        Assert.False(MainWindowViewModel.RetryTableRead(new FileNotFoundException("no such table")));
-        Assert.False(MainWindowViewModel.RetryTableRead(new DirectoryNotFoundException("no such folder")));
-        Assert.False(MainWindowViewModel.RetryTableRead(new InvalidDataException("the table won't parse")));
-    }
-
     /// <summary>The subject model the open holds, as the app's own rows address the filter fixture: the two
-    /// parts by recipe address, resolved through a catalog carrying exactly those two rows.
-    /// <paramref name="hairToken"/> is the string presence is classified from, which is not the slot name the
-    /// mesh is read by.</summary>
-    private static AssetExporter.SubjectRoster AppAssembledRoster(string hairToken)
+    /// parts by recipe address, resolved through a catalog carrying exactly those two rows.</summary>
+    private static AssetExporter.SubjectRoster AppAssembledRoster()
     {
         // each fixture bundle files its mesh under the mesh's own name, which is the load key its address names
         var catalog = CatalogIndex.ForTest(new[]
@@ -1827,35 +1813,27 @@ public class SubjectArmatureTests
         var model = new SubjectModel("Vesna", "VesnaSSR01", SubjectSource.Prefab, new[]
         {
             new SubjectPart("cloth1", ClothSlot, "addr_cloth", Array.Empty<SubjectMaterial>()),
-            new SubjectPart(hairToken, HairSlot, "addr_hair", Array.Empty<SubjectMaterial>()),
+            new SubjectPart("hair1", HairSlot, "addr_hair", Array.Empty<SubjectMaterial>()),
         }, Skeleton: null, Problems: Array.Empty<string>());
-        return MainWindowViewModel.ExportRosterRows(catalog, model, scheme: null);
+        return MainWindowViewModel.ExportRosterRows(catalog, model);
     }
 
     /// <summary>The two halves joined: rows the APP assembled off a subject model, handed to the real export,
-    /// change what the tail offers. Both models differ in ONE string — the hair's part token — and the tail
-    /// they produce differs by exactly that sibling's bone.
+    /// measure every part of it, and the part's armature is its own table.
     ///
-    /// <para>This is where the slot-name/token pairing earns its keep on the route rather than field by
-    /// field: the slot name is what the roster row's mesh is READ by, and the token is what presence is
-    /// classified from. Pair them the other way round and no row measures at all, so candidacy comes back
-    /// unknown and both cases offer the whole skeleton.</para>
+    /// <para>The slot name is what the roster row's mesh is READ by: pair it wrongly and no row measures at
+    /// all, and no record names the subject's hidden bones.</para>
     ///
     /// <para>Route: OpenSessionBlenderAsync → MainWindowViewModel.ExportRosterRows →
-    /// AssetExporter.BuildRiggedGlbs (per-part) → MeshGltf.ExportRiggedGlb's appended tail.</para></summary>
+    /// AssetExporter.BuildRiggedGlbs (per-part) → its candidacy pass.</para></summary>
     [Fact]
-    public void ARosterTheAppAssembles_IsWhatTheOpensTailIsFilteredBy()
+    public void ARosterTheAppAssembles_MeasuresEveryPart_AndLeavesTheArmatureThePartsOwn()
     {
-        // an unconditional sibling is on screen whenever the cloth is, so its bone is paintable
         using var g = new TempGame();
-        var always = LoneClothJoints(g, FilterBundles(g), AppAssembledRoster("hair1"));
-        Assert.Equal(new[] { HRoot, HHip }, always.Take(2).ToArray());
-        Assert.Contains(HHead, always);
-
-        // the same subject with the hair in combat only: it can vouch for nothing, and the tail is empty
-        using var h = new TempGame();
+        var degraded = new List<string>();
         Assert.Equal(new[] { HRoot, HHip },
-            LoneClothJoints(h, FilterBundles(h), AppAssembledRoster("hair1_Fight")));
+            LoneClothJoints(g, FilterBundles(g), AppAssembledRoster(), degraded));
+        Assert.Empty(degraded);
     }
 
     /// <summary>Every rigged build the APP starts is given a roster and the candidacy memo. The two halves
@@ -1863,8 +1841,7 @@ public class SubjectArmatureTests
     /// suite can take: the open they meet in (<c>OpenSessionBlenderAsync</c>) needs a loaded install, a
     /// located Blender and the bridge script before it reaches either call. So the argument lists themselves
     /// are the pin — which is exactly the regression that has already happened once, a refactor dropping the
-    /// roster from both calls with every test still green and every Blender open back on the whole
-    /// skeleton.</summary>
+    /// roster from both calls with every test still green.</summary>
     [Fact]
     public void EveryRiggedBuildTheAppStarts_IsGivenACandidacyRosterAndTheMemo()
     {
@@ -1885,15 +1862,15 @@ public class SubjectArmatureTests
         // a rename that emptied this would otherwise pass in silence
         Assert.NotEmpty(calls);
         Assert.Empty(calls.Where(c => !c.Args.Contains("roster:", StringComparison.Ordinal))
-            .Select(c => c.File + ": a rigged build with no roster offers the whole skeleton"));
+            .Select(c => c.File + ": a rigged build with no roster names no hidden bones"));
         Assert.Empty(calls.Where(c => !c.Args.Contains("candidacyCacheFile:", StringComparison.Ordinal))
             .Select(c => c.File + ": a rigged build with no candidacy memo re-sums every part's skin"));
         // …and NAMING the argument is not passing one: `roster: null` reads as a roster to a text scan and
-        // offers the whole skeleton just the same, which is the regression this pin exists to catch.
+        // measures nothing just the same, which is the regression this pin exists to catch.
         Assert.Empty(calls
             .Where(c => c.Args.Contains("roster: null", StringComparison.Ordinal)
                 || c.Args.Contains("roster: default", StringComparison.Ordinal))
-            .Select(c => c.File + ": a rigged build handed no roster offers the whole skeleton"));
+            .Select(c => c.File + ": a rigged build handed no roster names no hidden bones"));
     }
 
     /// <summary>The source with its comments blanked out, so a scan for a CALL cannot be answered by prose

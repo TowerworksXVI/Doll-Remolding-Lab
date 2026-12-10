@@ -271,6 +271,10 @@ public sealed partial class AuthoredEditSession
         project.WorkspaceIndex?.Selection.RemoveAll(selection =>
             string.Equals(selection.Character, subject, StringComparison.OrdinalIgnoreCase)
             && string.Equals(selection.Outfit, outfit, StringComparison.OrdinalIgnoreCase));
+        ForgetGameModel(project, subject, outfit);
+        ForgetSingleImage(project, subject, outfit);
+        ForgetScene(project, subject, outfit);
+        ForgetSingleMesh(project, subject, outfit);
 
         foreach (var edit in project.EditDefinitions)
         {

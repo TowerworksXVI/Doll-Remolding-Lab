@@ -90,11 +90,10 @@ public partial class MainWindowViewModel
                     throw new OperationCanceledException(token);
                 try
                 {
-                    var (roster, wardrobeUnreadable) = ExportRoster(vfs, gameDir, model);
+                    var roster = ExportRosterRows(vfs.Catalog, model);
                     token.ThrowIfCancellationRequested();
-                    if (wardrobeUnreadable) return RiggedGlbPrewarmOutcome.Skipped;
                     return PrewarmRiggedGlbSubject(gameDir, vfs, outfit, character, model, roster,
-                        wardrobeUnreadable: false, cacheRoot, cache, token);
+                        cacheRoot, cache, token);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch { return RiggedGlbPrewarmOutcome.Skipped; }
@@ -212,11 +211,10 @@ public partial class MainWindowViewModel
     /// has no project/session/ingress argument by construction: its only outputs are transient cache-local
     /// build files and clean <see cref="RiggedGlbCache"/> artifacts.</summary>
     internal static RiggedGlbPrewarmOutcome PrewarmRiggedGlbSubject(string gameDir, GameVfs vfs, Outfit outfit,
-        string character, SubjectModel model, AssetExporter.SubjectRoster roster, bool wardrobeUnreadable,
+        string character, SubjectModel model, AssetExporter.SubjectRoster roster,
         string cacheRoot, RiggedGlbCache cache, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (wardrobeUnreadable) return RiggedGlbPrewarmOutcome.Skipped;
 
         string parent = Path.Combine(LabPaths.RiggedGlbRootIn(cacheRoot), ".prewarm");
         string transient = Path.Combine(parent, Guid.NewGuid().ToString("N") + ".tmp");
@@ -230,7 +228,7 @@ public partial class MainWindowViewModel
         {
             token.ThrowIfCancellationRequested();
             var recipe = part.ToRecipePart();
-            var (bundle, which) = vfs.Catalog.TierMesh(recipe.MeshAddress, recipe.MeshBundle, recipe.MeshPathId);
+            var (bundle, which) = vfs.Catalog.TierMesh(recipe.MeshAddress, recipe.MeshBundle, recipe.MeshPathId, recipe.MeshFile);
             if (bundle is null) continue;
             string rigged = Path.Combine(partsDir, StorageName(part.SlotName) + ".rigged.glb");
             specs.Add((part.Token, bundle, recipe.SlotName, rigged, null, which, null));
@@ -240,8 +238,7 @@ public partial class MainWindowViewModel
         }
         if (plans.Count == 0) return RiggedGlbPrewarmOutcome.Skipped;
 
-        var identity = SessionRiggedCacheIdentity(vfs, outfit, character, roster, specs,
-            wardrobeUnreadable: false);
+        var identity = SessionRiggedCacheIdentity(vfs, outfit, character, roster, specs);
         var stock = new StockTextureCache(LabPaths.StockTextureRootIn(cacheRoot));
         var previewMemo = new PreviewBlobMemo();
         try { Directory.CreateDirectory(transient); }

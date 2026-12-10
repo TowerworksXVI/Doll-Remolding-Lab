@@ -30,9 +30,9 @@ public class ShaderSlotCatalogTests
     public void The_shipped_catalog_names_its_own_measurement()
     {
         var c = Shipped();
-        Assert.Equal("charps-26932-r3", c.CatalogId);
-        Assert.Equal("26932", c.GameBuild);
-        Assert.Equal("fa6e3457c2ec977f", c.SourceSha16);
+        Assert.Equal("charps-29764-r4", c.CatalogId);
+        Assert.Equal("29764", c.GameBuild);
+        Assert.Equal("256f4bfaff7dffbd", c.SourceSha16);
     }
 
     /// <summary>The stock probe range is the union of every picture input. Blend reaches t10, which a
@@ -57,16 +57,19 @@ public class ShaderSlotCatalogTests
         Assert.Equal(c.RampSlots, c.Slots(ShaderSlotCatalog.RampMap));
     }
 
+    /// <summary>A property's registers are the ones some program binds it at, which need not be one run:
+    /// the detail weave and the detail mask sit low in the shadow pass of a see-through material and
+    /// high everywhere else.</summary>
     [Fact]
-    public void The_26932_measurement_pins_every_property_specific_range()
+    public void The_measurement_pins_every_property_specific_range()
     {
         var c = Shipped();
         static int[] Through(int first, int last) => Enumerable.Range(first, last - first + 1).ToArray();
 
         Assert.Equal(Through(4, 11), c.SlotsForProperty("_GlitterMap"));
-        Assert.Equal(Through(4, 9), c.SlotsForProperty("_DetailAlbedo"));
+        Assert.Equal(new[] { 1 }.Concat(Through(4, 9)), c.SlotsForProperty("_DetailAlbedo"));
         Assert.Equal(Through(5, 10), c.SlotsForProperty("_DetailNormalRM"));
-        Assert.Equal(Through(6, 11), c.SlotsForProperty("_DetailMask"));
+        Assert.Equal(new[] { 2 }.Concat(Through(6, 11)), c.SlotsForProperty("_DetailMask"));
         Assert.Equal(Through(2, 5), c.SlotsForProperty("_MatcapTex"));
         Assert.Equal(Through(3, 6), c.SlotsForProperty("_MatcapNormalTex"));
         Assert.Equal(new[] { 1 }, c.SlotsForProperty("_Specularmap"));
@@ -97,7 +100,7 @@ public class ShaderSlotCatalogTests
     [Theory]
     [InlineData("\"schema\": 1", "\"schema\": 2", "schema 2")]
     [InlineData("\"filter_index_tag_probe\"", "\"guess_the_slot\"", "guess_the_slot")]
-    [InlineData("\"catalog_id\": \"charps-26932-r3\"", "\"catalog_id\": \"\"", "names no id")]
+    [InlineData("\"catalog_id\": \"charps-29764-r4\"", "\"catalog_id\": \"\"", "names no id")]
     [InlineData("\"RampMap\": {\n      \"3\": 14", "\"RampMap\": {\n      \"-1\": 14", "register '-1'")]
     [InlineData("\"RampMap\": {\n      \"3\": 14", "\"RampMap\": {\n      \"3\": 0", "register '3'")]
     public void A_catalog_that_does_not_state_a_sound_range_is_refused(string from, string to, string says)

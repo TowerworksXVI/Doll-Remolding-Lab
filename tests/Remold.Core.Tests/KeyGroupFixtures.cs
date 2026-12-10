@@ -32,6 +32,65 @@ internal static class KeyGroupFixtures
         return group;
     }
 
+    /// <summary>One part answered by several replacements in the positions of one key group. Answer
+    /// <c>"A"</c> is the part's one content edit; each of <paramref name="donorFiles"/> makes another, a
+    /// copy of it with that file for its mesh, lettered <c>"B"</c>, <c>"C"</c> and on and labelled
+    /// "Answer B" and so on. <paramref name="states"/> lists each position's answers by letter, and
+    /// <c>"hide"</c> hides the part there; an empty position uses none of them.</summary>
+    internal static KeyGroup Answers(this AuthoredProject project, TargetPart target, string key,
+        IReadOnlyList<string> donorFiles, params string[][] states)
+    {
+        var edits = project.EditDefinitions.ToDictionary(edit => edit.Id, StringComparer.Ordinal);
+        var first = edits[project.Always.First(id => edits[id].Kind == EditDefinitionKind.Content
+            && edits[id].Target.SameAs(target))];
+        project.Always.Remove(first.Id);
+        first.Label = "Answer A";
+        var geometrySlots = project.TargetSlots.Where(slot => slot.Input == TargetInputKind.Geometry)
+            .Select(slot => slot.Id).ToHashSet(StringComparer.Ordinal);
+        var firstAsset = project.ProjectAssets.Single(asset => first.Bindings.Any(binding =>
+            geometrySlots.Contains(binding.SlotId)
+            && string.Equals(binding.ProjectAssetId, asset.Id, StringComparison.Ordinal)));
+        var ids = new Dictionary<string, string>(StringComparer.Ordinal) { ["A"] = first.Id };
+        for (int i = 0; i < donorFiles.Count; i++)
+        {
+            string letter = ((char)('B' + i)).ToString();
+            string assetId = $"mesh-{letter.ToLowerInvariant()}";
+            project.ProjectAssets.Add(new ProjectAsset
+            {
+                Id = assetId, Kind = ProjectAssetKind.Geometry, Label = $"Mesh {letter}", File = donorFiles[i],
+                BakedRest = firstAsset.BakedRest, Shift = firstAsset.Shift, HiddenCentred = firstAsset.HiddenCentred,
+            });
+            string editId = $"edit-answer-{letter.ToLowerInvariant()}";
+            project.EditDefinitions.Add(new EditDefinition
+            {
+                Id = editId, Kind = EditDefinitionKind.Content, Label = $"Answer {letter}",
+                Target = new TargetPart
+                {
+                    Subject = first.Target.Subject, Outfit = first.Target.Outfit,
+                    RendererSlot = first.Target.RendererSlot,
+                },
+                Bindings = first.Bindings.Select(binding => new Binding
+                {
+                    SlotId = binding.SlotId, Kind = binding.Kind, SourceSlot = binding.SourceSlot,
+                    ProjectAssetId = geometrySlots.Contains(binding.SlotId) ? assetId : binding.ProjectAssetId,
+                }).ToList(),
+            });
+            ids[letter] = editId;
+        }
+        if (states.Any(state => state.Contains("hide"))) ids["hide"] = Hide(project, target);
+        var group = new KeyGroup
+        {
+            Id = $"key-{project.KeyGroups.Count + 1:D4}",
+            Key = key,
+            States = states.Select((state, i) => new KeyGroupState
+            {
+                Id = $"state-{i + 1:D4}", ActiveEditIds = state.Select(answer => ids[answer]).ToList(),
+            }).ToList(),
+        };
+        project.KeyGroups.Add(group);
+        return group;
+    }
+
     internal static KeyGroup KeyFirstPart(this AuthoredProject project, string key, bool startsOff = false,
         CompositionState offState = CompositionState.Vanilla)
     {

@@ -5,12 +5,16 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Remold.App;
 using Remold.App.ViewModels;
 using Remold.Core.Export;
 using Remold.Core.Mesh;
 using Remold.Core.Project;
+using Remold.Core.Tables;
 using Remold.Core.Tests.Support;
+using Remold.Core.Text;
 using Remold.Core.Textures;
+using Remold.Core.Workbench;
 using SharpGLTF.Schema2;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -160,7 +164,7 @@ public class TextureTransportTests
             .GetProperty(GltfTextureTransport.ExtrasKey);
         var binding = carrier.GetProperty("bindings").EnumerateArray().Single();
 
-        Assert.Equal("rigged-build-spec-v7", AssetExporter.RiggedBuildSpec);
+        Assert.Equal("rigged-build-spec-v9", AssetExporter.RiggedBuildSpec);
         Assert.Equal(1, carrier.GetProperty("version").GetInt32());
         Assert.Equal(new[]
         {
@@ -674,6 +678,142 @@ public class TextureTransportTests
         Assert.Empty(BlenderMaterialReturn.Normalize(new[] { maps }, game.At("silent")));
     }
 
+    /// <summary>A picture the open could not read is not in the session: Blender is handed no image for
+    /// that slot, and the record beside the file names the slot as not sent. A send back from that session
+    /// asks nothing of such a slot, so it keeps the binding it has, where a slot the session did send and
+    /// that came back with nothing was taken off. The game's picture and the modder's own are kept alike,
+    /// and so is a part none of whose pictures could be read.</summary>
+    [Fact]
+    public void A_picture_the_open_could_not_read_is_not_sent_and_its_slot_is_kept_on_the_send_back()
+    {
+        using var game = new TempGame();
+        string texDir = game.At("textures");
+        Directory.CreateDirectory(texDir);
+        string stockBase = Png(Path.Combine(texDir, "stock-base.png"), 20);
+        string damaged = Path.Combine(texDir, "stock-normal.png");
+        File.WriteAllText(damaged, "not a picture");
+        string missing = Path.Combine(texDir, "own-rmo.png");
+        var named = new List<string>();
+        string opened = game.At("opened.glb");
+        MeshGltf.ExportGlb(Patch(), opened, onUnreadableMap: named.Add, textureTransport: new[]
+        {
+            new TextureTransportSource("veil", 0, 0, "_BaseMap", MapKind.BaseColor, stockBase, "base", "bundle", 71,
+                true),
+            new TextureTransportSource("veil", 0, 0, "_NormalMap", MapKind.Normal, damaged, "normal", "bundle", 72,
+                false),
+            new TextureTransportSource("veil", 0, 0, "_RMOTex", MapKind.Rmo, missing, "rmo", "bundle", 73, false,
+                MapOrigin.Authored),
+        });
+
+        Assert.Equal(new[] { damaged, missing }, named);
+        var baseRow = Assert.Single(PreviewMaps.ReadTransportBindings(opened));
+        Assert.Equal("_BaseMap", baseRow.ShaderProperty);
+        var unsent = PreviewMaps.ReadUnsentBindings(opened);
+        Assert.Equal(new[] { "_NormalMap", "_RMOTex" }, unsent.Select(row => row.ShaderProperty));
+        Assert.Equal(new[] { MapOrigin.Vanilla, MapOrigin.Authored }, unsent.Select(row => row.Origin));
+
+        // the send back: the base as its marker, and no row for the two slots Blender was never handed
+        string returned = game.At("returned.glb");
+        MeshGltf.ExportGlb(Patch(), returned);
+        WriteHashOnlyRow(returned, baseRow);
+        var maps = Assert.Single(MeshGltf.ReadSubmeshMaps(returned, "veil", opened));
+        Assert.Equal(MapAnswer.Untouched, maps.BaseColor.Answer);
+        Assert.Equal(MapAnswer.Unsent, maps.Normal.Answer);
+        Assert.Equal(MapAnswer.Unsent, maps.Rmo.Answer);
+        var row = Assert.Single(BlenderMaterialReturn.Normalize(new[] { maps }, game.At("returned")));
+        Assert.Equal(SlotOrigin.Untouched, row.NormalAsk);
+        Assert.Equal(SlotOrigin.Untouched, row.RmoAsk);
+        Assert.False(row.Asks);
+
+        // the file the send back is re-split into still names both slots as not sent
+        string resplit = game.At("resplit.glb");
+        MeshGltf.ReexportPartGlb(returned, "veil", resplit, recordGlb: opened);
+        Assert.Equal(new[] { "_NormalMap", "_RMOTex" },
+            PreviewMaps.ReadUnsentBindings(resplit).Select(binding => binding.ShaderProperty));
+
+        // a picture of the modder's own that can be read goes over a slot whose original could not
+        string ownNormal = Png(Path.Combine(texDir, "own-normal.png"), 90);
+        string reopened = game.At("reopened.glb");
+        MeshGltf.ReexportPartGlb(opened, "veil", reopened, recordGlb: opened, authoredTextures: new[]
+        {
+            new TextureTransportOverride(0, "_NormalMap", ownNormal),
+        });
+        var sent = PreviewMaps.ReadTransportBindings(reopened);
+        Assert.Equal(new[] { "_BaseMap", "_NormalMap" }, sent.Select(binding => binding.ShaderProperty).OrderBy(x => x));
+        Assert.Equal(MapOrigin.Authored, sent.Single(binding => binding.ShaderProperty == "_NormalMap").Origin);
+        Assert.Equal("_RMOTex", Assert.Single(PreviewMaps.ReadUnsentBindings(reopened)).ShaderProperty);
+
+        // a part none of whose pictures could be read: every slot is kept, none is read as empty
+        string nothingRead = game.At("nothing-read.glb");
+        MeshGltf.ExportGlb(Patch(), nothingRead, textureTransport: new[]
+        {
+            new TextureTransportSource("veil", 0, 0, "_NormalMap", MapKind.Normal, damaged, "normal", "bundle", 72,
+                false),
+        });
+        Assert.Empty(PreviewMaps.ReadTransportBindings(nothingRead));
+        string silent = game.At("silent.glb");
+        MeshGltf.ExportGlb(Patch(), silent);
+        maps = Assert.Single(MeshGltf.ReadSubmeshMaps(silent, "veil", nothingRead));
+        Assert.Equal(MapAnswer.Unsent, maps.Normal.Answer);
+        Assert.Equal(MapAnswer.None, maps.BaseColor.Answer);
+    }
+
+    /// <summary>An open that could read every picture says nothing about pictures. One that could not names
+    /// the material and its maps, off the record beside the part's own file, and says the mod is not
+    /// changed by it: those are the slots a send back leaves as they are. A material is named as the Edit
+    /// page names it, by its own name or else by its position. The sentences go to the Blender panel too,
+    /// so they use no contraction.
+    ///
+    /// <para>Route: the record a file is written with (GltfTextureTransport.Write, PreviewMaps.WriteSidecar)
+    /// → MainWindowViewModel.UnreadMaterials → BlenderOpenNotices, the list the status line and the
+    /// session document both take.</para></summary>
+    [Fact]
+    public void The_opens_notice_names_the_material_whose_pictures_could_not_be_read_or_says_nothing()
+    {
+        using var game = new TempGame();
+        string texDir = game.At("textures");
+        Directory.CreateDirectory(texDir);
+        string readable = Png(Path.Combine(texDir, "base.png"), 20);
+        string damaged = Path.Combine(texDir, "damaged.png");
+        File.WriteAllText(damaged, "not a picture");
+        string missing = Path.Combine(texDir, "missing.png");
+        string body = game.At("body.glb");
+        MeshGltf.ExportGlb(Patch("body"), body, textureTransport: new[]
+        {
+            new TextureTransportSource("body", 0, 0, "_BaseMap", MapKind.BaseColor, readable, "base", "bundle", 71, true),
+        });
+        string cloth = game.At("cloth.glb");
+        MeshGltf.ExportGlb(Patch("cloth"), cloth, textureTransport: new[]
+        {
+            new TextureTransportSource("cloth", 0, 0, "_BaseMap", MapKind.BaseColor, readable, "base", "bundle", 71, true),
+            new TextureTransportSource("cloth", 0, 0, "_NormalMap", MapKind.Normal, damaged, "normal", "bundle", 72, false),
+            new TextureTransportSource("cloth", 0, 0, "_RMOTex", MapKind.Rmo, missing, "rmo", "bundle", 73, false),
+            new TextureTransportSource("cloth", 1, null, "_BaseMap", MapKind.BaseColor, missing, "lace", "bundle", 74, true),
+        });
+        var unnamed = new SubjectMaterial("", 1, null, Array.Empty<SubjectMap>());
+        var lace = new SubjectMaterial("Lace", 2, null, Array.Empty<SubjectMap>());
+        var parts = new (string, IReadOnlyList<SubjectMaterial>, string)[]
+        {
+            ("body1", new[] { unnamed }, body),
+            ("cloth1", new[] { unnamed, lace }, cloth),
+        };
+
+        var unread = MainWindowViewModel.UnreadMaterials(parts);
+        var notices = MainWindowViewModel.BlenderOpenNotices(Array.Empty<string>(), unread);
+
+        Assert.Equal(new[]
+        {
+            Strings.OpenTexturesUnread_Other(
+                Catalog.List(new[] { TextureMap.DisplayPropertyLabel("_NormalMap"), TextureMap.DisplayPropertyLabel("_RMOTex") }),
+                Strings.MaterialByPosition(0), PartNames.Display("cloth1")),
+            Strings.OpenTexturesUnread_One(TextureMap.DisplayPropertyLabel("_BaseMap"), "Lace",
+                PartNames.Display("cloth1")),
+        }, notices);
+        Assert.All(notices, notice => Assert.DoesNotContain("n't", notice));
+        Assert.Empty(MainWindowViewModel.BlenderOpenNotices(Array.Empty<string>(),
+            MainWindowViewModel.UnreadMaterials(new[] { parts[0] })));
+    }
+
     /// <summary>The same picture through another encoder: different bytes, identical pixels.</summary>
     private static byte[] Reencoded(string png)
     {
@@ -788,6 +928,41 @@ public class TextureTransportTests
         Assert.Equal(2, inventory.Count);
         Assert.True(inventory.Single(texture => texture.PathId == 71).IsRamp);
         Assert.False(inventory.Single(texture => texture.PathId == 72).IsRamp);
+    }
+
+    /// <summary>A game picture the export could not put on disk keeps its row in the inventory and is named
+    /// as missed, so the file written from that inventory records the slot as not sent, where dropping the
+    /// row would leave the record saying the material has no such map.</summary>
+    [Fact]
+    public void A_game_picture_that_could_not_be_exported_keeps_its_row_and_its_slot_is_recorded_as_not_sent()
+    {
+        using var game = new TempGame();
+        string texDir = game.At("textures");
+        Directory.CreateDirectory(texDir);
+        var all = new[]
+        {
+            new TexTarget("base", "bundle", true, false, "renderer", PathId: 1),
+            new TexTarget("normal", "bundle", false, true, "renderer", PathId: 2),
+        };
+        Png(Path.Combine(texDir, TextureExport.BundleScopedName("bundle", "base", "subject")), 20);
+        var part = new PartTextures(all, new[] { new SubmeshMaps(null, null) }, Materials: new[]
+        {
+            new MaterialTextureBindings(0, "material", new[]
+            {
+                new BoundTexture("_BaseMap", all[0]),
+                new BoundTexture("_BumpMap", all[1]),
+            }),
+        });
+        var missed = new List<string>();
+
+        var rows = AssetExporter.ResolveTextureTransport(texDir, "subject", "veil", part, missed: missed);
+
+        Assert.Equal(new[] { "_BaseMap", "_BumpMap" }, rows.Select(row => row.ShaderProperty));
+        Assert.Equal(new[] { "normal" }, missed);
+        string opened = game.At("opened.glb");
+        MeshGltf.ExportGlb(Patch(), opened, textureTransport: rows);
+        Assert.Equal("_BaseMap", Assert.Single(PreviewMaps.ReadTransportBindings(opened)).ShaderProperty);
+        Assert.Equal("_BumpMap", Assert.Single(PreviewMaps.ReadUnsentBindings(opened)).ShaderProperty);
     }
 
     [Fact]

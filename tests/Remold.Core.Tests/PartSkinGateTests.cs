@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Remold.Core.Migoto;
+using Remold.Core.Text;
 using Remold.Core.Tests.Support;
 using Remold.Core.Workbench;
 using Xunit;
@@ -28,26 +29,53 @@ public class PartSkinGateTests : IDisposable
         id => id == logical ? File.ReadAllBytes(Path.Combine(_root, file)) : null;
 
     [Fact]
-    public void AMeshWithBlendShapesIsRefusedOnTheBlendShapeBranch()
+    public void AMeshWithBlendShapesAndASkinThePassReadsIsNotRefused()
     {
+        // A face: the game's skinning pass skins its replacement from the bind pose, so it is offered.
         SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, "face.bundle"), "face",
             TriPositions, TriIndices, Bones, blendShapes: 17);
 
-        Assert.Equal(StreamDump.SkinRefusal.BlendShapes,
-            PartSkinGate.Blocked(Bundles("b_face", "face.bundle"), "b_face", "face"));
+        Assert.Null(PartSkinGate.Blocked(Bundles("b_face", "face.bundle"), "b_face", "face"));
+    }
+
+    [Fact]
+    public void AMeshWithBlendShapesAndASkinNoPassReadsIsRefusedForItsSkin()
+    {
+        // The reason is the skin, not the blend shapes: a face with a readable skin is replaceable.
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, "face3w.bundle"), "face",
+            TriPositions, TriIndices, Bones, blendShapes: 17, skinWidth: 3);
+
+        Assert.Equal(StreamDump.SkinRefusal.SkinLayout,
+            PartSkinGate.Blocked(Bundles("b_face", "face3w.bundle"), "b_face", "face"));
+        var field = Field("face3w.bundle", "face");
+        Assert.Equal(StreamDump.SkinReason.UnreadableLayout, StreamDump.ReplaceRefusalWhy(field)?.Reason);
+        Assert.False(StreamDump.LosesExpressions(field));
+        Assert.Null(StreamDump.CompatibilityRefusalOf(field));
     }
 
     [Theory]
+    [InlineData(1)]
     [InlineData(2)]
-    [InlineData(3)]
     public void AMeshWithABelowFourSkinIsNotRefused(int skinWidth)
     {
-        // The stored influences are the whole skin at any width, widened where they are read, so the
-        // pooled swap takes these and the verb must be offered.
+        // The game's skinning pass reads one, two or four bones per vertex, so the replacement is skinned at
+        // that width and the verb must be offered.
         SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, $"body{skinWidth}.bundle"), "body",
             TriPositions, TriIndices, Bones, skinWidth: skinWidth);
 
         Assert.Null(PartSkinGate.Blocked(Bundles("b_body", $"body{skinWidth}.bundle"), "b_body", "body"));
+    }
+
+    [Fact]
+    public void AMeshStoringThreeInfluencesIsRefusedOnTheLayoutBranch()
+    {
+        // No skinning pass reads three bones per vertex, so the build refuses the replacement and the
+        // verb is not offered.
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, "body3.bundle"), "body",
+            TriPositions, TriIndices, Bones, skinWidth: 3);
+
+        Assert.Equal(StreamDump.SkinRefusal.SkinLayout,
+            PartSkinGate.Blocked(Bundles("b_body", "body3.bundle"), "b_body", "body"));
     }
 
     [Fact]
@@ -89,26 +117,14 @@ public class PartSkinGateTests : IDisposable
     }
 
     [Fact]
-    public void AMeshRidingASpringChainIsRefusedOnTheSpringBranch()
+    public void AMeshRidingASpringChainIsNotRefused()
     {
-        // 0x05f0c65f = the Spring01 chain root. The skin itself is recoverable (full-width stream), so
-        // this refusal can only be the bone-set rule.
+        // 0x05f0c65f = the Spring01 chain root. The game's own skinning pass poses those bones like any
+        // other, so the mesh is routed by its skin like any other.
         SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, "charm.bundle"), "charm",
             TriPositions, TriIndices, new uint[] { 0x9e3779b9, 0x05f0c65f });
 
-        Assert.Equal(StreamDump.SkinRefusal.SpringRig,
-            PartSkinGate.Blocked(Bundles("b_charm", "charm.bundle"), "b_charm", "charm"));
-    }
-
-    [Fact]
-    public void ASpringChainRefusalBeatsTheRouteAnswer()
-    {
-        // A one-influence spring mesh has a valid pooled route; the spring rule must still refuse it.
-        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, "charm1.bundle"), "charm1",
-            TriPositions, TriIndices, new uint[] { 0x2b587a92 }, skinWidth: 1);
-
-        Assert.Equal(StreamDump.SkinRefusal.SpringRig,
-            PartSkinGate.Blocked(Bundles("b_charm1", "charm1.bundle"), "b_charm1", "charm1"));
+        Assert.Null(PartSkinGate.Blocked(Bundles("b_charm", "charm.bundle"), "b_charm", "charm"));
     }
 
     [Fact]
@@ -143,14 +159,14 @@ public class PartSkinGateTests : IDisposable
     [Fact]
     public void ARefusalBeatsTheCollapsedQuestion_AndItsGeometryIsNeverConsulted()
     {
-        // Spring-chain bone table over collapsed positions: the refusal answers the whole question, so
-        // the geometry half stays false and nothing that read could throw can disturb the refusal.
-        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, "springpearl.bundle"), "springpearl",
-            new float[] { 1, 2, 3, 1, 2, 3, 1, 2, 3 }, TriIndices, new uint[] { 0x9e3779b9, 0x05f0c65f });
+        // A three-wide skin over collapsed positions: the refusal answers the whole question, so the
+        // geometry half stays false and nothing that read could throw can disturb the refusal.
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, "shapepearl.bundle"), "shapepearl",
+            new float[] { 1, 2, 3, 1, 2, 3, 1, 2, 3 }, TriIndices, Bones, skinWidth: 3);
 
-        Assert.True(PartSkinGate.TryBlenderEditAnswers(Bundles("b_sp", "springpearl.bundle"), "b_sp",
-            "springpearl", 0, out var refusal, out bool collapsed));
-        Assert.Equal(StreamDump.SkinRefusal.SpringRig, refusal);
+        Assert.True(PartSkinGate.TryBlenderEditAnswers(Bundles("b_sp", "shapepearl.bundle"), "b_sp",
+            "shapepearl", 0, out var refusal, out bool collapsed));
+        Assert.Equal(StreamDump.SkinRefusal.SkinLayout, refusal);
         Assert.False(collapsed);
     }
 
@@ -169,6 +185,144 @@ public class PartSkinGateTests : IDisposable
         Assert.False(PartSkinGate.TryBlenderEditAnswers(_ => null, "b_gone", "body_real", 0,
             out _, out bool unreadCollapsed));
         Assert.False(unreadCollapsed);
+    }
+
+    // ---- the two build modes ------------------------------------------------------------------------
+
+    /// <summary>The mesh field of a one-mesh bundle the fixture wrote.</summary>
+    private AssetsTools.NET.AssetTypeValueField Field(string file, string mesh) =>
+        new Bundles.BundleReader().GetMeshField(File.ReadAllBytes(Path.Combine(_root, file)), mesh)!;
+
+    private const uint SpringRoot = 0x05f0c65f;   // the Spring01 chain root
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void ASkinnedMeshIsSkinnedByTheGameInGpuModeAndRecoveredInCompatibilityMode(int skinWidth)
+    {
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, $"w{skinWidth}.bundle"), "body",
+            TriPositions, TriIndices, Bones, skinWidth: skinWidth);
+        var field = Field($"w{skinWidth}.bundle", "body");
+
+        Assert.Equal(StreamDump.ReplaceRoute.Skinned, StreamDump.Route(field, BuildMode.GpuSkinning));
+        Assert.Equal(StreamDump.ReplaceRoute.Pooled, StreamDump.Route(field, BuildMode.Compatibility));
+        Assert.True(StreamDump.GameSkins(field));
+    }
+
+    [Fact]
+    public void AThreeWideSkinHasNoGpuRouteAndIsRecoveredInCompatibilityMode()
+    {
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, "w3.bundle"), "body",
+            TriPositions, TriIndices, Bones, skinWidth: 3);
+        var field = Field("w3.bundle", "body");
+
+        Assert.Null(StreamDump.Route(field, BuildMode.GpuSkinning));
+        Assert.Equal(StreamDump.ReplaceRoute.Pooled, StreamDump.Route(field, BuildMode.Compatibility));
+        Assert.False(StreamDump.GameSkins(field));
+    }
+
+    [Fact]
+    public void AStaticMeshIsRigidInBothModes()
+    {
+        SyntheticBundle.BuildOneMesh(Path.Combine(_root, "rigid.bundle"), "prop", TriPositions, TriIndices);
+        var field = Field("rigid.bundle", "prop");
+
+        Assert.Equal(StreamDump.ReplaceRoute.Rigid, StreamDump.Route(field, BuildMode.GpuSkinning));
+        Assert.Equal(StreamDump.ReplaceRoute.Rigid, StreamDump.Route(field, BuildMode.Compatibility));
+        Assert.False(StreamDump.GameSkins(field));
+        Assert.Null(StreamDump.CompatibilityRefusalOf(field));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void ABlendShapeMeshIsSkinnedByTheGameLosingItsExpressionsAndHasNoCompatibilityRoute(int skinWidth)
+    {
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, $"shapes{skinWidth}.bundle"), "face",
+            TriPositions, TriIndices, Bones, blendShapes: 4, skinWidth: skinWidth);
+        var field = Field($"shapes{skinWidth}.bundle", "face");
+
+        Assert.Equal(StreamDump.ReplaceRoute.Skinned, StreamDump.Route(field, BuildMode.GpuSkinning));
+        Assert.True(StreamDump.GameSkins(field));
+        Assert.True(StreamDump.LosesExpressions(field));
+        Assert.Null(StreamDump.Route(field, BuildMode.Compatibility));
+        Assert.Equal(StreamDump.CompatibilityRefusal.BlendShapes, StreamDump.CompatibilityRefusalOf(field));
+        // the offering rule is GPU mode's, so the face is offered for Replace
+        Assert.Null(StreamDump.ReplaceRefusal(field));
+    }
+
+    [Fact]
+    public void ASpringChainMeshIsSkinnedByTheGameAndHasNoCompatibilityRoute()
+    {
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, "spring.bundle"), "charm",
+            TriPositions, TriIndices, new uint[] { 0x9e3779b9, SpringRoot });
+        var field = Field("spring.bundle", "charm");
+
+        Assert.Equal(StreamDump.ReplaceRoute.Skinned, StreamDump.Route(field, BuildMode.GpuSkinning));
+        Assert.Null(StreamDump.Route(field, BuildMode.Compatibility));
+        Assert.Equal(StreamDump.CompatibilityRefusal.SpringChain, StreamDump.CompatibilityRefusalOf(field));
+        // the offering rule is GPU mode's, so the part is still offered for Replace
+        Assert.Null(StreamDump.ReplaceRefusal(field));
+    }
+
+    [Fact]
+    public void TheModeAnswerSaysWhetherTheGameSkinsThePartAndWhyCompatibilityModeCannotBuildIt()
+    {
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, "spring2.bundle"), "charm",
+            TriPositions, TriIndices, new uint[] { 0x9e3779b9, SpringRoot });
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, "hair3.bundle"), "hair",
+            TriPositions, TriIndices, Bones);
+        SyntheticBundle.BuildOneMesh(Path.Combine(_root, "prop2.bundle"), "prop", TriPositions, TriIndices);
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, "face6.bundle"), "face",
+            TriPositions, TriIndices, Bones, blendShapes: 6);
+
+        Assert.Equal(new PartSkinGate.ModeAnswer(true, StreamDump.CompatibilityRefusal.SpringChain),
+            PartSkinGate.Modes(Bundles("b_spring", "spring2.bundle"), "b_spring", "charm"));
+        Assert.Equal(new PartSkinGate.ModeAnswer(true, null),
+            PartSkinGate.Modes(Bundles("b_hair", "hair3.bundle"), "b_hair", "hair"));
+        Assert.Equal(new PartSkinGate.ModeAnswer(false, null),
+            PartSkinGate.Modes(Bundles("b_prop", "prop2.bundle"), "b_prop", "prop"));
+        Assert.Equal(new PartSkinGate.ModeAnswer(true, StreamDump.CompatibilityRefusal.BlendShapes, LosesExpressions: true),
+            PartSkinGate.Modes(Bundles("b_face", "face6.bundle"), "b_face", "face"));
+        Assert.Equal(CoreStrings.CompatibilityReasonSpringBones,
+            PartSkinGate.CompatibilityReason(StreamDump.CompatibilityRefusal.SpringChain));
+        Assert.Equal(CoreStrings.CompatibilityReasonExpressions,
+            PartSkinGate.CompatibilityReason(StreamDump.CompatibilityRefusal.BlendShapes));
+    }
+
+    [Fact]
+    public void AModeAnswerTheReadCannotReachIsNoAnswer()
+    {
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, "hair4.bundle"), "hair4",
+            TriPositions, TriIndices, Bones);
+
+        Assert.Null(PartSkinGate.Modes(_ => null, "b_gone", "hair4"));
+        Assert.Null(PartSkinGate.Modes(Bundles("b_hair4", "hair4.bundle"), "b_hair4", "not_here"));
+        Assert.Null(PartSkinGate.Modes(_ => throw new IOException("locked"), "b_hair4", "hair4"));
+    }
+
+    [Fact]
+    public void TheMemoizedModeAnswerReadsAMeshOnceAndRetriesAReadThatFailed()
+    {
+        SyntheticBundle.BuildOneSkinnedMesh(Path.Combine(_root, "spring5.bundle"), "charm",
+            TriPositions, TriIndices, new uint[] { 0x9e3779b9, SpringRoot });
+        byte[] bytes = File.ReadAllBytes(Path.Combine(_root, "spring5.bundle"));
+        int reads = 0;
+        bool held = true;
+        var gate = new MeshEditGate(id =>
+        {
+            reads++;
+            return held ? null : id == "b_spring" ? bytes : null;
+        });
+
+        Assert.Null(gate.Modes("b_spring", "charm"));
+        held = false;
+        var answer = gate.Modes("b_spring", "charm");
+        Assert.Equal(StreamDump.CompatibilityRefusal.SpringChain, answer?.Compatibility);
+        Assert.Equal(answer, gate.Modes("b_spring", "charm"));
+        Assert.Equal(2, reads);
     }
 
     [Fact]

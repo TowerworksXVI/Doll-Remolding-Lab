@@ -84,11 +84,11 @@ public class SharingScopeTests : IDisposable
             + $"filter_index = {MigotoEmitter.RetexTag(_world.StockTexHash)}\nmatch_priority = 100\n", ini);
         Assert.Contains($"[TextureOverride_RetexScope_vesna_body_lod0]\nhash = {lod0}\nmatch_priority = 0\n{ModBuilderTests.DrawGuard(ini, lod0)}", ini);
         Assert.Contains($"[TextureOverride_RetexScope_vesna_body_lod1]\nhash = {lod1}\nmatch_priority = 0\n{ModBuilderTests.DrawGuard(ini, lod1)}", ini);
-        // the probe/bind/restore shape: save by ref, find the tagged slot, bind only there, restore post
+        // the probe/bind/restore shape: save by ref, find the tagged slot, bind only there, draw, restore
         Assert.Contains("Resource_RtxSave0 = ref ps-t0\n", ini);
         Assert.Contains($"if $zz_rt == {MigotoEmitter.RetexTag(_world.StockTexHash)}\n$zz_rslot = 0\nendif\n", ini);
         Assert.Contains("if $zz_rslot == 0\nps-t0 = Resource_Rtx0\n$zz_bt0 = 1\nendif\n", ini);
-        Assert.Contains("post ps-t0 = Resource_RtxSave0\n", ini);
+        Assert.Contains("\nps-t0 = Resource_RtxSave0\n", ini);
         // no latch: the anchors are private. And no disclosure — the scoping matches what the author
         // asked for, so there is nothing to say
         Assert.DoesNotContain("$zz_gate_", ini);
@@ -333,7 +333,7 @@ public class SharingScopeTests : IDisposable
         int first = ini.IndexOf("if $zz_gate_vesnassr01 == 1\nif $zz_rslot == 0", StringComparison.Ordinal);
         Assert.True(probe > 0 && first > probe, "the slot is probed before any image binds");
         Assert.Contains("Resource_RtxSave0 = ref ps-t0\n", ini);
-        Assert.Contains("post ps-t0 = Resource_RtxSave0\n", ini);
+        Assert.Contains("\nps-t0 = Resource_RtxSave0\n", ini);
         // each face mesh is drawn by another character too; the combat outfit's edit discloses the co-change,
         // while the Dorm outfit is always shown alone and discloses nothing
         Assert.Contains("Karst", Assert.Single(r.Infos));
@@ -345,13 +345,12 @@ public class SharingScopeTests : IDisposable
         // Both outfits draw the SAME face mesh. The gate that tells them apart is one verdict for the whole
         // frame, so that mesh's draws can't carry a different image per outfit: refuse rather than let the
         // later bind win for both.
-        var ex = Assert.Throws<InvalidOperationException>(() => BuildTwoOutfitFaces(
+        var ex = Assert.Throws<Remold.Core.Project.AuthoredRefusalException>(() => BuildTwoOutfitFaces(
             new (byte, byte, byte, byte)[] { (1, 2, 3, 255), (9, 8, 7, 255) },
             texWearers: new[] { 0, 1 }));
 
-        Assert.Equal("stock texture 'tex_face_d' is retextured with two different images on mesh "
-            + "'c_vesna01_face_lod0': VesnaSSR01 and VesnaDorm both draw it, so one image would have to "
-            + "win. Give both changes the same image", ex.Message);
+        Assert.Equal(CoreStrings.BuildPicturesCollideOnSharedPart("VesnaSSR01", "VesnaDorm", "face", "tex_face_d"),
+            ex.Message);
     }
 
     [Theory]
@@ -363,14 +362,12 @@ public class SharingScopeTests : IDisposable
     [InlineData(new[] { 1 })]
     public void Two_different_images_refuse_where_the_mechanism_is_not_draw_scoped(int[]? texWearers)
     {
-        var ex = Assert.Throws<InvalidOperationException>(() => BuildTwoOutfitFaces(
+        var ex = Assert.Throws<Remold.Core.Project.AuthoredRefusalException>(() => BuildTwoOutfitFaces(
             new (byte, byte, byte, byte)[] { (1, 2, 3, 255), (9, 8, 7, 255) },
             texWearers));
 
-        Assert.Equal("stock texture 'tex_face_d' is retextured with two different images: "
-            + "'c_vesna01_face_lod0' on VesnaSSR01 and 'c_vesna01_face_lod0' on VesnaDorm. "
-            + "This texture isn't scoped to one outfit, so one image would have to win. "
-            + "Give both changes the same image", ex.Message);
+        Assert.Equal(ModBuilder.ImageCollision("tex_face_d", ModBuilder.Claimant("face", "VesnaSSR01"),
+            ModBuilder.Claimant("face", "VesnaDorm")).Message, ex.Message);
     }
 
     /// <summary>The mixed path with ONE image between the two claims: the stock texture is measured as worn
@@ -388,12 +385,12 @@ public class SharingScopeTests : IDisposable
     [InlineData(new object[] { new[] { "F6", "F7" } })]
     public void One_image_refuses_where_the_second_claim_measures_as_shared(string?[]? keys)
     {
-        var ex = Assert.Throws<InvalidOperationException>(() => BuildTwoOutfitFaces(
+        var ex = Assert.Throws<Remold.Core.Project.AuthoredRefusalException>(() => BuildTwoOutfitFaces(
             new (byte, byte, byte, byte)[] { (1, 2, 3, 255), (1, 2, 3, 255) },
             texWearers: new[] { 0 }, keys: keys));
 
         Assert.Equal(ModBuilder.SharedTextureAlreadyWide("tex_face_d",
-            "'c_vesna01_face_lod0' on VesnaSSR01", "'c_vesna01_face_lod0' on VesnaDorm").Message,
+            ModBuilder.Claimant("face", "VesnaSSR01"), ModBuilder.Claimant("face", "VesnaDorm")).Message,
             ex.Message);
     }
 
@@ -484,11 +481,10 @@ public class SharingScopeTests : IDisposable
             });
         }
 
-        var ex = Assert.Throws<InvalidOperationException>(() => ReleasedBuild.Build(p, env, outRoot));
+        var ex = Assert.Throws<Remold.Core.Project.AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, outRoot));
 
-        Assert.Equal("stock texture 'tex_twin_a' is retextured with two different images on VesnaSSR01's "
-            + "'c_vesna01_face_lod0': 'twin_a.dds' and 'twin_b.dds'. One draw binds one image. "
-            + "Give both changes the same image", ex.Message);
+        Assert.Equal(CoreStrings.BuildPicturesCollideOnPart("face", "VesnaSSR01", "tex_twin_a", "twin_a.dds",
+            "twin_b.dds"), ex.Message);
     }
 
     [Fact]

@@ -14,8 +14,8 @@ namespace Remold.Core.Tests;
 /// <summary>
 /// <see cref="PoolDerive"/> — the recovery pool from the donor's weights: roster-order pool
 /// membership, which roster parts a Replace may pool at all, the anchor (the replaced part whenever it
-/// poses a donor-used bone, else the dominant part with ties → last), the anchor override, and the loud
-/// failures (unweighted donor, orphan bones).
+/// poses a donor-used bone, else the dominant part with ties → last), and the loud
+/// failures (unweighted donor, a bone nothing poses).
 /// </summary>
 public class PoolDeriveTests
 {
@@ -69,24 +69,6 @@ public class PoolDeriveTests
         };
         var r = PoolDerive.Derive(p, Roster);
         Assert.Equal(new[] { "cloth" }, r.Pool);
-    }
-
-    [Fact]
-    public void Anchor_override_wins_but_must_be_a_pool_part()
-    {
-        var r = PoolDerive.Derive(Donor(10, 20, 21), Roster, anchorOverride: "body");
-        Assert.Equal("body", r.Anchor);
-        var e = Assert.Throws<InvalidDataException>(() => PoolDerive.Derive(Donor(10), Roster, anchorOverride: "hair"));
-        Assert.Contains("not a pool part", e.Message);
-    }
-
-    [Fact]
-    public void Orphan_bones_fail_loudly()
-    {
-        var e = Assert.Throws<InvalidDataException>(() => PoolDerive.Derive(Donor(10, 999), Roster));
-        Assert.Contains("that no part of this item has", e.Message);
-        Assert.Contains(Remold.Core.Migoto.BuildLogDiagnostics.From(e),
-            d => d.Contains("0x000003e7", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -171,10 +153,19 @@ public class PoolDeriveTests
         Assert.Equal(new[] { "body", "hair" }, PoolDerive.Derive(donor, NarrowHairRoster).Pool);
     }
 
+    /// <summary><paramref name="roster"/> with the body tabling <paramref name="bone"/> at zero weight, as a
+    /// part's table lists bones it does not move.</summary>
+    private static IReadOnlyList<PoolDerive.PartBones> BodyTabling(IReadOnlyList<PoolDerive.PartBones> roster,
+        uint bone) => roster.Select(p => p.Mesh != "body" ? p : p with
+        {
+            BoneHashes = p.BoneHashes.Append(bone).ToHashSet(),
+            PosedBones = p.BoneHashes,
+        }).ToList();
+
     [Fact]
-    public void A_bone_only_a_left_out_narrow_part_owns_names_that_part()
+    public void A_bone_only_a_left_out_narrow_part_poses_names_that_part()
     {
-        var (candidates, excluded) = PoolDerive.PoolCandidates(NarrowHairRoster, "body");
+        var (candidates, excluded) = PoolDerive.PoolCandidates(BodyTabling(NarrowHairRoster, 30), "body");
         var e = Assert.Throws<InvalidDataException>(() =>
             PoolDerive.Derive(Donor(10, 30), candidates, missingParts: excluded, replacedPart: "body"));
         Assert.Contains("Left out: 'hair' · it stores one influence per vertex", e.Message);
@@ -241,10 +232,10 @@ public class PoolDeriveTests
     }
 
     [Fact]
-    public void A_bone_only_a_left_out_shadow_off_part_owns_names_that_part()
+    public void A_bone_only_a_left_out_shadow_off_part_poses_names_that_part()
     {
         // The user-visible payoff: the refusal names the part AND why it was held back.
-        var (candidates, excluded) = PoolDerive.PoolCandidates(ShadowOffHairRoster, "body");
+        var (candidates, excluded) = PoolDerive.PoolCandidates(BodyTabling(ShadowOffHairRoster, 30), "body");
         var e = Assert.Throws<InvalidDataException>(() =>
             PoolDerive.Derive(Donor(10, 30), candidates, missingParts: excluded, replacedPart: "body"));
         Assert.Contains("Left out: 'hair' · it casts no shadow", e.Message);
@@ -332,11 +323,11 @@ public class PoolDeriveTests
     }
 
     [Fact]
-    public void A_bone_only_a_left_out_withheld_part_owns_names_that_part()
+    public void A_bone_only_a_left_out_withheld_part_poses_names_that_part()
     {
         // The user-visible payoff: the refusal names the part AND why it was held back.
         var (candidates, excluded) =
-            PoolDerive.PoolCandidates(WithheldCoatRoster(VisibilityOverride.LobbyHidden), "body");
+            PoolDerive.PoolCandidates(BodyTabling(WithheldCoatRoster(VisibilityOverride.LobbyHidden), 30), "body");
         var e = Assert.Throws<InvalidDataException>(() =>
             PoolDerive.Derive(Donor(10, 30), candidates, missingParts: excluded, replacedPart: "body"));
         Assert.Contains("Left out: 'coat' · the game hides it on the crew deck", e.Message);
@@ -411,21 +402,6 @@ public class PoolDeriveTests
         var r = PoolDerive.Derive(Donor(20, 21, 30), roster, replacedPart: "hair");
         Assert.Equal(new[] { "cloth", "hair" }, r.Pool);
         Assert.Equal("cloth", r.Anchor);
-    }
-
-    [Fact]
-    public void An_anchor_override_still_wins_over_the_replaced_part()
-    {
-        var r = PoolDerive.Derive(Donor(2), Roster, anchorOverride: "body", replacedPart: "face");
-        Assert.Equal("body", r.Anchor);
-    }
-
-    [Fact]
-    public void A_replaced_part_outside_the_pool_changes_no_anchor()
-    {
-        // A Replace whose target the donor's weights never reach anchors where the weights say.
-        var r = PoolDerive.Derive(Donor(2), Roster, replacedPart: "hair");
-        Assert.Equal("body", r.Anchor);
     }
 
     // ---- tier coverage: the pool the donor asks for vs the pool that can pose it -------------------

@@ -485,7 +485,7 @@ public sealed class AuthoredProjectTests : IDisposable
     public void Unknown_or_missing_schemas_are_refused_before_deserialization()
     {
         Assert.Throws<InvalidDataException>(() => AuthoredProjectSerializer.Deserialize("{\"schema\":1}"));
-        Assert.Throws<InvalidDataException>(() => AuthoredProjectSerializer.Deserialize("{\"schema\":4}"));
+        Assert.Throws<InvalidDataException>(() => AuthoredProjectSerializer.Deserialize("{\"schema\":5}"));
         Assert.Throws<InvalidDataException>(() => AuthoredProjectSerializer.Deserialize("{}"));
     }
 
@@ -515,11 +515,11 @@ public sealed class AuthoredProjectTests : IDisposable
     /// <summary>A project from a newer version is refused by the mod's name, saying where it came from and
     /// what to do.</summary>
     [Fact]
-    public void A_schema_4_project_is_refused_as_one_from_a_newer_version()
+    public void A_schema_5_project_is_refused_as_one_from_a_newer_version()
     {
         string dir = Path.Combine(_root, "Newer Mod");
         Directory.CreateDirectory(dir);
-        File.WriteAllText(ModProject.ManifestPathFor(dir), "{\"schema\": 4}");
+        File.WriteAllText(ModProject.ManifestPathFor(dir), "{\"schema\": 5}");
 
         var refused = Assert.Throws<InvalidDataException>(() => AuthoredProjectDocument.Load(dir));
         Assert.Equal(CoreStrings.ProjectNewerNamed("Newer Mod"),

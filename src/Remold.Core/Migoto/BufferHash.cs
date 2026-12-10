@@ -23,10 +23,13 @@ namespace Remold.Core.Migoto;
 public static class BufferHash
 {
     /// <summary>The offline buffer hashes plus the mesh facts that determine them. Static slot hashes are
-    /// null when the original mesh has no corresponding stream ID.</summary>
+    /// null when the original mesh has no corresponding stream ID. <paramref name="Vb0Content"/> is stream
+    /// 0 hashed as the static buffer the game's skinning pass binds in slot 0, which carries the stream's
+    /// content; <paramref name="Vb0"/> is the dynamic buffer a draw without that pass binds, whose size-only
+    /// key a face's pass also binds while one of its blend shapes is active.</summary>
     public readonly record struct Hashes(
         int VertexCount, int Stream0Stride, int IndexBytes, int IndexFormat,
-        uint Ib, uint Vb0, uint? Vb1, uint? Vb2 = null)
+        uint Ib, uint Vb0, uint? Vb1, uint? Vb2 = null, uint Vb0Content = 0)
     {
         // VB0 describes the posed-buffer allocation rather than static vertex content.
         // Match topology plus the original static attributes.
@@ -60,15 +63,18 @@ public static class BufferHash
         uint? StaticSlot(int slot) => mesh.StreamIds.IndexOf(slot) is var ordinal && ordinal >= 0
             ? HashStatic(mesh.StreamBytes(ordinal), bind: 1) : null;
         return new Hashes(mesh.VertexCount, stride0, mesh.Index.Length, mesh.IndexFormat, ib, vb0,
-            StaticSlot(1), StaticSlot(2));
+            StaticSlot(1), StaticSlot(2), HashStatic(mesh.StreamBytes(stream0), bind: 1));
     }
 
     // D3D11_USAGE: DEFAULT=0, DYNAMIC=2.  BindFlags: VERTEX=1, INDEX=2.  CPUAccess: WRITE=0x10000.
-    static uint HashDynamicVertexBuffer(uint byteWidth) =>
+    /// <summary>A dynamic vertex buffer created with no initial data: its key covers its size alone. The
+    /// draws of a part posed without the game's skinning pass bind one, and so does a face's skinning pass
+    /// while a blend shape is active, in place of the face's stream 0.</summary>
+    internal static uint HashDynamicVertexBuffer(uint byteWidth) =>
         Crc32c(Desc(byteWidth, usage: 2, bind: 1, cpu: 0x10000));
 
     // a static (DEFAULT, no CPU access) buffer created with its content as initial data
-    static uint HashStatic(byte[] content, uint bind)
+    internal static uint HashStatic(byte[] content, uint bind)
     {
         var buf = new byte[content.Length + 24];
         content.CopyTo(buf, 0);

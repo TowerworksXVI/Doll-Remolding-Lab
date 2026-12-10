@@ -293,6 +293,14 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
     <value>The edit this part was opened from no longer exists. Nothing was changed.</value>
     <comment>surface: error · where: ② Edit page status line, when the edit a part was opened from no longer exists · budget: sentence</comment>
   </data>
+  <data name="BlenderOpenedPart" xml:space="preserve">
+    <value>Opened the part in Blender.</value>
+    <comment>surface: status · where: ② Edit page status line, after one part opens in Blender · budget: sentence</comment>
+  </data>
+  <data name="BlenderOpenedParts" xml:space="preserve">
+    <value>Opened the parts in Blender.</value>
+    <comment>surface: status · where: ② Edit page status line, after several parts open in Blender · budget: sentence</comment>
+  </data>
   <data name="BlenderPartMeshNotFound" xml:space="preserve">
     <value>Couldn't find {0}'s mesh.</value>
     <comment>surface: error · where: ② Edit page status line, when a part's mesh cannot be found for Blender · params: {0}=part name · budget: sentence</comment>
@@ -366,6 +374,18 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
   <data name="BlenderReturnModClosed" xml:space="preserve">
     <value>Blender sent back changes for '{0}'. Open '{0}' to apply them.</value>
     <comment>surface: status · where: ② Edit page status line, when Blender sends back for a mod that is not open · params: {0}=mod name · budget: sentence</comment>
+  </data>
+  <data name="BlenderReturnOffTable" xml:space="preserve">
+    <value>'{0}' came back weighted to bones the part doesn't have: {1}. Weight those vertices to the part's own bones in Blender, then send the mesh back.</value>
+    <comment>surface: error · where: ② Edit page status line, when a part of a Blender send weights a bone outside its own and is not taken · params: {0}=part name; {1}=the bones, each with its vertex count, as a list · budget: paragraph</comment>
+  </data>
+  <data name="BlenderReturnOffTableBone_One" xml:space="preserve">
+    <value>'{0}' ({1} vertex)</value>
+    <comment>surface: error · where: ② Edit page status line, one entry of the bone list inside BlenderReturnOffTable, one vertex · params: {0}=bone name as Blender lists it; {1}=count of vertices, 1 · budget: short</comment>
+  </data>
+  <data name="BlenderReturnOffTableBone_Other" xml:space="preserve">
+    <value>'{0}' ({1} vertices)</value>
+    <comment>surface: error · where: ② Edit page status line, one entry of the bone list inside BlenderReturnOffTable, several vertices · params: {0}=bone name as Blender lists it; {1}=count of vertices · budget: short</comment>
   </data>
   <!-- What a return says when it landed nothing — every part came back exactly as it was handed out, which is
        what a send-all does with the parts the modder never touched.
@@ -489,13 +509,29 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
     <value>Couldn't read the file {0} was opened from, so every UV layer that came back was kept.</value>
     <comment>surface: note · where: ② Edit page, a part's return warnings, when the opened file cannot be read · params: {0}=part name · budget: sentence</comment>
   </data>
-  <data name="BlenderWardrobeUnreadable" xml:space="preserve">
-    <value>Could not read the game's wardrobe tables, so this session may offer fewer bones to paint on than a build would accept.</value>
-    <comment>surface: note · where: ② Edit page status line and the Blender session notes, when the wardrobe tables cannot be read · budget: sentence</comment>
-  </data>
   <data name="Browse" xml:space="preserve">
     <value>Browse…</value>
     <comment>surface: button · where: Settings window rows, ③ Build page Preview panel and ② Edit page map cards, the Browse button · budget: short</comment>
+  </data>
+  <data name="BuildAboutGpuSkinning" xml:space="preserve">
+    <value>About GPU skinning</value>
+    <comment>surface: tooltip · where: ③ Build page, footer, the info mark directly after Build in compatibility mode, which opens the GPU skinning explainer · budget: short</comment>
+  </data>
+  <data name="BuildAboutGpuSkinningBuild" xml:space="preserve">
+    <value>Build makes a mod for GPU skinning. A mod that replaces a mesh usually needs GPU skinning on and a mod loader based on XXMI 1.2.3 or later. Epiphyllum Mod Loader and MIMITools have both.</value>
+    <comment>surface: note · where: ③ Build page, the GPU skinning explainer, second paragraph: what the Build button makes · budget: paragraph</comment>
+  </data>
+  <data name="BuildAboutGpuSkinningCompatibility" xml:space="preserve">
+    <value>Build in compatibility mode makes a mod that runs without GPU skinning. It can be slower, and it cannot replace a face or a part with spring bones.</value>
+    <comment>surface: note · where: ③ Build page, the GPU skinning explainer, third paragraph: what the Build in compatibility mode button makes · budget: paragraph</comment>
+  </data>
+  <data name="BuildAboutGpuSkinningTitle" xml:space="preserve">
+    <value>GPU skinning</value>
+    <comment>surface: title · where: ③ Build page, the GPU skinning explainer, its heading · budget: short</comment>
+  </data>
+  <data name="BuildAboutGpuSkinningWhat" xml:space="preserve">
+    <value>GPU skinning is a game setting. It is off in the original game, and a mod loader can turn it on.</value>
+    <comment>surface: note · where: ③ Build page, the GPU skinning explainer, first paragraph: what GPU skinning is · budget: paragraph</comment>
   </data>
   <data name="BuildAddEditMenu" xml:space="preserve">
     <value>＋ Add edit ▾</value>
@@ -585,6 +621,22 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
     <value>Remove this edit from here.</value>
     <comment>surface: tooltip · where: ③ Build page, Behavior panel, an edit chip's remove button · budget: sentence</comment>
   </data>
+  <data name="BuildCompatibilityButton" xml:space="preserve">
+    <value>Build in compatibility mode</value>
+    <comment>surface: button · where: ③ Build page, footer, directly after Build · budget: short</comment>
+  </data>
+  <data name="BuildCompatibilityCantReplace" xml:space="preserve">
+    <value>'{0}' can only be replaced with GPU skinning: {1}.</value>
+    <comment>surface: tooltip · where: ③ Build page, the Build in compatibility mode button, when the mod replaces a part that mode cannot build · params: {0}=the first such part; {1}=why, a clause · budget: sentence</comment>
+  </data>
+  <data name="BuildCompatibilityReady" xml:space="preserve">
+    <value>Build the mod so it runs without GPU skinning.</value>
+    <comment>surface: tooltip · where: ③ Build page, the Build in compatibility mode button, when it can build · budget: sentence</comment>
+  </data>
+  <data name="BuildCompatibilitySame" xml:space="preserve">
+    <value>Not needed. This mod already runs without GPU skinning.</value>
+    <comment>surface: tooltip · where: ③ Build page, the Build in compatibility mode button, when the mod replaces no part the game skins · budget: sentence</comment>
+  </data>
   <data name="BuildCountBlocked" xml:space="preserve">
     <value>Blocked {0}</value>
     <comment>surface: label · where: ③ Build page footer counts and the build check list's Blocked heading · params: {0}=number of blocking problems · budget: short</comment>
@@ -665,12 +717,22 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
     <value>Edits</value>
     <comment>surface: label · where: ③ Build page, Edits panel title · budget: short</comment>
   </data>
-  <!-- What ③ says when a build stopped for a reason the build itself has no words for. It follows the footer's
-       own "Build stopped:" lead, so it is a clause rather than a sentence of its own.
+  <!-- The three ways a build stops without a reason of its own. Each follows the footer's "Build stopped:"
+       lead, so each is a clause the page closes. A file another program holds and a full disk each have a way
+       out the modder can take; anything else is an error the app has no sentence for, and the build log beside
+       the footer holds its whole account.
   -->
+  <data name="BuildFailedDiskFull" xml:space="preserve">
+    <value>the disk is full. Free some space, then build again</value>
+    <comment>surface: error · where: ③ Build page footer, after Build stopped:, when a file the build writes did not fit on the disk · budget: sentence</comment>
+  </data>
+  <data name="BuildFailedFileInUse" xml:space="preserve">
+    <value>a file the build reads or writes is open in another program, or is read-only. Close any program using the mod's files, then build again</value>
+    <comment>surface: error · where: ③ Build page footer, after Build stopped:, when Windows refused the build a file it reads or writes · budget: sentence</comment>
+  </data>
   <data name="BuildFailedPlainly" xml:space="preserve">
-    <value>this mod couldn't be built</value>
-    <comment>surface: error · where: ③ Build page footer, after Build stopped:, when the build stopped without a reason of its own · budget: short</comment>
+    <value>an unexpected error occurred. Report it to the developer with the build log</value>
+    <comment>surface: error · where: ③ Build page footer, after Build stopped:, when the build stopped on an error it has no sentence for · budget: sentence</comment>
   </data>
   <data name="BuildFixLoaderPath" xml:space="preserve">
     <value>Fix 3DMigoto path…</value>
@@ -929,6 +991,10 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
     <value>Ready:</value>
     <comment>surface: label · where: ③ Build page footer, before the counts, when the mod can build · budget: short</comment>
   </data>
+  <data name="BuildReadyNeedsGpuSkinning" xml:space="preserve">
+    <value>Build the mod folder and a zip for sharing. The mod only runs with GPU skinning on and XXMI 1.2.3 or later.</value>
+    <comment>surface: tooltip · where: ③ Build page, the Build button, when the mod can build and replaces a part the game skins · budget: paragraph</comment>
+  </data>
   <data name="BuildRemoveStateEmpty" xml:space="preserve">
     <value>This state has no edits in it.</value>
     <comment>surface: confirmation · where: ③ Build page, the remove-state confirmation, when the state holds no edits · budget: sentence</comment>
@@ -1160,6 +1226,10 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
     <value>{0} is now {1}'s {2}.</value>
     <comment>surface: status · where: ② Edit page status line, after a picture or toon ramp lands on an edit · params: {0}=file or ramp name; {1}=edit name; {2}=the map and its material · budget: sentence</comment>
   </data>
+  <data name="EditCompatibilityWarning" xml:space="preserve">
+    <value>This edit can't be built without GPU skinning: {0}.</value>
+    <comment>surface: note · where: ② Edit page, an edit with a replaced mesh, its row warning and inspector line · params: {0}=why, a clause · budget: sentence</comment>
+  </data>
   <data name="EditCopied" xml:space="preserve">
     <value>Copied {0}.</value>
     <comment>surface: status · where: ② Edit page status line, after Duplicate · params: {0}=edit name · budget: sentence</comment>
@@ -1299,6 +1369,10 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
     <value>{0} edits</value>
     <comment>surface: label · where: ② Edit page, inspector, a part's detail line, several edits · params: {0}=number of edits · budget: short</comment>
   </data>
+  <data name="EditExpressionsWarning" xml:space="preserve">
+    <value>The new mesh doesn't change expression in game.</value>
+    <comment>surface: note · where: ② Edit page, an edit with a replaced mesh on a part with expressions, its row warning and inspector line · budget: sentence</comment>
+  </data>
   <data name="EditFallbackName" xml:space="preserve">
     <value>the edit</value>
     <comment>surface: other · where: ③ Build and ② Edit status lines, an edit's name in a sentence, when the edit cannot be found · budget: short</comment>
@@ -1426,6 +1500,10 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
   <data name="EditNotUsedYet" xml:space="preserve">
     <value>Not used yet.</value>
     <comment>surface: label · where: ② Edit page, inspector, where an edit is used, and the status line after an edit is added · budget: sentence</comment>
+  </data>
+  <data name="EditOffTableWarning" xml:space="preserve">
+    <value>This edit can't be built. The new mesh is weighted to bones this part doesn't have: {0}. Weight those vertices to the part's own bones in Blender, then send the mesh back.</value>
+    <comment>surface: note · where: ② Edit page, an edit with a replaced mesh, its row warning and inspector line, when the new mesh is weighted to bones outside its part's own · params: {0}=the bones, each with its vertex count, as a list · budget: paragraph</comment>
   </data>
   <data name="EditOpenAllFirstEditTip" xml:space="preserve">
     <value>Each part opens from its active or first edit; parts without edits open from stock.</value>
@@ -1582,6 +1660,26 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
   <data name="EditShadingLabel" xml:space="preserve">
     <value>Shading</value>
     <comment>surface: label · where: ② Edit page, inspector, the shading row label · budget: short</comment>
+  </data>
+  <data name="EditSharedImages_One" xml:space="preserve">
+    <value>Images shared with {0} other item</value>
+    <comment>surface: note · where: ② Edit page inspector, a game model's part or edit, when one other item uses one of its images; follows the mesh half after · · params: {0}=how many other items · budget: short</comment>
+  </data>
+  <data name="EditSharedImages_Other" xml:space="preserve">
+    <value>Images shared with {0} other items</value>
+    <comment>surface: note · where: ② Edit page inspector, a game model's part or edit, when other items use its images; follows the mesh half after · · params: {0}=how many other items · budget: short</comment>
+  </data>
+  <data name="EditSharedMesh_One" xml:space="preserve">
+    <value>Mesh shared with {0} other item</value>
+    <comment>surface: note · where: ② Edit page inspector, a game model's part or edit, when one other item uses its mesh; joined to the images half by · · params: {0}=how many other items · budget: short</comment>
+  </data>
+  <data name="EditSharedMesh_Other" xml:space="preserve">
+    <value>Mesh shared with {0} other items</value>
+    <comment>surface: note · where: ② Edit page inspector, a game model's part or edit, when other items use its mesh; joined to the images half by · · params: {0}=how many other items · budget: short</comment>
+  </data>
+  <data name="EditSharingUnknown" xml:space="preserve">
+    <value>Which other items use this part's mesh and images isn't known until the game is searched on the Game Search tab.</value>
+    <comment>surface: note · where: ② Edit page inspector, a game model's part or edit, when the game search has not read this game version · budget: sentence</comment>
   </data>
   <data name="EditShowInFolder" xml:space="preserve">
     <value>Show in folder</value>
@@ -1746,6 +1844,90 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
   <data name="GameRunningNoticeDetail" xml:space="preserve">
     <value>Cannot read the game's files while it's open. Close the game, then Rescan.</value>
     <comment>surface: note · where: status bar notice detail, when the running game holds its files · budget: sentence</comment>
+  </data>
+  <data name="GameSearchButton" xml:space="preserve">
+    <value>Search</value>
+    <comment>surface: button · where: ① Pick page, Game Search tab, runs the search · budget: short</comment>
+  </data>
+  <data name="GameSearchFilesUnreadable" xml:space="preserve">
+    <value>Couldn't search the game: some of its files couldn't be read.</value>
+    <comment>surface: error · where: ① Pick page, Game Search tab, when reading every game file did not finish · budget: sentence</comment>
+  </data>
+  <data name="GameSearchImageNoHash" xml:space="preserve">
+    <value>A mod can't replace an image in this format.</value>
+    <comment>surface: tooltip · where: ① Pick page, Game Search tab, an image row's greyed checkbox when the image's format has no hash a mod can match · budget: sentence</comment>
+  </data>
+  <data name="GameSearchImageNotEditable" xml:space="preserve">
+    <value>Images in this format can't be edited.</value>
+    <comment>surface: tooltip · where: ① Pick page, Game Search tab, an image row's greyed checkbox when the image's format cannot be decoded for editing or encoded back · budget: sentence</comment>
+  </data>
+  <data name="GameSearchImageSize" xml:space="preserve">
+    <value>{0}×{1}</value>
+    <comment>surface: label · where: ① Pick page, Game Search tab, an image row's detail when another image row has its name · params: {0}=width in pixels; {1}=height in pixels · budget: short</comment>
+  </data>
+  <data name="GameSearchImages" xml:space="preserve">
+    <value>Images</value>
+    <comment>surface: label · where: ① Pick page, Game Search tab, the choice to search image names · budget: short</comment>
+  </data>
+  <data name="GameSearchInMod" xml:space="preserve">
+    <value>In this mod</value>
+    <comment>surface: label · where: ① Pick page, Game Search tab, the heading of the list of items this tab put into the mod, above the search's rows · budget: short</comment>
+  </data>
+  <data name="GameSearchKindGameModel" xml:space="preserve">
+    <value>Game model</value>
+    <comment>surface: label · where: ① Pick page, Game Search tab, what a row's item is when no other tab lists it · budget: short</comment>
+  </data>
+  <data name="GameSearchKindImage" xml:space="preserve">
+    <value>Image</value>
+    <comment>surface: label · where: ① Pick page, Game Search tab, what a single image's row is, after its name · budget: short</comment>
+  </data>
+  <data name="GameSearchLimit" xml:space="preserve">
+    <value>Showing the first {0:N0} of {1:N0} items.</value>
+    <comment>surface: status · where: ① Pick page, Game Search tab, above the rows when a search found more items than are shown · params: {0}=rows shown; {1}=items found · budget: short</comment>
+  </data>
+  <data name="GameSearchMeshes" xml:space="preserve">
+    <value>Meshes</value>
+    <comment>surface: label · where: ① Pick page, Game Search tab, the choice to search mesh names · budget: short</comment>
+  </data>
+  <data name="GameSearchModelUnreadable" xml:space="preserve">
+    <value>No part of this model can be read.</value>
+    <comment>surface: tooltip · where: ① Pick page, Game Search tab, a game model row's greyed checkbox · budget: sentence</comment>
+  </data>
+  <data name="GameSearchMoreNames" xml:space="preserve">
+    <value>{0} and {1:N0} more</value>
+    <comment>surface: label · where: ① Pick page, Game Search tab, the matched names under a row · params: {0}=the first matched names, joined; {1}=how many more matched · budget: short</comment>
+  </data>
+  <data name="GameSearchNotStored" xml:space="preserve">
+    <value>Couldn't save what the search read, so the next session reads the game files again.</value>
+    <comment>surface: error · where: ① Pick page, Game Search tab, when the read game files could not be saved for later sessions · budget: sentence</comment>
+  </data>
+  <data name="GameSearchParts_One" xml:space="preserve">
+    <value>{0:N0} part</value>
+    <comment>surface: label · where: ① Pick page, Game Search tab, a game model row's detail when another game model has its name, one part · params: {0}=number of parts · budget: short</comment>
+  </data>
+  <data name="GameSearchParts_Other" xml:space="preserve">
+    <value>{0:N0} parts</value>
+    <comment>surface: label · where: ① Pick page, Game Search tab, a game model row's detail when another game model has its name, several parts · params: {0}=number of parts · budget: short</comment>
+  </data>
+  <data name="GameSearchQuery" xml:space="preserve">
+    <value>Mesh or image name</value>
+    <comment>surface: label · where: ① Pick page, Game Search tab query box, while empty · budget: short</comment>
+  </data>
+  <data name="GameSearchReading" xml:space="preserve">
+    <value>Reading game files… {0:N0}/{1:N0}</value>
+    <comment>surface: status · where: ① Pick page, Game Search tab, while the first search of a game version reads every game file · params: {0}=files read; {1}=files in all · budget: short</comment>
+  </data>
+  <data name="GameSearchStopped" xml:space="preserve">
+    <value>Search stopped.</value>
+    <comment>surface: status · where: ① Pick page, Game Search tab, after Cancel stopped the reading of the game files · budget: short</comment>
+  </data>
+  <data name="GameSearchVertices_One" xml:space="preserve">
+    <value>{0:N0} vertex</value>
+    <comment>surface: label · where: ① Pick page, Game Search tab, a game model row's detail after its part count, one vertex · params: {0}=number of vertices in its meshes · budget: short</comment>
+  </data>
+  <data name="GameSearchVertices_Other" xml:space="preserve">
+    <value>{0:N0} vertices</value>
+    <comment>surface: label · where: ① Pick page, Game Search tab, a game model row's detail after its part count, several vertices · params: {0}=number of vertices in its meshes · budget: short</comment>
   </data>
   <data name="GameUsingFiles" xml:space="preserve">
     <value>The game is using these files. Close the game and try again.</value>
@@ -2127,7 +2309,7 @@ Leave anyway and lose these changes?</value>
   </data>
   <data name="MapFileMissing" xml:space="preserve">
     <value>{0} isn't in the mod folder. Put the file back.</value>
-    <comment>surface: error · where: ② Edit page, under a map card whose file is gone · params: {0}=file name · budget: sentence</comment>
+    <comment>surface: error · where: ② Edit page, under a map card whose file is gone, and the toon ramp picker, on the row of the ramp in use when its file is gone · params: {0}=file name · budget: sentence</comment>
   </data>
   <data name="MapFloatFormat" xml:space="preserve">
     <value>This map is a float-format texture and cannot be edited here.</value>
@@ -2151,6 +2333,10 @@ Leave anyway and lose these changes?</value>
   <data name="MapNoDrawableCarrier" xml:space="preserve">
     <value>Nothing on this part draws with this material, so a picture here would not be used.</value>
     <comment>surface: note · where: ② Edit page, a map card whose material nothing on the part draws · budget: sentence</comment>
+  </data>
+  <data name="MapNoFacesUseMaterial" xml:space="preserve">
+    <value>No faces in the replacement mesh use this material, so a picture here would not be used.</value>
+    <comment>surface: note · where: ② Edit page, an original map card under a material the edit's replacement mesh has no faces on; also the status line after a picture is dropped there · budget: sentence</comment>
   </data>
   <data name="MapNoPreview" xml:space="preserve">
     <value>No preview</value>
@@ -2371,14 +2557,6 @@ Leave anyway and lose these changes?</value>
   <!-- A replacement's own map with nothing recorded on it yet: there is no game picture to start from, so the
        exact card's drop route is the way in.
   -->
-  <data name="MoreTextures_One" xml:space="preserve">
-    <value>{0} more texture</value>
-    <comment>surface: other · where: ② Edit page status line, the last item of the unreadable textures list, when one texture is left out · params: {0}=count of textures left out · budget: short</comment>
-  </data>
-  <data name="MoreTextures_Other" xml:space="preserve">
-    <value>{0} more textures</value>
-    <comment>surface: other · where: ② Edit page status line, the last item of the unreadable textures list, when several textures are left out · params: {0}=count of textures left out · budget: short</comment>
-  </data>
   <data name="NoPictureBehindSlot" xml:space="preserve">
     <value>There is no image here yet. Drop a .png on this card to add one.</value>
     <comment>surface: tooltip · where: ② Edit page, a replacement's map card with nothing on it yet, Open button · budget: sentence</comment>
@@ -2453,6 +2631,14 @@ Leave anyway and lose these changes?</value>
   <data name="OpenedModEdits_Other" xml:space="preserve">
     <value>Opened '{0}'. {1} edits.</value>
     <comment>surface: status · where: ② Edit page status line, after a mod opens with several edits · params: {0}=mod name; {1}=number of edits · budget: sentence</comment>
+  </data>
+  <data name="OpenTexturesUnread_One" xml:space="preserve">
+    <value>Could not read the {0} for {1} on {2}. It is not shown in Blender and stays as it is in the mod.</value>
+    <comment>surface: note · where: ② Edit page status line and the Blender session notes, when one map of a material could not be read as Blender opened · params: {0}=map name; {1}=material name; {2}=part name · budget: paragraph</comment>
+  </data>
+  <data name="OpenTexturesUnread_Other" xml:space="preserve">
+    <value>Could not read the {0} for {1} on {2}. They are not shown in Blender and stay as they are in the mod.</value>
+    <comment>surface: note · where: ② Edit page status line and the Blender session notes, when several maps of a material could not be read as Blender opened · params: {0}=map names, as a list; {1}=material name; {2}=part name · budget: paragraph</comment>
   </data>
   <data name="OutfitsUnreadableDetail_One" xml:space="preserve">
     <value>{0} outfit couldn't be read, so it isn't listed. Use Tools · Rescan game files to try again.</value>
@@ -2557,6 +2743,14 @@ Leave anyway and lose these changes?</value>
   <data name="PickTabEnemiesCount" xml:space="preserve">
     <value>Enemies ({0})</value>
     <comment>surface: label · where: ① Pick page, Enemies tab header, when the mod has enemies · params: {0}=number of enemies in the mod · budget: short</comment>
+  </data>
+  <data name="PickTabGameSearch" xml:space="preserve">
+    <value>Game Search</value>
+    <comment>surface: label · where: ① Pick page, the Game Search tab header · budget: short</comment>
+  </data>
+  <data name="PickTabGameSearchCount" xml:space="preserve">
+    <value>Game Search ({0})</value>
+    <comment>surface: label · where: ① Pick page, the Game Search tab header while the mod holds items only this tab lists · params: {0}=how many · budget: short</comment>
   </data>
   <data name="PickTabSupportTeams" xml:space="preserve">
     <value>Support Teams</value>
@@ -2785,6 +2979,14 @@ Quit anyway and lose these changes?</value>
   <data name="RampPickerTitle" xml:space="preserve">
     <value>Choose a toon ramp</value>
     <comment>surface: title · where: toon ramp picker window title bar · budget: short</comment>
+  </data>
+  <data name="RampPickerUnread_One" xml:space="preserve">
+    <value>Couldn't read {0} toon ramp. It is not listed.</value>
+    <comment>surface: error · where: toon ramp picker window, under the list, when one toon ramp could not be read · params: {0}=count of toon ramps left off the list · budget: sentence</comment>
+  </data>
+  <data name="RampPickerUnread_Other" xml:space="preserve">
+    <value>Couldn't read {0} toon ramps. They are not listed.</value>
+    <comment>surface: error · where: toon ramp picker window, under the list, when several toon ramps could not be read · params: {0}=count of toon ramps left off the list · budget: sentence</comment>
   </data>
   <!-- Why path cannot be a toon ramp, or null when it can. States the extent or the format the file actually
        has, so a modder who picked the wrong export can see which it was. The one shape a toon ramp file has,
@@ -3695,14 +3897,6 @@ Quit anyway and lose these changes?</value>
     <value>The support team list couldn't be read, so the Support Teams tab is empty. Use Tools · Rescan game files to try again.</value>
     <comment>surface: note · where: status bar notice detail, when the support team list could not be read · budget: sentence</comment>
   </data>
-  <data name="TexturesUnreadable_One" xml:space="preserve">
-    <value>Could not read {0}. That material opens untextured.</value>
-    <comment>surface: note · where: ② Edit page status line and the Blender session notes, when one texture cannot be read · params: {0}=texture name · budget: sentence</comment>
-  </data>
-  <data name="TexturesUnreadable_Other" xml:space="preserve">
-    <value>Could not read {0}. Those materials open untextured.</value>
-    <comment>surface: note · where: ② Edit page status line and the Blender session notes, when several textures cannot be read · params: {0}=texture names, as a list · budget: sentence</comment>
-  </data>
   <data name="UntitledModDisplay" xml:space="preserve">
     <value>untitled mod</value>
     <comment>surface: label · where: inside sentences that name a mod the modder never named: the Quit/Leave save-failed dialogs and the status lines for a send to a closed mod · budget: short</comment>
@@ -3749,5 +3943,21 @@ Quit anyway and lose these changes?</value>
   <data name="ZipFilesFilter" xml:space="preserve">
     <value>Zip files</value>
     <comment>surface: label · where: main window, the Import mod from zip file picker's file type · budget: short</comment>
+  </data>
+  <data name="GameSearchKindScene" xml:space="preserve">
+    <value>Scene</value>
+    <comment>surface: label · where: ① Pick page, Game Search tab, what a row's item is when it is a scene · budget: short</comment>
+  </data>
+  <data name="GameSearchKindMesh" xml:space="preserve">
+    <value>Mesh</value>
+    <comment>surface: label · where: ① Pick page, Game Search tab, what a row's item is when it is a mesh no other item draws · budget: short</comment>
+  </data>
+  <data name="GameSearchSceneUnreadable" xml:space="preserve">
+    <value>No part of this scene can be read.</value>
+    <comment>surface: tooltip · where: ① Pick page, Game Search tab, a scene row's disabled checkbox, when no part of the scene could be read · budget: sentence</comment>
+  </data>
+  <data name="GameSearchMeshUnreadable" xml:space="preserve">
+    <value>This mesh can't be read.</value>
+    <comment>surface: tooltip · where: ① Pick page, Game Search tab, a mesh row's disabled checkbox, when the mesh could not be read · budget: sentence</comment>
   </data>
 </root>

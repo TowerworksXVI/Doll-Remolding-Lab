@@ -22,10 +22,10 @@ public sealed class RosterFillCache
     private readonly Dictionary<string, LinkedListNode<ByteEntry>> _bytes =
         new(StringComparer.Ordinal);
     private readonly LinkedList<ByteEntry> _lru = new();
-    private readonly Dictionary<(string Bundle, string Root), PrefabResult> _parsed = new();
+    private readonly Dictionary<(string Bundle, string Root, long RootPathId), PrefabResult> _parsed = new();
     private readonly ConcurrentDictionary<string, Lazy<byte[]?>> _readFlights =
         new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<(string Bundle, string Root), Lazy<PrefabResult>> _parseFlights = new();
+    private readonly ConcurrentDictionary<(string Bundle, string Root, long RootPathId), Lazy<PrefabResult>> _parseFlights = new();
     private long _cachedBytes;
 
     public RosterFillCache(Func<string, byte[]?> loader, long byteBudget = DefaultByteBudget)
@@ -65,10 +65,12 @@ public sealed class RosterFillCache
         }
     }
 
-    internal CharacterPrefab? Parse(string bundle, byte[] bytes, string? rootName, out bool declined)
+    internal CharacterPrefab? Parse(string bundle, byte[] bytes, string? rootName, out bool declined,
+        long rootPathId = 0)
     {
         string root = rootName ?? "";
-        var key = (bundle, root);
+        // the root's path id is part of what was read: two roots of one name in a bundle are two prefabs
+        var key = (bundle, root, rootPathId);
         lock (_gate)
             if (_parsed.TryGetValue(key, out var hit))
             {
@@ -78,7 +80,7 @@ public sealed class RosterFillCache
 
         var flight = _parseFlights.GetOrAdd(key, _ => new Lazy<PrefabResult>(() =>
         {
-            var prefab = PrefabReader.Read(bytes, rootName, out bool wasDeclined);
+            var prefab = PrefabReader.Read(bytes, rootName, rootPathId, out bool wasDeclined);
             return new PrefabResult(prefab, wasDeclined);
         }, LazyThreadSafetyMode.ExecutionAndPublication));
         try
@@ -93,7 +95,7 @@ public sealed class RosterFillCache
         }
         finally
         {
-            _parseFlights.TryRemove(new KeyValuePair<(string Bundle, string Root), Lazy<PrefabResult>>(key, flight));
+            _parseFlights.TryRemove(new KeyValuePair<(string Bundle, string Root, long RootPathId), Lazy<PrefabResult>>(key, flight));
         }
     }
 
@@ -113,7 +115,7 @@ public sealed class RosterFillCache
                 _lru.RemoveFirst();
                 _bytes.Remove(oldest.Value.Bundle);
                 _cachedBytes -= oldest.Value.Bytes.LongLength;
-                foreach (var parsedKey in new List<(string Bundle, string Root)>(_parsed.Keys))
+                foreach (var parsedKey in new List<(string Bundle, string Root, long RootPathId)>(_parsed.Keys))
                     if (string.Equals(parsedKey.Bundle, oldest.Value.Bundle, StringComparison.Ordinal))
                         _parsed.Remove(parsedKey);
             }

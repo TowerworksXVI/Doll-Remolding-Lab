@@ -19,11 +19,14 @@ namespace Remold.Core.Migoto;
 /// ramp — and only the part the author edited carries the one they picked. A target outside its own
 /// pool, or posing none of the donor's bones, leaves the draw to the pool part owning the most
 /// donor-used bones, ties to the LAST in roster order — a foreign-material draw its caller owes the
-/// modder a warning for. An explicit override wins over both. A donor bone owned by NO roster part fails loudly — silently
-/// dropping influences would deform the donor — and so does one every owner merely TABLES, since a bone
-/// no pooled part poses has no sound palette row for the donor's vertices to ride. A bone a coverage GROUP
-/// certifies answers both refusals: it rides an appended palette slot of its own outside the union, written
-/// at the drawing member's dispatch, so it needs no pooled tabler and no pooled poser.</para>
+/// modder a warning for. A donor bone every owner merely TABLES fails
+/// loudly, since a bone no pooled part poses has no sound palette row for the donor's vertices to ride. A
+/// bone a coverage GROUP certifies answers that refusal: it rides an appended palette slot of its own past
+/// the union, written at the drawing member's dispatch, so it needs no pooled poser.</para>
+///
+/// <para>The caller hands in only a donor whose weighted bones the replaced part's own bone table lists
+/// (<see cref="SkinnedCompile.RefuseOffTable"/>), so the replaced part tables every donor-used bone and
+/// is always in the pool.</para>
 ///
 /// <para>The donor's weights decide membership, but the pool's own LOD tiers decide whether that pool is
 /// POSEABLE: <see cref="CoverTierBones"/> extends it with the parts whose top LOD carries the bones those
@@ -92,6 +95,19 @@ public static class PoolDerive
     /// <summary>The derived pool: part mesh names in roster order, the anchor, and how many donor-used
     /// bones each pool part owns. A part pooled only to carry another part's tier bones owns none, and
     /// counts 0.</summary>
+    /// <summary>What <see cref="Derive"/>'s unposed-bone refusal is about, carried on the exception so a
+    /// caller that knows which part the modder edited can say it in their terms: how many bones the donor
+    /// weights that no pooled part moves, and the parts left out of the read that may be the ones moving
+    /// them.</summary>
+    public sealed record UnposedBones(int Bones, IReadOnlyList<MissingPart> CouldPose);
+
+    private const string UnposedBonesKey = "Remold.UnposedBones";
+
+    /// <summary>The <see cref="UnposedBones"/> a refusal from <see cref="Derive"/> carries, or null for any
+    /// other failure.</summary>
+    public static UnposedBones? UnposedBonesOf(Exception failure) =>
+        failure.Data[UnposedBonesKey] as UnposedBones;
+
     public sealed record Result(IReadOnlyList<string> Pool, string Anchor,
         IReadOnlyDictionary<string, int> UsedBoneCounts)
     {
@@ -402,27 +418,22 @@ public static class PoolDerive
     }
 
     /// <summary>Derive the pool for <paramref name="donor"/> over <paramref name="rosterParts"/>.
-    /// Throws <see cref="InvalidDataException"/> on an unweighted donor, a used bone no part owns and no
-    /// group covers, a used bone every owner merely TABLES that no group covers, a donor whose every used
-    /// bone a group covers (nothing joins the pool, so nothing can host the draw), an override naming a part
-    /// outside the pool, or a donor using no bones at all.
+    /// Throws <see cref="InvalidDataException"/> on an unweighted donor, a used bone every owner merely
+    /// TABLES that no group covers, or a donor using no bones at all.
     ///
-    /// <para><paramref name="missingParts"/> are roster parts the caller had to hold back, which is what
-    /// decides how the orphan-bone refusal reads: a foreign armature is the honest diagnosis only when the
-    /// roster came through whole, so any held-back part that could own an orphan is named instead. The
-    /// posed refusal reads the same list for the same reason — a bone the pool only tables may be posed by
-    /// a part that was left out, and <see cref="MissingPart"/> carries a table rather than a posed set, so
-    /// what it can say is that the part MIGHT be the one moving it.</para>
+    /// <para><paramref name="missingParts"/> are roster parts the caller had to hold back. A bone the pool
+    /// only tables may be posed by a part that was left out, and <see cref="MissingPart"/> carries a table
+    /// rather than a posed set, so the posed refusal names each held-back part that MIGHT be the one moving
+    /// it.</para>
     ///
     /// <para><paramref name="groups"/> is the outfit's coverage group — the bones with an on-screen poser
     /// in every variant×context state the target displays in (<see cref="VariantGroups"/>). A used bone the
-    /// pool doesn't pose passes the posed gate when the group covers it, and one no pool part even TABLES
-    /// passes the orphan check the same way — the bone is compiled onto an appended slot outside the union,
-    /// so the pool owes it neither a row nor a poser. Both come back in
+    /// pool doesn't pose passes the posed gate when the group covers it — the bone is compiled onto an
+    /// appended slot past the union, so the pool owes it no poser. Such bones come back in
     /// <see cref="Result.GroupCovered"/>; they change nothing else, since a group's members are not pool
-    /// parts. Null leaves both gates reading the pool alone.</para></summary>
+    /// parts. Null leaves the gate reading the pool alone.</para></summary>
     public static Result Derive(MeshApply.Payload donor, IReadOnlyList<PartBones> rosterParts,
-        string? anchorOverride = null, IReadOnlyList<MissingPart>? missingParts = null,
+        IReadOnlyList<MissingPart>? missingParts = null,
         string? replacedPart = null, IReadOnlyList<VariantGroup>? groups = null)
     {
         if (donor.JointIndices is null || donor.JointWeights is null || donor.SkinJointHashes is null)
@@ -440,7 +451,6 @@ public static class PoolDerive
         var pool = new List<string>();
         var pooled = new List<PartBones>();
         var counts = new Dictionary<string, int>();
-        var owned = new HashSet<uint>();
         var posed = new HashSet<uint>();
         foreach (var part in rosterParts)
         {
@@ -449,41 +459,13 @@ public static class PoolDerive
             pool.Add(part.Mesh);
             pooled.Add(part);
             counts[part.Mesh] = n;
-            owned.UnionWith(part.BoneHashes);
             posed.UnionWith(part.Posed);
         }
 
-        // The bones a coverage group certifies, each mapped to the group that certified it. Settled BEFORE
-        // the orphan sweep because both gates below read exactly this set: a bone exempted from one and
-        // refused by the other would be refused in words that name no tabler at all.
+        // The bones a coverage group certifies, each mapped to the group that certified it.
         var groupCovered = new Dictionary<uint, long>();
         foreach (var g in groups ?? Array.Empty<VariantGroup>())
             foreach (uint h in g.GroupBones) groupCovered.TryAdd(h, g.SlotId);
-
-        // A used bone no pooled part TABLES has no union row, and the union is what the pool's palette is
-        // built over — a weight compiled onto a row nothing lays out would land on a foreign bone. Refuse.
-        // …unless a group covers it. A group bone is compiled onto an APPENDED slot past the union rather
-        // than onto a union row (SwapCompile's extras), and the row is written by whichever member is on
-        // screen, so the pool tabling it settles nothing: the members are the tablers, and a group member
-        // tables every bone it poses. Exempted here, the bone flows on to the posed gate, which admits it on
-        // the same certificate.
-        var orphans = used.Where(h => !owned.Contains(h) && !groupCovered.ContainsKey(h)).ToList();
-        if (orphans.Count > 0)
-        {
-            // a held-back part with an unknown bone table can't be ruled out, so it is always named
-            var blame = (missingParts ?? Array.Empty<MissingPart>())
-                .Where(m => m.BoneHashes is not { } b || orphans.Any(b.Contains)).ToList();
-            throw BuildLogDiagnostics.Attach(new InvalidDataException(blame.Count == 0
-                ? $"the new mesh uses {orphans.Count} bone(s) that no part of this item has. It was "
-                  + "weighted against a different armature. Open this item in Blender again and "
-                  + "re-weight the mesh"
-                : $"the new mesh uses {orphans.Count} bone(s) that no part this mod can build with has. "
-                  + "Left out: "
-                  + string.Join("; ", blame.Select(m => $"'{m.Mesh}' · {m.Why}"))
-                  + ". Re-weight the mesh onto the parts that are in, or remove this mesh edit"),
-                $"Orphan-bone refusal: {orphans.Count} bone(s) owned by no part, first "
-                + $"0x{orphans[0]:x8}.");
-        }
 
         // Owning a bone is TABLING it; posing it is carrying weight on it, and a part may table the whole
         // skeleton while posing a fraction of it. A donor bone no pooled part poses has no sound recovery
@@ -506,7 +488,7 @@ public static class PoolDerive
         }
         if (unposed.Count > 0)
         {
-            // never empty: the bone is donor-used and passed the orphan check, so every part tabling it
+            // never empty: the replaced part tables every donor-used bone, and every part tabling one
             // took a pool slot for it
             var tablers = pooled.Where(p => p.BoneHashes.Contains(unposed[0])).Select(p => p.Mesh);
             // A held-back part that TABLES the bone may well be the one posing it, and a held-back part of
@@ -514,32 +496,21 @@ public static class PoolDerive
             // watch animate sends them re-weighting away from a hole the build made.
             var couldPose = (missingParts ?? Array.Empty<MissingPart>())
                 .Where(m => m.BoneHashes is not { } b || b.Contains(unposed[0])).ToList();
-            throw BuildLogDiagnostics.Attach(new InvalidDataException(
+            var refusal = new InvalidDataException(
                 $"the new mesh uses {unposed.Count} bone(s) that no part of this item moves. They are "
                 + "named by " + string.Join(", ", tablers.Select(m => $"'{m}'")) + " but never moved"
                 + (couldPose.Count == 0
                     ? ". Re-weight the mesh onto the bones this item moves"
                     : ". Left out: "
                       + string.Join("; ", couldPose.Select(m => $"'{m.Mesh}' · {m.Why}"))
-                      + ". Re-weight the mesh onto the bones those parts move, or remove this mesh edit")),
+                      + ". Re-weight the mesh onto the bones those parts move, or remove this mesh edit"));
+            refusal.Data[UnposedBonesKey] = new UnposedBones(unposed.Count, couldPose);
+            throw BuildLogDiagnostics.Attach(refusal,
                 $"Unposed-bone refusal: {unposed.Count} bone(s) posed by no pooled part, first "
                 + $"0x{unposed[0]:x8}.");
         }
 
-        // Every used bone a group certified and none of them a roster part TABLES, so no part joined the
-        // pool. There is no union to compile against and no draw to host the replacement — the anchor
-        // selection below would read an empty pool. Refuse in words rather than index off the end.
-        if (pool.Count == 0)
-            throw new AuthoredRefusalException(CoreStrings.PoolOnlyOtherOptions);
-
         string anchor;
-        if (anchorOverride is not null)
-        {
-            if (!pool.Contains(anchorOverride, StringComparer.OrdinalIgnoreCase))
-                throw new InvalidDataException(
-                    $"anchor override '{anchorOverride}' is not a pool part (pool: {string.Join(", ", pool)})");
-            anchor = pool.First(p => string.Equals(p, anchorOverride, StringComparison.OrdinalIgnoreCase));
-        }
         // The REPLACED part hosts the draw whenever it can feed recovery at all. The anchor's draw is the
         // one the donor renders in — shader, blend state, stock maps, toon ramp — and only the part the
         // author edited carries the material they picked; a sibling anchor repaints the replacement in a
@@ -551,16 +522,16 @@ public static class PoolDerive
         // donor-used bone is the eligibility floor — recovery converts every foreign row through the
         // anchor's own captured constants, and a target with no recoverable row of its own would refuse
         // at emission as an anchor without draw-space constants.
-        else if (replacedPart is not null
+        if (replacedPart is not null
             && pooled.FirstOrDefault(p => string.Equals(p.Mesh, replacedPart, StringComparison.OrdinalIgnoreCase))
                is { } target
             && used.Any(target.Posed.Contains))
             anchor = target.Mesh;
         else
         {
-            // dominant part; ties → last in roster order. Reached only for a target outside its own pool
-            // (or posing none of the donor's bones): the draw hosts at a sibling, whose material the
-            // replacement wears — the caller owes the modder that disclosure (ModBuilder warns).
+            // dominant part; ties → last in roster order. Reached for a target posing none of the donor's
+            // bones: a sibling that wins hosts the draw, and the replacement wears its material — the
+            // caller owes the modder that disclosure (ModBuilder warns).
             anchor = pool[0];
             foreach (var p in pool)
                 if (counts[p] >= counts[anchor]) anchor = p;

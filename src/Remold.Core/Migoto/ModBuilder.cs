@@ -83,7 +83,11 @@ public sealed record BuildEnv(
     /// ancestors, as bone hashes, the root first (<see cref="PoolPart.RootChain"/>), or null where that can't
     /// be said. Null reads it from the mesh's renderer in the game files, which is what an install does; a
     /// synthetic install whose parts carry no renderer states it here.</summary>
-    Func<string, IReadOnlyList<uint>?>? RootChainFor = null);
+    Func<string, IReadOnlyList<uint>?>? RootChainFor = null,
+    /// <summary>(subject, outfit) → the single image that item is, every copy of it as this install names
+    /// it, or null where the item is none or this install cannot name it. Null resolver = no item is a single
+    /// image.</summary>
+    Func<string, string, SingleImageItem?>? SingleImageOf = null);
 
 /// <summary>
 /// Where a build may keep regenerable products (solved recovery operators, encoded textures). Each is
@@ -143,6 +147,7 @@ public static class ModBuilder
             JointIndices = payload.JointIndices,
             JointWeights = payload.JointWeights,
             SkinJointHashes = payload.SkinJointHashes,
+            SkinJointNames = payload.SkinJointNames,
         };
     }
 
@@ -152,12 +157,12 @@ public static class ModBuilder
     /// modelled, and comes back as it is. A record that isn't three floats is said in
     /// <paramref name="warnings"/> and the payload is built as it came back.</summary>
     internal static Mesh.MeshApply.Payload Uncentred(Mesh.MeshApply.Payload payload, IReadOnlyList<float>? shift,
-        string mesh, ICollection<string> warnings)
+        string part, ICollection<string> warnings)
     {
         if (shift is null) return payload;
         if (Workbench.HiddenPart.FromList(shift) is not { } centre)
         {
-            warnings.Add(CoreStrings.BuildPositionUnreadable(mesh));
+            warnings.Add(CoreStrings.BuildPositionUnreadable(part));
             return payload;
         }
         return new Mesh.MeshApply.Payload
@@ -166,6 +171,7 @@ public static class ModBuilder
             JointIndices = payload.JointIndices,
             JointWeights = payload.JointWeights,
             SkinJointHashes = payload.SkinJointHashes,
+            SkinJointNames = payload.SkinJointNames,
         };
     }
 
@@ -310,10 +316,12 @@ public static class ModBuilder
     /// <summary>The refusal when two changes ask one stock texture for different images and the mechanism
     /// has only one image to give: the game-wide rebind, or a draw-scoped section a game-wide claim also
     /// wants. Both claimants are named so the author can tell which two edits met.</summary>
-    internal static InvalidOperationException ImageCollision(string textureName, string first, string second) =>
-        new($"stock texture '{textureName}' is retextured with two different images: {first} and {second}. "
-            + "This texture isn't scoped to one outfit, so one image would have to win. "
-            + "Give both changes the same image");
+    internal static AuthoredRefusalException ImageCollision(string textureName, string first, string second) =>
+        new(CoreStrings.BuildPicturesCollide(first, second, textureName));
+
+    /// <summary>How a picture refusal names one change: its part, as the Edit page shows it, and its
+    /// outfit.</summary>
+    internal static string Claimant(string part, string outfit) => CoreStrings.BuildClaimant(part, outfit);
 
     /// <summary>The refusal when a change measures its stock texture as SHARED with other outfits and an
     /// earlier change already overrode that texture game-wide. The draw-scoped mechanism the sharing calls
@@ -322,52 +330,39 @@ public static class ModBuilder
     /// states this change answers, where they showed the game's own picture before. Both claimants are
     /// named. The different-image case says <see cref="ImageCollision"/> instead: there the two claims
     /// disagree about the picture as well.</summary>
-    internal static InvalidOperationException SharedTextureAlreadyWide(string textureName, string first,
+    internal static AuthoredRefusalException SharedTextureAlreadyWide(string textureName, string first,
         string second) =>
-        new($"stock texture '{textureName}' is retextured by {first} and {second}, and outfits outside "
-            + "this mod use it too. The first change already overrides it everywhere, so the second cannot "
-            + "be limited to its own outfit. Drop one of the two");
+        new(CoreStrings.BuildPictureAlreadyEverywhere(first, second, textureName));
 
     /// <summary>The refusal when a change is set up at a position of the MOD'S OWN key other than the one
     /// holding the mod on. Every emitted gate carries the mod key at position 0 on top of the change's own
     /// term, so such a change nests one variable at two values and no press can open it. Names the part and
     /// the key.</summary>
-    internal static InvalidOperationException ModKeyOffPosition(string mesh, string key) =>
-        new($"'{mesh}' is set up at a position where key '{ModKeys.Display(key)}' switches the whole mod "
-            + "off, so it never shows. Move the change to the position where the mod is on, or give the "
-            + "key group its own key");
+    internal static AuthoredRefusalException ModKeyOffPosition(string part, string key) =>
+        new(CoreStrings.BuildNeverShows(part, ModKeys.Display(key)));
 
     /// <summary>The refusal when ONE outfit asks one stock texture for two different images at one of its
     /// mesh draws: one draw binds one image, so the later write would win unannounced. Only the sources
     /// tell the images apart.</summary>
-    internal static InvalidOperationException OneOutfitImageCollision(string textureName, string outfit,
-        string mesh, string first, string second) =>
-        new($"stock texture '{textureName}' is retextured with two different images on {outfit}'s '{mesh}': "
-            + $"'{first}' and '{second}'. One draw binds one image. Give both changes the same image");
+    internal static AuthoredRefusalException OneOutfitImageCollision(string textureName, string outfit,
+        string part, string first, string second) =>
+        new(CoreStrings.BuildPicturesCollideOnPart(part, outfit, textureName, first, second));
 
     /// <summary>The refusal when two outfits ask one stock texture for different images at a mesh they BOTH
     /// draw: the presence gate is one verdict per frame, so it cannot separate two binds on a shared mesh
     /// and the later one would win for both. Names the shared mesh and both claimants; outfits with anchor
     /// meshes of their own each keep their image.</summary>
-    internal static InvalidOperationException SharedAnchorImageCollision(string textureName, string mesh,
+    internal static AuthoredRefusalException SharedAnchorImageCollision(string textureName, string part,
         string first, string second) =>
-        new($"stock texture '{textureName}' is retextured with two different images on mesh '{mesh}': "
-            + $"{first} and {second} both draw it, so one image would have to win. "
-            + "Give both changes the same image");
+        new(CoreStrings.BuildPicturesCollideOnSharedPart(first, second, part, textureName));
 
     /// <summary>The refusal when an exact material property shares its Texture2D with another property and
     /// the requested route can identify only that Texture2D at draw time. Both visible slot labels and the
-    /// mesh are named; the remedy offers the two honest mechanisms.</summary>
-    internal static InvalidOperationException PropertyProbeCannotIsolate(string textureName, string mesh,
-        string requestedProperty, string otherProperty)
-    {
-        string requested = Textures.TextureMap.PropertyLabel(requestedProperty);
-        string other = Textures.TextureMap.PropertyLabel(otherProperty);
-        return new InvalidOperationException(
-            $"The original texture '{textureName}' is used by {requested} and {other} on '{mesh}', so this "
-            + $"edit cannot reach {requested} alone at this draw. Leave this picture out, or change the "
-            + "texture for every slot that draws it with a game-wide edit.");
-    }
+    /// part are named.</summary>
+    internal static AuthoredRefusalException PropertyProbeCannotIsolate(string textureName, string part,
+        string requestedProperty, string otherProperty) =>
+        new(CoreStrings.BuildMapSharesTexture(Textures.TextureMap.DisplayPropertyLabel(requestedProperty), part,
+            Textures.TextureMap.DisplayPropertyLabel(otherProperty), textureName));
 
     /// <summary>Whether two material rows name the same exact Texture2D. A path-id-bearing row is exact;
     /// the name is the compatibility identity only where an old row has no path id.</summary>
@@ -391,6 +386,10 @@ public static class ModBuilder
         public required string Name;
         public required string Hash;
         public readonly List<RetexClaim> Images = new();
+        /// <summary>Every mesh of the claiming outfits that draws the texture, by its section key: the
+        /// suffix that names its section and the registers the texture can be bound in at its draws.</summary>
+        public readonly Dictionary<string, (string Suffix, SortedSet<int> Registers)> Meshes =
+            new(StringComparer.Ordinal);
     }
 
     /// <summary>One image under a <see cref="RetexBuild"/>: what it binds and the gate it binds under —
@@ -516,11 +515,10 @@ public static class ModBuilder
     private readonly record struct MeshSig(string Key, string Ib, bool Unique, string Mate,
         IReadOnlyList<string> Mates);
 
-    /// <summary>The refusal naming two meshes on one draw signature when a change cannot act on one
-    /// without hitting the other.</summary>
-    private static InvalidOperationException TwinShipRefusal(string a, string b) =>
-        new($"'{a}' and '{b}' can't be told apart in game. Changing one would change the other, so "
-            + "this mod can't be built");
+    /// <summary>The refusal naming two parts on one draw signature when a change to <paramref name="changed"/>
+    /// cannot act on it without hitting <paramref name="mate"/>. Both are part tokens.</summary>
+    internal static AuthoredRefusalException TwinShipRefusal(string changed, string mate) =>
+        new(CoreStrings.BuildTwinsCantBeChanged(PartShown(changed), PartShown(mate)));
 
     /// <summary>Strike sightings whose key was seen under more than one verdict — such a mesh is worn
     /// with several options, so its drawing proves nothing — and demand every verdict in
@@ -708,7 +706,7 @@ public static class ModBuilder
                     try { tags.Add(new StockMapTag(hashOf(m), kind, partLabel)); }
                     catch (Exception ex) when (ex is not BlockedAssetException)
                     {
-                        warnings.Add(CoreStrings.BuildOriginalMapUnmatched(m.TextureName, PartShown(part)));
+                        warnings.Add(CoreStrings.BuildOriginalMapUnmatched(m.TextureName, part));
                         diagnostics.Add($"anchor map '{m.TextureName}' ({sfx}) can't be slot-tagged: {ex.Message}");
                     }
             }
@@ -774,16 +772,19 @@ public static class ModBuilder
     }
 
     /// <summary>The one build entry. The compiler receives settled plan output; it does not derive authored
-    /// verbs, inclusion or capability from anything else.</summary>
+    /// verbs, inclusion or capability from anything else. <paramref name="mode"/> decides the route of each
+    /// Replace the game skins, and with it the zip's name (<see cref="ZipName"/>).</summary>
     public static Result Build(AuthoredBuildExecution execution, BuildEnv env, string outRoot,
         Action<string>? log = null, bool zip = true, BuildCaches? caches = null,
-        int? encoderCpuLimit = null)
+        int? encoderCpuLimit = null, BuildMode mode = BuildMode.GpuSkinning)
     {
         ArgumentNullException.ThrowIfNull(execution);
+        // Before the completion cache: a package built from a changed picture must not be served either.
+        RequireUnchangedPictures(execution);
         BuildCompletionCache.Prepared? prepared = null;
         if (caches?.CompletionDir is { Length: > 0 } completionDir)
         {
-            prepared = BuildCompletionCache.Prepare(execution, env, outRoot, zip, completionDir);
+            prepared = BuildCompletionCache.Prepare(execution, env, outRoot, zip, completionDir, mode);
             if (prepared is not null
                 && BuildCompletionCache.TryServe(prepared, env, log, out var completed))
                 return completed;
@@ -798,7 +799,7 @@ public static class ModBuilder
             log?.Invoke(message);
         }
         var result = BuildCore(execution, buildEnv, outRoot,
-            logLines is null ? log : CapturingLog, zip, caches, encoderCpuLimit,
+            logLines is null ? log : CapturingLog, zip, caches, encoderCpuLimit, mode,
             prepared?.SourceIdentities);
         // A degraded read (env.ReadDegraded) is asked AFTER the build so every lazy reader has answered;
         // a run that leaned on a conservative fallback publishes nothing, or the note's own remedy —
@@ -809,8 +810,26 @@ public static class ModBuilder
         return result;
     }
 
+    /// <summary>Refuse a build that would read a picture changed outside the app, naming each file with its
+    /// part. Such bytes skipped the decode and normalization every app-made picture goes through, and nothing
+    /// in the mod stands behind them (<see cref="PictureContent"/>).</summary>
+    private static void RequireUnchangedPictures(AuthoredBuildExecution execution)
+    {
+        var project = execution.Project;
+        if (project.RootDir is null) return;
+        var referenced = execution.Work
+            .SelectMany(e => e.ReferencedFiles().Select(f => (Owner: ShownSlot(e.Character, e.Outfit, e.Mesh), File: f)))
+            .ToList();
+        var changed = PictureContent.Changed(project, referenced.Select(x => x.File));
+        if (changed.Count == 0) return;
+        throw new AuthoredRefusalException(CoreStrings.BuildPicturesChanged(string.Join(CoreStrings.ListSeparator,
+            referenced.Where(x => changed.Contains(x.File.Replace('\\', '/')))
+                .DistinctBy(x => (x.Owner, x.File.Replace('\\', '/')))
+                .Select(x => CoreStrings.BuildFileOfMesh(x.Owner, x.File)))));
+    }
+
     private static Result BuildCore(AuthoredBuildExecution execution, BuildEnv env, string outRoot,
-        Action<string>? log, bool zip, BuildCaches? caches, int? encoderCpuLimit,
+        Action<string>? log, bool zip, BuildCaches? caches, int? encoderCpuLimit, BuildMode mode,
         IReadOnlyDictionary<string, string>? preparedSourceIdentities = null)
     {
         var project = execution.Project;
@@ -830,10 +849,20 @@ public static class ModBuilder
         var shownFlags = execution.ShownFlags;
         if (project.RootDir is null)
             throw new AuthoredRefusalException(CoreStrings.BuildNotSaved);
+        // What this build calls a subject in every line it says and every name it writes: its character and
+        // stem, or the item's own name where the subject is an identity the mod minted for an item the game
+        // search found, which no line or shipped name may carry.
+        string ShownSubject(string character, string stem) =>
+            project.SearchItemName(character, stem) ?? $"{character} · {stem}";
+        string Who(string character, string stem) => project.SearchItemName(character, stem) ?? character;
+        string PartClaimant(SubjectModel model, string token) =>
+            $"{ShownSubject(model.Character, model.Stem)} · {PartShown(token)}";
         var warnings = new List<string>();
         var infos = new List<string>();
         var diagnostics = new List<string>();
-        var edits = execution.Work;
+        // a retexture of a part with no mesh rebinds its image game-wide and has no part of a model to read
+        var imageEdits = execution.Work.Where(e => e.ImageFile is not null).ToList();
+        var edits = execution.Work.Where(e => e.ImageFile is null).ToList();
         // A ramp picked on an unreplaced part is a change of its own: nothing about the part's geometry or
         // pictures moves, and a mod may consist of nothing else.
         var rampPicks = execution.StockRamps;
@@ -846,32 +875,33 @@ public static class ModBuilder
             $"plan {binding.RowId}: {binding.Decision.Verdict} - {binding.Decision.Reason}"));
         diagnostics.AddRange(authoredPlan.ProjectArtifacts.Select(artifact =>
             $"plan file {artifact.File}: {artifact.Reason}"));
-        if (edits.Count == 0 && rampPicks.Count == 0 && execution.StockMaterials.Count == 0)
+        if (edits.Count == 0 && imageEdits.Count == 0 && rampPicks.Count == 0 && execution.StockMaterials.Count == 0)
             throw new AuthoredRefusalException(CoreStrings.BuildNothingToBuild);
         // A ramp picked on an unreplaced part is referenced exactly as an edit's own files are, so it is
         // checked here beside them: a pick whose file the modder deleted fails fast, by name, rather than
         // partway through a build that has already written a folder.
         var dangling = edits
-            .SelectMany(e => e.ReferencedFiles().Select(f => (Owner: e.Mesh, File: f)))
-            .Concat(rampPicks.Select(r => (Owner: r.Mesh, File: r.Ramp)))
+            .SelectMany(e => e.ReferencedFiles().Select(f => (Owner: ShownSlot(e.Character, e.Outfit, e.Mesh), File: f)))
+            .Concat(imageEdits.Select(e => (Owner: e.Outfit, File: e.ImageFile!)))
+            .Concat(rampPicks.Select(r => (Owner: ShownSlot(r.Character, r.Outfit, r.Mesh), File: r.Ramp)))
             .Where(x => { try { return !File.Exists(project.Resolve(x.File)); } catch { return true; } })
             .ToList();
         if (dangling.Count > 0)
             throw new AuthoredRefusalException(CoreStrings.BuildFilesMissing(string.Join(CoreStrings.ListSeparator,
                 dangling.Select(d => CoreStrings.BuildFileOfMesh(d.Owner, d.File)))));
-        // one published name for the folder and its zip; the transients sit beside them under the same root
+        // one published name for the folder in both modes; the zip's name is settled once the build knows
+        // whether it holds a Replace the game skins. The transients sit beside them under the same root,
+        // named apart per mode.
         string packageName = ModNaming.PackageFolderName(project.Info);
-        string workDir = Path.Combine(outRoot, $".work-{packageName}");
-        string tmpMod = Path.Combine(outRoot, $".tmp-{packageName}");
+        string transient = mode == BuildMode.Compatibility ? packageName + CompatibilityTransientSuffix : packageName;
+        string workDir = Path.Combine(outRoot, $".work-{transient}");
+        string tmpMod = Path.Combine(outRoot, $".tmp-{transient}");
         string finalDir = Path.Combine(outRoot, packageName);
-        string zipPath = Path.Combine(outRoot, packageName + ".zip");
 
         // One reader for the build: it keeps each bundle parsed once, and every read below goes through it.
         var reader = new Bundles.BundleReader();
         // The subject-level reads a pool derivation stands on — the bundle cache, the tier resolution, the
-        // wardrobe scheme, the visibility rules and the roster probe itself. They live outside the build so
-        // the ramp conversion can reach the same pool ANCHOR the build will bind the donor's maps at, rather
-        // than deriving a second answer nobody compares against.
+        // wardrobe scheme, the visibility rules and the roster probe itself.
         var probe = new SubjectPoolProbe(env, reader, diagnostics);
         byte[] Bundle(string id, SubjectPoolProbe.BundleUse use, string name) => probe.Bundle(id, use, name);
 
@@ -914,7 +944,7 @@ public static class ModBuilder
                     && binding.Decision.Verdict == BuildPlanVerdict.Resolved
                     && binding.EffectiveValue?.ProjectAsset is not null) is { } rampAsked)
                 throw new AuthoredRefusalException(
-                    CoreStrings.BuildSlotDataNoRamp(rampAsked.AuthoredSlot.Part.RendererSlot));
+                    CoreStrings.BuildSlotDataNoRamp(AuthoredBuildPlanner.ShownPartName(rampAsked.AuthoredSlot.Part)));
 
             // ---- resolve subjects and map each edit onto its live roster part -----------------------
             var subjects = new Dictionary<(string, string), SubjectModel>();
@@ -923,7 +953,7 @@ public static class ModBuilder
                 var key = (character.ToLowerInvariant(), stem.ToLowerInvariant());
                 if (subjects.TryGetValue(key, out var m)) return m;
                 var model = env.ResolveSubject(character, stem)
-                    ?? throw new AuthoredRefusalException(CoreStrings.BuildOutfitNotInstalled(character, stem));
+                    ?? throw new AuthoredRefusalException(CoreStrings.BuildOutfitNotInstalled(ShownSubject(character, stem)));
                 return subjects[key] = model;
             }
 
@@ -933,10 +963,15 @@ public static class ModBuilder
                 var model = Subject(e.Character, e.Outfit);
                 var part = model.Parts.FirstOrDefault(p =>
                         string.Equals(p.SlotName, e.Mesh, StringComparison.OrdinalIgnoreCase))
-                    ?? throw new AuthoredRefusalException(CoreStrings.BuildPartNotInOutfit(e.Mesh, e.Character, e.Outfit));
+                    ?? throw new AuthoredRefusalException(CoreStrings.BuildPartNotInOutfit(
+                        ShownSlot(e.Character, e.Outfit, e.Mesh), ShownSubject(e.Character, e.Outfit)));
                 RefuseBlocked(model.Character, model.Stem, part.SlotName, part.MeshAddress);
                 work.Add((e, model, part));
             }
+            // Every line this build says about an edit's part names the part as the Edit page does.
+            var shownParts = new Dictionary<BuildWorkItem, string>(ReferenceEqualityComparer.Instance);
+            foreach (var item in work) shownParts[item.Edit] = PartShown(item.Part.Token);
+            string Shown(BuildWorkItem item) => shownParts[item];
 
             // A part the game files hold more than one stock material configuration for: the edit is built
             // against one of them, and on the others its colours sit on different pieces. Said once per
@@ -969,6 +1004,8 @@ public static class ModBuilder
             var repairGeometry = new Dictionary<BuildWorkItem, RepairData.GeometryRecord>();
             var repairGroupBones = new Dictionary<BuildWorkItem, IReadOnlyList<uint>>();
             var repairMaps = new Dictionary<BuildWorkItem, Dictionary<(int, DonorMapSlot), string>>();
+            // the picture each image edit's one image became
+            var repairImages = new Dictionary<BuildWorkItem, RepairData.SlotRecord>(ReferenceEqualityComparer.Instance);
             var repairStock = new Dictionary<BuildWorkItem, Dictionary<(int, DonorMapSlot), RepairData.StockTextureRef>>();
             var repairPropertyMaps = new Dictionary<BuildWorkItem, Dictionary<(int, string), string>>();
             var repairPropertyStock = new Dictionary<BuildWorkItem,
@@ -1113,9 +1150,10 @@ public static class ModBuilder
                                 binding.CurrentSlot!.Tier,
                                 binding.CurrentSlot.SubmeshIndex,
                                 binding.CurrentSlot.MaterialSlotIndex,
-                                binding.CurrentSlot.Renderer,
+                                binding.CurrentSlot.Input == TargetInputKind.Image ? null : binding.CurrentSlot.Renderer,
                                 binding.CurrentSlot.Mesh,
-                                binding.CurrentSlot.Material),
+                                binding.CurrentSlot.Material,
+                                binding.CurrentSlot.Image),
                             IntentName(binding.RequestedBinding.Kind),
                             binding.RequestedBinding.ProjectAssetId,
                             binding.RequestedBinding.SourceSlot is { } requestedSource
@@ -1175,6 +1213,21 @@ public static class ModBuilder
                 return new RepairData.IntentRecord(IntentName(disposition), editId, rows,
                     authoredEdit?.DisabledMaterialEffects?.ToArray(),
                     retainedSources.Count == 0 ? null : retainedSources.Values.ToArray());
+            }
+
+            // A part with no mesh: its one image is the whole of what the change names.
+            RepairData.ChangeRecord RepairImageChange(BuildWorkItem edit)
+            {
+                var planned = authoredPlan.Parts.Single(candidate =>
+                    string.Equals(candidate.Target.Subject, edit.Character, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(candidate.Target.Outfit, edit.Outfit, StringComparison.Ordinal)
+                    && candidate.Target.RendererSlot.Length == 0);
+                return new RepairData.ChangeRecord(edit.Verb, edit.Character, edit.Outfit, edit.Mesh, null,
+                    ToggleKey: edit.Toggle is { } b
+                        ? new RepairData.KeyBinding(b.Key, b.HideWhenOff, b.StartsOff) : null,
+                    KeyGroups: RepairKeyGroups(planned, edit.Operation),
+                    Intent: RepairIntent(planned, edit.Operation),
+                    Image: repairImages[edit]);
             }
 
             RepairData.ChangeRecord RepairChange(BuildWorkItem edit, SubjectModel model, SubjectPart part)
@@ -1312,12 +1365,13 @@ public static class ModBuilder
             // later one raises its content flag at 0 too, so its gate does open and it is left alone. The
             // longer-cycle tripwire above runs first, so a group cycling past two positions on this key is
             // already refused under its own account.
-            foreach (var e in edits)
+            // an image's edit is gated the same way, so it is asked the same question
+            foreach (var e in edits.Concat(imageEdits))
             {
                 var positions = GatePositions(e);
                 if (positions.Count > 0 && positions.All(position =>
                         ModKeys.SameKey(position.Key, modKey) && position.State != 0))
-                    throw ModKeyOffPosition(e.Mesh, positions[0].Key);
+                    throw ModKeyOffPosition(Shown(e), positions[0].Key);
             }
 
             // Whether two gates can NEVER be open in one session state. Provable only where both stand on
@@ -1396,7 +1450,8 @@ public static class ModBuilder
             // replacement's draw gate, a retexture's bind, a ramp pick's — so the only question is whether
             // the change survived this install.
             var shippedShownFlags = shownFlags
-                .Where(flag => edits.Any(e => string.Equals(ShownByFlag(e), flag.Name,
+                // an image's edit reads its flag at its rebind, like any other change that stands on one
+                .Where(flag => edits.Concat(imageEdits).Any(e => string.Equals(ShownByFlag(e), flag.Name,
                         StringComparison.Ordinal))
                     || rampShownFlags.Values.Contains(flag.Name, StringComparer.Ordinal)
                     || execution.StockMaterials.Any(pick => string.Equals(pick.ShownBy, flag.Name,
@@ -1447,6 +1502,10 @@ public static class ModBuilder
             // Memoized per (part, lod0 mesh, tier mesh), because two Replaces can pool ONE part and would
             // otherwise each read the same two renderers and say the same thing to the modder twice.
             var tierMaps = new Dictionary<string, TierMaterialMap?>(StringComparer.Ordinal);
+            // each routed map's unresolved positions wait here for the donor ranges (see WarnUnplaced)
+            var unplacedOwners = new Dictionary<TierMaterialMap,
+                (SubjectPart Part, string Label, string TierSlot, DrawShapeSet Lod0Shapes)>();
+            var unplacedWarned = new HashSet<(TierMaterialMap, int)>();
             TierMaterialMap? TierMapFor(SubjectPart part, string partLabel,
                 (string Name, string BundleId, Bundles.MeshSelector Mesh) lod0Mesh,
                 (string Name, string BundleId, Bundles.MeshSelector Mesh) tierMesh, string tierSlotName, bool guarded)
@@ -1478,11 +1537,29 @@ public static class ModBuilder
                 if (guarded)
                     warnings.Add(CoreStrings.BuildTierTwinGuarded(DetailLevel(tierSlotName), PartShown(partLabel)));
                 else
-                    foreach (var entry in map.UnresolvedPositions)
-                        warnings.Add(CoreStrings.BuildTierNoPlace(DetailLevel(tierSlotName), PartShown(partLabel),
-                            MaterialLabel(part, entry.Position)));
+                    unplacedOwners[map] = (part, partLabel, tierSlotName, lod0Shapes);
                 return tierMaps[mapKey] = map;
             }
+
+            // A position the map leaves unresolved costs a draw only where a donor range folds onto it, and
+            // which ranges there are is known once the donor is compiled, after its map is built. So the map
+            // keeps what its warning names until then, and each compile says which of its unresolved
+            // positions that donor's ranges reach. A position already said for a map is not said again, so
+            // two Replaces pooling one part still say it once.
+            void WarnUnplaced(TierMaterialMap? map, int donorRanges)
+            {
+                if (map is null || !unplacedOwners.TryGetValue(map, out var owner)) return;
+                // the donor range → lod0 position fold the emitter draws by, on the same lod0 shapes
+                var reached = Enumerable.Range(0, donorRanges)
+                    .Select(di => DrawMaterialFold.TargetMaterialPosition(owner.Lod0Shapes, di)).ToHashSet();
+                foreach (var entry in map.UnresolvedPositions)
+                    if (reached.Contains(entry.Position) && unplacedWarned.Add((map, entry.Position)))
+                        warnings.Add(CoreStrings.BuildTierNoPlace(DetailLevel(owner.TierSlot),
+                            PartShown(owner.Label), MaterialLabel(owner.Part, entry.Position)));
+            }
+            // The donor's draw ranges as the emitter reads them back: one per compiled submesh, and a donor
+            // compiled with none is drawn as one range over its whole index buffer.
+            static int DonorRanges(SwapCompile.Result compiled) => Math.Max(compiled.SubmeshCount, 1);
 
             // ---- draw-signature keys ---------------------------------------------------------------
             // Sections act by hash, and one ib can carry several meshes (wardrobe remodels reuse a garment's
@@ -1732,14 +1809,38 @@ public static class ModBuilder
 
             // Acting on a mesh whose signature stays ambiguous would hit the other mesh's draws too,
             // unless the textures bound at the two draws tell them apart.
-            void RefuseTwinTarget(SubjectModel model, SubjectPart part, string editMesh)
+            // The pool derivation refuses a donor weighted to a bone no part of the outfit moves in its own
+            // terms; the modder is told about the part they edited, in theirs.
+            T NamingUnposedBones<T>(Func<T> derive, BuildWorkItem edit, SubjectModel model)
+            {
+                try { return derive(); }
+                catch (InvalidDataException raised) when (PoolDerive.UnposedBonesOf(raised) is { } unposed)
+                {
+                    string ShownMesh(string mesh) => PartShown(model.Parts.FirstOrDefault(p =>
+                        string.Equals(p.SlotName, mesh, StringComparison.OrdinalIgnoreCase))?.Token ?? mesh);
+                    int n = unposed.Bones;
+                    string sentence = unposed.CouldPose.Count == 0
+                        ? Catalog.Plural(n, CoreStrings.BuildUnposedBones_One(Shown(edit), n),
+                            CoreStrings.BuildUnposedBones_Other(Shown(edit), n))
+                        : LeftOutSentence(Catalog.List(unposed.CouldPose.Select(m =>
+                            CoreStrings.BuildLeftOutPart(ShownMesh(m.Mesh), m.Why)).ToList()));
+                    string LeftOutSentence(string leftOutParts) => Catalog.Plural(n,
+                        CoreStrings.BuildUnposedBonesLeftOut_One(Shown(edit), n, leftOutParts),
+                        CoreStrings.BuildUnposedBonesLeftOut_Other(Shown(edit), n, leftOutParts));
+                    throw BuildLogDiagnostics.Attach(new AuthoredRefusalException(sentence),
+                        string.Join(" ", BuildLogDiagnostics.From(raised).Append(raised.Message)));
+                }
+            }
+
+            void RefuseTwinTarget(SubjectModel model, SubjectPart part)
             {
                 foreach (var (name, bid, pid) in Tiers(part))
                 {
                     var sig = SigOf(model, bid, name, pid);
                     if (sig.Unique) continue;
                     if (RequestTwinGuard(model, part, sig.Key, sig.Mates)) continue;
-                    throw new AuthoredRefusalException(CoreStrings.BuildEditTwinOfMesh(editMesh, sig.Mate));
+                    throw new AuthoredRefusalException(
+                        CoreStrings.BuildEditTwinOfMesh(PartShown(part.Token), PartShown(sig.Mate)));
                 }
             }
 
@@ -1933,12 +2034,12 @@ public static class ModBuilder
                     catch { }   // the pick's own route refuses an unresolvable subject, by its own words
                 }
                 var meshesPerName = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-                if (namedSubjects.GroupBy(m => m.Character, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
+                if (namedSubjects.GroupBy(m => Who(m.Character, m.Stem), StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
                     foreach (var m in namedSubjects)
                         foreach (var p in m.Parts)
                         {
                             if (MeshIdOf(m, p) is not { } ib) continue;
-                            string n = PartName(m.Character, p.Token);
+                            string n = PartName(Who(m.Character, m.Stem), p.Token);
                             if (!meshesPerName.TryGetValue(n, out var ibs))
                                 meshesPerName[n] = ibs = new HashSet<string>(StringComparer.Ordinal);
                             ibs.Add(ib);
@@ -1952,7 +2053,7 @@ public static class ModBuilder
             // wherever that name means one mesh, and the mesh's own ib appended where it does not.
             string MeshPartName(SubjectModel model, SubjectPart part)
             {
-                string n = PartName(model.Character, part.Token);
+                string n = PartName(Who(model.Character, model.Stem), part.Token);
                 return ambiguousPartNames.Contains(n) && MeshIdOf(model, part) is { } ib ? $"{n}_{ib}" : n;
             }
 
@@ -2046,7 +2147,7 @@ public static class ModBuilder
 
             // (replaced mesh, tagged stock hash) where some donor submesh INHERITS that kind — checked
             // against the scoped retextures once those are assembled, for the disclosure below
-            var inheritingStockTags = new List<(string Mesh, string Hash)>();
+            var inheritingStockTags = new List<(string Mesh, string Shown, string Hash)>();
 
             // pipeline order = roster order of the replaced part (the stable-order authority), so a
             // rebuild from the same edit list emits identically regardless of edit-list order
@@ -2062,7 +2163,7 @@ public static class ModBuilder
             if (ReplacedMeshConflict(replaceWork.Select(w =>
                 {
                     var (name, bid, pid) = Tiers(w.Part)[0];
-                    return ($"{w.Model.Character} · {w.Model.Stem} · {w.Part.Token}",
+                    return (PartClaimant(w.Model, w.Part.Token),
                         SigOf(w.Model, bid, name, pid).Key, PlanGate(w.Edit));
                 }), KeysCollide) is { } clash)
                 throw new AuthoredRefusalException(clash);
@@ -2073,29 +2174,41 @@ public static class ModBuilder
             // before any donor is imported or any part dumped.
             var rigidWork = new List<(BuildWorkItem Edit, SubjectModel Model, SubjectPart Part)>();
             var pooledWork = new List<(BuildWorkItem Edit, SubjectModel Model, SubjectPart Part)>();
+            var skinnedWork = new List<(BuildWorkItem Edit, SubjectModel Model, SubjectPart Part)>();
+            // each Replace's own part's full-detail bone table, which bounds the bones its donor may weight
+            var ownBones = new Dictionary<BuildWorkItem, IReadOnlyList<uint>>();
             foreach (var w in replaceWork)
             {
                 var (name, bid, pid) = Tiers(w.Part)[0];
                 var field = reader.GetMeshField(Bundle(bid, SubjectPoolProbe.BundleUse.Part, w.Part.Token), name, pid)
                     ?? throw new AuthoredRefusalException(CoreStrings.BuildGameFilesNoLongerHoldMesh(name));
-                // Both rig rules read the bone table, and both sit ahead of the routing rule: what drives
-                // a mesh's bones decides whether it can be replaced at all, before the stream layout does.
+                // The rig rules read the bone table and sit ahead of the routing rule: what drives a mesh's
+                // bones decides whether it can be replaced at all, before the stream layout does.
                 var boneNameHashes = field["m_BoneNameHashes"]["Array"].Children.Select(c => c.AsUInt).ToList();
-                // a spring-chain mesh's skin is usually recoverable, and the refusal is about the
-                // simulation driving its bones, not the stream
-                if (Skeleton.BoneTable.HasSpringChain(boneNameHashes))
-                    throw new AuthoredRefusalException(CoreStrings.BuildSpringBonesUnreplaceable(w.Edit.Mesh));
+                ownBones[w.Edit] = boneNameHashes;
+                // compatibility mode's recovery does not author against the game's spring simulation, nor
+                // read a face's expressions as bone posing; the refusal is about what moves the mesh, not
+                // the stream
+                if (mode == BuildMode.Compatibility && StreamDump.CompatibilityRefusalOf(field) is { } compatibility)
+                    throw new AuthoredRefusalException(compatibility switch
+                    {
+                        StreamDump.CompatibilityRefusal.SpringChain => CoreStrings.BuildSpringBonesUnreplaceable(PartShown(w.Part.Token)),
+                        _ => CoreStrings.BuildExpressionsUnreplaceable(PartShown(w.Part.Token)),
+                    });
                 if (Skeleton.BoneTable.HasUnsupportedRig(boneNameHashes))
                     throw new BlockedAssetException(CoreStrings.BuildAssetNotSupported(w.Part.SlotName));
-                switch (StreamDump.Route(field))
+                switch (StreamDump.Route(field, mode))
                 {
                     case StreamDump.ReplaceRoute.Pooled: pooledWork.Add(w); break;
                     case StreamDump.ReplaceRoute.Rigid: rigidWork.Add(w); break;
+                    case StreamDump.ReplaceRoute.Skinned: skinnedWork.Add(w); break;
                     default:
-                        // a rigid layout took the branch above, so what reaches this carries influences
-                        // spelled in a shape recovery can't read (or blend shapes)
-                        throw new AuthoredRefusalException(CoreStrings.BuildCantBeReplaced(w.Edit.Mesh,
-                            StreamDump.UnrecoverableSkinWhy(field)?.Shown));
+                        // what reaches this carries blend shapes, or influences spelled in a shape or at a
+                        // width the mode's routes don't read
+                        throw new AuthoredRefusalException(CoreStrings.BuildCantBeReplaced(PartShown(w.Part.Token),
+                            (mode == BuildMode.Compatibility
+                                ? StreamDump.UnrecoverableSkinWhy(field)
+                                : StreamDump.ReplaceRefusalWhy(field))?.Shown));
                 }
             }
             replaceWork = pooledWork;
@@ -2177,7 +2290,7 @@ public static class ModBuilder
             {
                 var subMaps = new Dictionary<int, SubmeshMaps>();
                 bool AnchorFamily(Func<string, bool> isSlot, string kind, bool byConvention) =>
-                    AnchorSrgb(anchor.Materials, isSlot, kind, byConvention, sfx, edit.Mesh,
+                    AnchorSrgb(anchor.Materials, isSlot, kind, byConvention, sfx, Shown(edit),
                         m => StockTexture(m, edit.Mesh).Srgb, warnings, diagnostics);
 
                 // one family per kind per replacement, resolved on FIRST USE — reading the anchor's stock
@@ -2239,9 +2352,9 @@ public static class ModBuilder
                 {
                     if (t.Submesh < 0 || t.Submesh >= submeshCount)
                         throw new AuthoredRefusalException(
-                            CoreStrings.BuildTextureSetSubmeshOutOfRange(edit.Mesh, t.Submesh, submeshCount));
+                            CoreStrings.BuildTextureSetSubmeshOutOfRange(Shown(edit), t.Submesh, submeshCount));
                     if (subMaps.ContainsKey(t.Submesh))
-                        throw new AuthoredRefusalException(CoreStrings.BuildTwoTextureSets(edit.Mesh, t.Submesh));
+                        throw new AuthoredRefusalException(CoreStrings.BuildTwoTextureSets(Shown(edit), t.Submesh));
                     var albedo = Enc(t.Albedo, t.AlbedoAsk, "a", AlbedoSrgb, t.Submesh);
                     var normal = Enc(t.Normal, t.NormalAsk, "n", NormalSrgb, t.Submesh);
                     var rmo = Enc(t.Rmo, t.RmoAsk, "r", RmoSrgb, t.Submesh);
@@ -2267,19 +2380,19 @@ public static class ModBuilder
                         if (property.Ask != SlotOrigin.Authored || property.File is null) continue;
                         if (anchor.Materials.Count == 0)
                             throw new AuthoredRefusalException(CoreStrings.BuildPictureNoMaterial(
-                                TextureMap.DisplayPropertyLabel(property.ShaderProperty), edit.Mesh));
+                                TextureMap.DisplayPropertyLabel(property.ShaderProperty), Shown(edit)));
                         var material = anchor.Materials[Math.Min(t.Submesh, anchor.Materials.Count - 1)];
                         var registers = slotPlan.ForProperty(property.ShaderProperty);
                         if (registers.Count == 0)
                             throw new AuthoredRefusalException(CoreStrings.BuildPictureNoRegisters(
-                                TextureMap.DisplayPropertyLabel(property.ShaderProperty), edit.Mesh, property.ShaderProperty));
+                                TextureMap.DisplayPropertyLabel(property.ShaderProperty), Shown(edit), property.ShaderProperty));
                         var stock = material.Maps.FirstOrDefault(m =>
                             string.Equals(m.Slot, property.ShaderProperty, StringComparison.Ordinal));
                         if (stock is null)
                             throw new AuthoredRefusalException(CoreStrings.BuildPictureSlotGone(
-                                TextureMap.DisplayPropertyLabel(property.ShaderProperty), edit.Mesh, property.ShaderProperty));
+                                TextureMap.DisplayPropertyLabel(property.ShaderProperty), Shown(edit), property.ShaderProperty));
                         if (OtherPropertyOnResource(material, stock) is { } other)
-                            throw PropertyProbeCannotIsolate(stock.TextureName, edit.Mesh,
+                            throw PropertyProbeCannotIsolate(stock.TextureName, Shown(edit),
                                 property.ShaderProperty, other.Slot);
                         string token = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                             Encoding.UTF8.GetBytes(property.ShaderProperty)))[..8].ToLowerInvariant();
@@ -2321,10 +2434,10 @@ public static class ModBuilder
                     .OrderBy(p => p, StringComparer.Ordinal).ToList();
                 if (anyPictures || anyRamp || anyBlend)
                 {
-                    stockMaps = TagStockMaps(anchor.Materials, sfx, edit.Mesh,
+                    stockMaps = TagStockMaps(anchor.Materials, sfx, Shown(edit),
                         m => StockTexture(m, edit.Mesh).Hash, warnings, diagnostics, anchor.Token,
                         pictures: anyPictures, ramp: anyRamp, blend: anyBlend);
-                    WarnUnbindableDonorMaps(subMaps, stockMaps, edit.Mesh, warnings);
+                    WarnUnbindableDonorMaps(subMaps, stockMaps, Shown(edit), warnings);
                     // Remembered for the retexture phase: a tagged stock map that also gets a scoped
                     // retexture leaves this replacement's INHERITING submeshes on the pre-retexture image
                     // (the draw restores the slot from its save), which deserves a disclosure.
@@ -2339,7 +2452,7 @@ public static class ModBuilder
                                 StockMapKind.Blend => m.Blend.IsInherit,
                                 _ => m.Rmo.IsInherit,
                             });
-                        if (inherits) inheritingStockTags.Add((edit.Mesh, tag.Hash));
+                        if (inherits) inheritingStockTags.Add((edit.Mesh, Shown(edit), tag.Hash));
                     }
                 }
                 foreach (string property in propertyNames)
@@ -2355,7 +2468,7 @@ public static class ModBuilder
                         catch (Exception ex) when (ex is not BlockedAssetException)
                         {
                             warnings.Add(CoreStrings.BuildPictureUnmatched(TextureMap.DisplayPropertyLabel(property),
-                                edit.Mesh));
+                                Shown(edit)));
                             diagnostics.Add($"anchor property '{property}' ({sfx}) cannot be slot-tagged: {ex.Message}");
                         }
                 }
@@ -2364,7 +2477,7 @@ public static class ModBuilder
 
             // The roster bone sets a pool derivation reads are a property of the SUBJECT: two Replaces on
             // one subject probe the same parts, and an unreadable part is one exclusion, not one per
-            // Replace. Read through the probe, which is also what the ramp conversion asks.
+            // Replace. Read through the probe.
             RosterProbeResult RosterProbe(SubjectModel model) => probe.Probe(model);
 
             // What a part's LOD tiers ask of the union palette, and what the part can answer for another's:
@@ -2410,15 +2523,19 @@ public static class ModBuilder
             {
                 string sfx = MeshPartName(model, part) + StateSuffix(edit);
                 string donorAbs = project.Resolve(edit.DonorFile
-                    ?? throw new AuthoredRefusalException(CoreStrings.BuildNothingSentBack(edit.Mesh)));
-                log?.Invoke(CoreStrings.BuildReadingMesh(edit.Mesh));
+                    ?? throw new AuthoredRefusalException(CoreStrings.BuildNothingSentBack(Shown(edit))));
+                log?.Invoke(CoreStrings.BuildReadingMesh(Shown(edit)));
                 // A part the game starts hidden opened centred: that comes off first, and the file is then
                 // in the space its rest record states, as every other donor is.
-                var payload = Uncentred(MeshGltf.ImportPayload(donorAbs, lenient: true), edit.Shift, edit.Mesh,
+                var payload = Uncentred(MeshGltf.ImportPayload(donorAbs, lenient: true), edit.Shift, Shown(edit),
                     warnings);
                 var recordedRest = Mesh.RestBake.FromList(edit.BakedRest, out bool restRefused);
                 if (restRefused)
-                    warnings.Add(CoreStrings.BuildRestPoseUnapplied(edit.Mesh));
+                    warnings.Add(CoreStrings.BuildRestPoseUnapplied(Shown(edit)));
+
+                // a Replace weights only its own part's bones, in this mode as in the other
+                SkinnedCompile.RefuseOffTable(payload, ownBones[edit],
+                    SkinnedCompile.BoneNamer(payload, SkinnedCompile.BoneAncestry.From(model.Skeleton)), Shown(edit));
 
                 var (partBones, partBySlot, heldBack, partRests, partPaths) = RosterProbe(model);
 
@@ -2429,21 +2546,18 @@ public static class ModBuilder
                 // the part, and the message carries that read's own reason.
                 if (heldBack.FirstOrDefault(m =>
                         string.Equals(m.Mesh, part.SlotName, StringComparison.OrdinalIgnoreCase)) is { } blocked)
-                    throw new AuthoredRefusalException(CoreStrings.BuildCantBeReplaced(edit.Mesh,
+                    throw new AuthoredRefusalException(CoreStrings.BuildCantBeReplaced(Shown(edit),
                         blocked.Skin?.Shown ?? blocked.Why));
 
-                RefuseTwinTarget(model, part, edit.Mesh);
+                RefuseTwinTarget(model, part);
 
                 // The roster this Replace may pool over. A part is in it only when it is on screen
                 // whenever the target is (a one-influence part only when it IS the target), and what it
                 // is left out of is both halves at once — the derivation below and the tier coverage
                 // after it read this one set.
-                // …candidacy, the coverage group and the derivation, in that order, through the probe — the
-                // one place those four calls are made, so the anchor a conversion reads is the anchor this
-                // build binds the donor's maps at.
-                // No authored anchor override exists: the pool's anchor is the derivation's own pick.
-                var (candidates, leftOut, groups, derived) =
-                    probe.Derive(model, part, payload, anchorOverride: null);
+                // …candidacy, the coverage group and the derivation, in that order, through the probe.
+                var (candidates, leftOut, groups, derived) = NamingUnposedBones(
+                    () => probe.Derive(model, part, payload), edit, model);
                 if (leftOut.Count > 0)
                     diagnostics.Add($"pool ({sfx}): left out: "
                         + string.Join("; ", leftOut.Select(m => $"'{m.Mesh}' · {m.Why}")));
@@ -2469,7 +2583,8 @@ public static class ModBuilder
                 // about. The derivation only picks one when the new mesh's weights reach no bone the
                 // edited part moves.
                 if (!string.Equals(pool.Anchor, part.SlotName, StringComparison.OrdinalIgnoreCase))
-                    warnings.Add(CoreStrings.BuildDrawnAsOtherPart(edit.Mesh, pool.Anchor));
+                    warnings.Add(CoreStrings.BuildDrawnAsOtherPart(Shown(edit),
+                        PartShown(partBySlot[pool.Anchor].Token)));
 
                 // Where the union is stated is decided by the anchor's measured rest — the same verdict
                 // the pool compile and the emitter read — and the donor file sits in the space its record
@@ -2527,7 +2642,7 @@ public static class ModBuilder
                     // pool is the same mesh, so it rides the section already claimed for it. Two DIFFERENT
                     // meshes on one key would point both parts' posed refs at whichever draw fired last —
                     // silent wrong geometry on animation. Refuse instead.
-                    string claimant = $"{model.Character} · {model.Stem} · {p.Token}";
+                    string claimant = PartClaimant(model, p.Token);
                     var claimed = new CaptureMesh(bid, name, pid);
                     // A DIFFERENT mesh on this key refuses — unless the plan proves the two claims never
                     // act in one session state, in which case only one section is ever live and the first
@@ -2610,7 +2725,8 @@ public static class ModBuilder
                             {
                                 pipelineHashes.Remove(h);
                                 PresenceExtra(partName, h);
-                                warnings.Add(CoreStrings.BuildTierKeepsOriginal(name, tierSig.Mate));
+                                warnings.Add(CoreStrings.BuildTierKeepsOriginal(DetailLevel(name), PartShown(p.Token),
+                                    PartShown(tierSig.Mate)));
                                 continue;
                             }
                         }
@@ -2622,7 +2738,7 @@ public static class ModBuilder
                         // hash it already captured rides that capture instead of colliding with itself.
                         // Across pipelines the pool part's rule: the same tier mesh rides the section
                         // claimed for it, a DIFFERENT mesh on that hash refuses.
-                        string tierClaimant = $"{model.Character} · {model.Stem} · {tierName}";
+                        string tierClaimant = PartClaimant(model, p.Token);
                         var tierClaimed = new CaptureMesh(bid, name, pid);
                         if (ConflictingCapture(h, tierClaimed, PlanGate(edit)) is { } tierOwner)
                             throw new AuthoredRefusalException(
@@ -2646,7 +2762,8 @@ public static class ModBuilder
                             // and that dump already succeeded under a name of its own.
                             if (mintedClaim) poolHashOwner.Remove(h);
                             PresenceExtra(partName, h);
-                            warnings.Add(CoreStrings.BuildTierUnprepared(name, ex.Message));
+                            warnings.Add(CoreStrings.BuildTierUnprepared(DetailLevel(name), PartShown(p.Token),
+                                ex.Message));
                             continue;
                         }
                         // anchor tiers host the donor draw at their own detail level, so they carry their
@@ -2720,14 +2837,15 @@ public static class ModBuilder
                                 memberTierRoute = route;
                             else
                             {
-                                warnings.Add(CoreStrings.BuildTierKeepsOriginal(name, sig.Mate));
+                                warnings.Add(CoreStrings.BuildTierKeepsOriginal(DetailLevel(name), PartShown(mp.Token),
+                                    PartShown(sig.Mate)));
                                 everyTierCaptured = false;
                                 continue;
                             }
                         }
                         string meshName = lod0 ? memberName
                             : $"{memberName}_{Remold.Core.Model.MeshName.Lod(name)}";
-                        string claimant = $"{model.Character} · {model.Stem} · {meshName}";
+                        string claimant = PartClaimant(model, mp.Token);
                         var claimed = new CaptureMesh(bid, name, pid);
                         if (ConflictingCapture(sig.Key, claimed, PlanGate(edit)) is { } owner)
                         {
@@ -2738,7 +2856,8 @@ public static class ModBuilder
                             // at draws that pick it, while its lod0 stays load-bearing and refuses.
                             if (!lod0)
                             {
-                                warnings.Add(CoreStrings.BuildTierKeepsOriginal(name, owner.Claimant));
+                                warnings.Add(CoreStrings.BuildTierKeepsOriginal(DetailLevel(name), PartShown(mp.Token),
+                                    owner.Claimant));
                                 everyTierCaptured = false;
                                 continue;
                             }
@@ -2752,7 +2871,8 @@ public static class ModBuilder
                         catch (Exception ex) when (!lod0)
                         {
                             if (minted) poolHashOwner.Remove(sig.Key);
-                            warnings.Add(CoreStrings.BuildTierUnprepared(name, ex.Message));
+                            warnings.Add(CoreStrings.BuildTierUnprepared(DetailLevel(name), PartShown(mp.Token),
+                                ex.Message));
                             everyTierCaptured = false;
                             continue;
                         }
@@ -2861,7 +2981,7 @@ public static class ModBuilder
                     }
                 }
 
-                log?.Invoke(CoreStrings.BuildFittingShared(edit.Mesh));
+                log?.Invoke(CoreStrings.BuildFittingShared(Shown(edit)));
                 string donorDir = Path.Combine(workDir, $"donor_{sfx}");
                 // layout target = the ANCHOR: the compiled streams bind at the anchor's draw, whose input
                 // layout expects that part's exact strides/formats — a hair-anchored pipeline conformed to
@@ -2871,16 +2991,12 @@ public static class ModBuilder
                     if (string.Equals(pool.Pool[i], pool.Anchor, StringComparison.OrdinalIgnoreCase)) { anchorIdx = i; break; }
                 if (anchorIdx < 0)
                     throw new InvalidOperationException($"anchor '{pool.Anchor}' is not in its own pool ({string.Join(", ", pool.Pool)})");
-                SwapCompile.Result compiled;
-                try
-                {
-                    compiled = SwapCompile.CompilePool(poolMeshes, donorAbs, donorDir, anchorIdx, payload, reader,
-                        groupBoneOrder.Count > 0 ? groupBoneOrder : null, referenceBinds);
-                }
-                // the compile targets the pool's anchor, so only this loop knows which edit the weight is in
-                catch (MeshApply.OffSkeletonWeightException e) { throw new AuthoredRefusalException(e.For(edit.Mesh)); }
+                var compiled = SwapCompile.CompilePool(poolMeshes, donorAbs, donorDir, anchorIdx, payload, reader,
+                    groupBoneOrder.Count > 0 ? groupBoneOrder : null, referenceBinds);
                 warnings.AddRange(compiled.Warnings);
                 diagnostics.AddRange(compiled.Diagnostics);
+                // the anchor tiers' maps were built in the tier walk above, before this donor's ranges were known
+                foreach (var tier in poolTiers) WarnUnplaced(tier.Map, DonorRanges(compiled));
 
                 var (subMaps, stockMaps, stockProperties) = DonorMaps(edit, partBySlot[pool.Anchor], sfx,
                     compiled.SubmeshCount);
@@ -2910,10 +3026,10 @@ public static class ModBuilder
                 var (pipeCross, pipeSiblings) = CoChangers(Tiers(part).SelectMany(t =>
                     MeshOthers(SigOf(model, t.BundleId, t.Name, t.Mesh).Key, model)).Distinct().ToList(), model);
                 if (pipeOthers.Count > 0 && (pipeLatch = LatchFor(model)) is not null && pipeCross.Count > 0)
-                    infos.Add(CoreStrings.BuildReplacementSharesMeshes(edit.Mesh, WearerLabels(pipeCross, model),
+                    infos.Add(CoreStrings.BuildReplacementSharesMeshes(Shown(edit), WearerLabels(pipeCross, model),
                         model.Stem));
                 if (pipeSiblings.Count > 0)
-                    warnings.Add(CoreStrings.BuildReplacementOnSiblings(edit.Mesh, SiblingLabels(pipeSiblings),
+                    warnings.Add(CoreStrings.BuildReplacementOnSiblings(Shown(edit), SiblingLabels(pipeSiblings),
                         SelfLabel(model)));
 
                 pipelines.Add(new ReplacePipeline
@@ -2951,22 +3067,79 @@ public static class ModBuilder
                 });
             }
 
+            // A part answered by several replacements says which of them each warning its compile added is
+            // about: the part's name alone would not tell the author which edit to look at. What is true of
+            // the part whichever replacement it takes (where a detail level has no place for a material,
+            // which outfits wear the mesh too) is said once, without an edit's name.
+            var partWarnings = new HashSet<int>();
+            void PartWarning(int from)
+            {
+                for (int k = from; k < warnings.Count; k++) partWarnings.Add(k);
+            }
+            void PartLine(List<string> lines, string line)
+            {
+                if (!lines.Contains(line)) lines.Add(line);
+            }
+            void NameAnswer(BuildWorkItem edit,
+                IEnumerable<(BuildWorkItem Edit, SubjectModel Model, SubjectPart Part)> route, int warnedFrom)
+            {
+                if (route.Count(w => string.Equals(PartKey(w.Edit), PartKey(edit),
+                        StringComparison.OrdinalIgnoreCase)) < 2)
+                    return;
+                string name = EditLabel(edit.Operation?.EditDefinitionId)?.Trim() is { Length: > 0 } label
+                    ? label : CoreStrings.PlanEditUnnamed;
+                for (int k = warnedFrom; k < warnings.Count; k++)
+                    if (!partWarnings.Contains(k)) warnings[k] = CoreStrings.BuildNoteOfEdit(name, warnings[k]);
+            }
+
+            // The draws the rigid and skinned replacements own, by section key, and the part each belongs
+            // to. The emitter writes one section per key for one part's replacements, and the runtime runs
+            // every section on a key, so a key two parts draw on (a mesh both reach, often a lower detail
+            // level) or a pooled capture also holds would put one part's replacement on the other's draws.
+            // Nothing at such a draw tells the two parts apart, so the edit is refused here by name. Several
+            // replacements of ONE part share its keys, each behind its own key gate.
+            var replacedDrawOwner = new Dictionary<string, (string Part, string Label)>(StringComparer.Ordinal);
+            void ClaimReplacedDraws(IEnumerable<string> keys, string partName, string label)
+            {
+                foreach (var key in keys)
+                {
+                    if (replacedDrawOwner.TryGetValue(key, out var owner))
+                    {
+                        // two twins that each asked for a guard on this key: the guards' numbering says
+                        // why one section cannot act for both, naming the two parts
+                        bool twinsGuarded = twinRequests.Where(rq => string.Equals(rq.Key, key, StringComparison.Ordinal))
+                            .Select(rq => rq.OwnToken).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
+                        if (!twinsGuarded && !string.Equals(owner.Part, partName, StringComparison.Ordinal))
+                            throw new AuthoredRefusalException(
+                                CoreStrings.BuildReplacementOnOtherPart(label, owner.Label));
+                        continue;
+                    }
+                    // every key in allCaptureHashes that no replacement here owns is a pooled capture's
+                    if (allCaptureHashes.Contains(key))
+                        throw new AuthoredRefusalException(CoreStrings.BuildReplacementOnOtherPart(label,
+                            poolHashOwner.TryGetValue(key, out var pooled) ? pooled.Claimant
+                                : PartShown(meshLabels.GetValueOrDefault(key, key))));
+                    replacedDrawOwner[key] = (partName, label);
+                }
+            }
+
             // ---- the rigid Replaces: compile onto the target's own layout and swap the buffers ---------
             // No pool, no dumps, no palette: the draw is not posed per vertex, so the compiled streams are
             // what the vanilla ones were and the section binds them under the same draw.
             var rigids = new List<RigidReplace>();
             foreach (var (edit, model, part) in rigidWork)
             {
+                int rigidWarned = warnings.Count;
                 string sfx = MeshPartName(model, part) + StateSuffix(edit);
-                RefuseTwinTarget(model, part, edit.Mesh);
+                RefuseTwinTarget(model, part);
                 string donorAbs = project.Resolve(edit.DonorFile
-                    ?? throw new AuthoredRefusalException(CoreStrings.BuildNothingSentBack(edit.Mesh)));
-                log?.Invoke(CoreStrings.BuildReadingMesh(edit.Mesh));
-                var payload = Uncentred(MeshGltf.ImportPayload(donorAbs, lenient: true), edit.Shift, edit.Mesh,
+                    ?? throw new AuthoredRefusalException(CoreStrings.BuildNothingSentBack(Shown(edit))));
+                log?.Invoke(CoreStrings.BuildReadingMesh(Shown(edit)));
+                var payload = Uncentred(MeshGltf.ImportPayload(donorAbs, lenient: true), edit.Shift, Shown(edit),
                     warnings);
                 var recordedRest = Mesh.RestBake.FromList(edit.BakedRest, out bool restRefused);
                 if (restRefused)
-                    warnings.Add(CoreStrings.BuildRestPoseUnapplied(edit.Mesh));
+                    warnings.Add(CoreStrings.BuildRestPoseUnapplied(Shown(edit)));
                 // The workspace glb sits in scene-rest space and the target's own space is where the swap
                 // lands, so the recorded uprighting comes back off here. There is no pool to state a shared
                 // space for, which is what makes this unconditional rather than an anchor's verdict.
@@ -2977,10 +3150,11 @@ public static class ModBuilder
                         JointIndices = payload.JointIndices,
                         JointWeights = payload.JointWeights,
                         SkinJointHashes = payload.SkinJointHashes,
+                        SkinJointNames = payload.SkinJointNames,
                     };
 
                 var (name, bid, pid) = Tiers(part)[0];
-                log?.Invoke(CoreStrings.BuildFittingLayout(edit.Mesh));
+                log?.Invoke(CoreStrings.BuildFittingLayout(Shown(edit)));
                 string rigidDir = Path.Combine(workDir, $"rigid_{sfx}");
                 var compiled = SwapCompile.CompilePart(Bundle(bid, SubjectPoolProbe.BundleUse.Part, part.Token), name, donorAbs,
                     rigidDir, pid, payload, reader);
@@ -3039,11 +3213,18 @@ public static class ModBuilder
                         // RefuseTwinTarget already asked for a guard on every tier of this part whose draw
                         // signature another mesh shares, so a shared signature here IS a guarded hash, and
                         // a guarded hash keeps its draw in its own section rather than routing
+                        int mapWarned = warnings.Count;
                         if (TierMapFor(part, rigidLabel, (name, bid, pid), (tName, tBid, tPid), tName,
                                 guarded: !tierSig.Unique) is { } tierMap)
+                        {
                             rigidMaps[tierSig.Key] = tierMap;
+                            WarnUnplaced(tierMap, DonorRanges(compiled));
+                        }
+                        PartWarning(mapWarned);
                     }
                 }
+                ClaimReplacedDraws(claimed, MeshPartName(model, part),
+                    PartClaimant(model, part.Token));
                 foreach (var h in claimed) allCaptureHashes.Add(h);   // the hide pass leaves these sections alone
 
                 // presence latch when other outfits also draw this part: the suppression and the donor draw
@@ -3054,11 +3235,13 @@ public static class ModBuilder
                     .SelectMany(h => MeshOthers(h, model)).Distinct().ToList();
                 var (rigidCross, rigidSiblings) = CoChangers(rigidOthers, model);
                 if (rigidOthers.Count > 0 && (rigidLatch = LatchFor(model)) is not null && rigidCross.Count > 0)
-                    infos.Add(CoreStrings.BuildReplacementSharesMeshes(edit.Mesh, WearerLabels(rigidCross, model),
-                        model.Stem));
+                    PartLine(infos, CoreStrings.BuildReplacementSharesMeshes(Shown(edit),
+                        WearerLabels(rigidCross, model), model.Stem));
+                int rigidSiblingsWarned = warnings.Count;
                 if (rigidSiblings.Count > 0)
-                    warnings.Add(CoreStrings.BuildReplacementOnSiblings(edit.Mesh, SiblingLabels(rigidSiblings),
-                        SelfLabel(model)));
+                    PartLine(warnings, CoreStrings.BuildReplacementOnSiblings(Shown(edit),
+                        SiblingLabels(rigidSiblings), SelfLabel(model)));
+                PartWarning(rigidSiblingsWarned);
 
                 diagnostics.Add($"'{edit.Mesh}' took the rigid replace route ({compiled.SubmeshCount} submesh(es))");
 
@@ -3082,6 +3265,229 @@ public static class ModBuilder
                     ShapesByHash = rigidShapes,
                     MapsByHash = rigidMaps.Count > 0 ? rigidMaps : null,
                 });
+                NameAnswer(edit, rigidWork, rigidWarned);
+            }
+
+            // ---- the Replaces the game skins: compile onto the part's own bones, then per detail level --
+            // The donor is compiled once onto the part's full-detail mesh, where it is drawn through that
+            // mesh's own skinning pass; each lower detail level gets the donor's skin data re-indexed onto
+            // its own bone table (SkinnedCompile). The draw side is the rigid replacement's.
+            var skinned = new List<SkinnedReplace>();
+            foreach (var (edit, model, part) in skinnedWork)
+            {
+                int skinWarned = warnings.Count;
+                string sfx = MeshPartName(model, part) + StateSuffix(edit);
+                RefuseTwinTarget(model, part);
+                string donorAbs = project.Resolve(edit.DonorFile
+                    ?? throw new AuthoredRefusalException(CoreStrings.BuildNothingSentBack(Shown(edit))));
+                log?.Invoke(CoreStrings.BuildReadingMesh(Shown(edit)));
+                var payload = Uncentred(MeshGltf.ImportPayload(donorAbs, lenient: true), edit.Shift, Shown(edit),
+                    warnings);
+                var recordedRest = Mesh.RestBake.FromList(edit.BakedRest, out bool restRefused);
+                if (restRefused)
+                    warnings.Add(CoreStrings.BuildRestPoseUnapplied(Shown(edit)));
+                // the part's own bind space is where the donor is compiled, as on the rigid route
+                if (recordedRest is { } uprighting)
+                    payload = new MeshApply.Payload
+                    {
+                        Mesh = Mesh.RestBake.Unapply(payload.Mesh, uprighting),
+                        JointIndices = payload.JointIndices,
+                        JointWeights = payload.JointWeights,
+                        SkinJointHashes = payload.SkinJointHashes,
+                        SkinJointNames = payload.SkinJointNames,
+                    };
+
+                var tiers = Tiers(part);
+                var (name, bid, pid) = tiers[0];
+                // read off the game mesh before the compile, which rewrites its own parse of it
+                var lod0Field = MeshFieldOf(bid, name, pid);
+                var lod0 = SkinnedCompile.TierFacts.Of(name, lod0Field);
+                var lod0Hashes = BufferHash.Compute(Mesh.MeshRaw.From(lod0Field));
+                bool lod0Shapes = StreamDump.BlendShapeCount(lod0Field) > 0;
+                var ancestry = SkinnedCompile.BoneAncestry.From(model.Skeleton);
+                string skinLabel = AuthoredBuildPlanner.ShownPartToken(new TargetPart
+                {
+                    Subject = model.Character,
+                    Outfit = model.Stem,
+                    RendererSlot = part.SlotName,
+                });
+                // A centre that no longer matches the part's original mesh means the game's mesh changed
+                // after the edit was sent back. Read before the compile, which rewrites its own parse of
+                // the mesh.
+                if (Workbench.HiddenPart.FromList(edit.Shift) is { } recordedCentre
+                    && probe.StockCentreOf(model, part) is { } stockCentre && CentresDiffer(recordedCentre, stockCentre))
+                    warnings.Add(CoreStrings.BuildOriginalMeshChanged(PartShown(skinLabel)));
+                var boneNamer = SkinnedCompile.BoneNamer(payload, ancestry);
+                string BoneName(uint h) => boneNamer(h);
+
+                // a donor weighting a bone the part's own table lacks has no pass to skin it
+                SkinnedCompile.RefuseOffTable(payload, lod0.Bones, BoneName, Shown(edit));
+
+                log?.Invoke(CoreStrings.BuildFittingLayout(Shown(edit)));
+                string skinDir = Path.Combine(workDir, $"skinned_{sfx}");
+                var compiled = SwapCompile.CompilePart(Bundle(bid, SubjectPoolProbe.BundleUse.Part, part.Token), name,
+                    donorAbs, skinDir, pid, payload, reader);
+                warnings.AddRange(compiled.Warnings);
+                diagnostics.AddRange(compiled.Diagnostics);
+                var channels = compiled.Channels
+                    ?? throw new InvalidDataException($"'{edit.Mesh}': the compile recorded no channel table");
+                string lod0Skin = Path.Combine(skinDir, "stream2.buf");
+                var donorSkin = SkinnedCompile.ReadSkin(File.ReadAllBytes(lod0Skin), compiled.VertexCount, channels);
+                var donorStream0 = File.ReadAllBytes(Path.Combine(skinDir, "stream0.buf"));
+
+                var (subMaps, stockMaps, stockProperties) = DonorMaps(edit, part, sfx, compiled.SubmeshCount);
+                RecordDonorMaps(edit, subMaps);
+                repairRoutes[edit] = (sfx, "skinned");
+                // the full-detail streams as they ship, read back against the part's own bone table
+                repairGeometry[edit] = RepairGeometry(compiled,
+                    s => s switch
+                    {
+                        0 => $"skin_vb0_{sfx}.buf",
+                        1 => $"skin_vb1_{sfx}.buf",
+                        2 => $"skin_data_{sfx}.buf",
+                        _ => null,
+                    },
+                    $"skin_ib_{sfx}.buf", anchor: part.SlotName, pool: null, sfx, diagnostics) with
+                {
+                    Union = new RepairData.UnionRecord(lod0.Bones.Select(RepairData.Bone).ToList(),
+                        RepairData.BindPoses(lod0.BindPoses.Select(BindSpace.ToUnityFloats).ToList()), "anchor"),
+                };
+
+                string Hex(uint? h, string mesh) => (h ?? throw new InvalidDataException(
+                    $"'{mesh}' has no stream to key its skinning pass on")).ToString("x8");
+                // A level with blend shapes binds, while one is active, a buffer the game rebuilds from them,
+                // keyed on its size alone: the same key the dynamic slot-0 buffer of that size takes. Its
+                // own stream 1 tells its pass apart there.
+                (string? Shaped, string? Stream1) FaceKeys(bool shapes, BufferHash.Hashes h, string mesh) =>
+                    shapes ? (h.Vb0.ToString("x8"), Hex(h.Vb1, mesh)) : (null, null);
+                var ownSig = SigOf(model, bid, name, pid);
+                var lod0Face = FaceKeys(lod0Shapes, lod0Hashes, name);
+                var skinTiers = new List<SkinnedTier>
+                {
+                    new(name, ownSig.Key, Hex(lod0Hashes.Vb0Content, name), Hex(lod0Hashes.Vb2, name),
+                        lod0.Stream0Stride, lod0Skin,
+                        compiled.Streams.FirstOrDefault(s => s.Stream == Mesh.SkinLayout.SkinStream).Stride,
+                        ShapedHash: lod0Face.Shaped, Stream1Hash: lod0Face.Stream1),
+                };
+                var skinIbs = new HashSet<string>(StringComparer.Ordinal) { ownSig.Key };
+                var claimed = new HashSet<string>(StringComparer.Ordinal) { ownSig.Key };
+                var skinShapes = new Dictionary<string, DrawShapeSet>(StringComparer.Ordinal)
+                {
+                    [ownSig.Key] = ShapesOf(bid, name, pid),
+                };
+                var skinMaps = new Dictionary<string, TierMaterialMap>(StringComparer.Ordinal);
+                var skinLayouts = new Dictionary<string, RigidTierLayout>(StringComparer.Ordinal);
+                foreach (var (tName, tBid, tPid) in tiers.Skip(1))
+                {
+                    var tierSig = SigOf(model, tBid, tName, tPid);
+                    skinIbs.Add(tierSig.Key);
+                    if (!claimed.Add(tierSig.Key)) continue;   // a key already claimed is the same mesh
+                    var tField = MeshFieldOf(tBid, tName, tPid);
+                    // each level is skinned by its own pass, which reads the level's own skin stream
+                    if (StreamDump.Route(tField, BuildMode.GpuSkinning) != StreamDump.ReplaceRoute.Skinned)
+                        throw new AuthoredRefusalException(CoreStrings.BuildCantBeReplaced(Shown(edit),
+                            StreamDump.ReplaceRefusalWhy(tField)?.Shown ?? CoreStrings.SkinReasonUnreadableLayout));
+                    var tier = SkinnedCompile.TierFacts.Of(tName, tField);
+                    var tierHashes = BufferHash.Compute(Mesh.MeshRaw.From(tField));
+                    var tierFace = FaceKeys(StreamDump.BlendShapeCount(tField) > 0, tierHashes, tName);
+                    var tierSkin = SkinnedCompile.Retarget(donorSkin, lod0, tier, ancestry, Shown(edit), BoneName,
+                        DetailLevel(tName));
+                    foreach (var fold in tierSkin.Folds)
+                        warnings.Add(Catalog.Plural(fold.Vertices,
+                            CoreStrings.BuildSkinnedFold_One(DetailLevel(tName), PartShown(skinLabel),
+                                BoneName(fold.From), fold.Vertices, BoneName(fold.To)),
+                            CoreStrings.BuildSkinnedFold_Other(DetailLevel(tName), PartShown(skinLabel),
+                                BoneName(fold.From), fold.Vertices, BoneName(fold.To))));
+                    if (tierSkin.Reduced > 0)
+                    {
+                        string perVertex = Catalog.Plural(tier.Width, CoreStrings.BuildSkinnedWeights_One(tier.Width),
+                            CoreStrings.BuildSkinnedWeights_Other(tier.Width));
+                        warnings.Add(Catalog.Plural(tierSkin.Reduced,
+                            CoreStrings.BuildSkinnedReduced_One(DetailLevel(tName), PartShown(skinLabel),
+                                perVertex, tierSkin.Reduced),
+                            CoreStrings.BuildSkinnedReduced_Other(DetailLevel(tName), PartShown(skinLabel),
+                                perVertex, tierSkin.Reduced)));
+                    }
+                    // a level binding a weighted bone apart from the full-detail mesh gets the donor restated
+                    string? tierStream0File = null;
+                    if (SkinnedCompile.Restate(donorStream0, compiled.VertexCount, channels, lod0, tier, tierSkin,
+                            Shown(edit), BoneName, DetailLevel(tName)) is { } restated)
+                    {
+                        tierStream0File = Path.Combine(skinDir, $"stream0_{skinTiers.Count}.buf");
+                        File.WriteAllBytes(tierStream0File, restated.Stream0);
+                        // the build result says so only where some vertex moves a millimetre or more; a
+                        // smaller restatement is the build log's alone
+                        if (restated.Noticeable)
+                        {
+                            string blended = restated.Blended == 0 ? "" : Catalog.Plural(restated.Blended,
+                                CoreStrings.BuildSkinnedRestatedBlended_One(restated.Blended),
+                                CoreStrings.BuildSkinnedRestatedBlended_Other(restated.Blended));
+                            warnings.Add(Catalog.Plural(restated.Moved,
+                                CoreStrings.BuildSkinnedRestated_One(DetailLevel(tName), PartShown(skinLabel),
+                                    restated.Moved, blended),
+                                CoreStrings.BuildSkinnedRestated_Other(DetailLevel(tName), PartShown(skinLabel),
+                                    restated.Moved, blended)));
+                        }
+                        diagnostics.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                            $"'{edit.Mesh}' at {tName}: {restated.Moved} donor vertices restated ({restated.Blended} "
+                            + $"on bones that moved by different amounts), the farthest by {restated.LargestMove * 1000:0.###} mm"));
+                    }
+                    string tierSkinFile = Path.Combine(skinDir, $"stream2_{skinTiers.Count}.buf");
+                    File.WriteAllBytes(tierSkinFile, tierSkin.Stream);
+                    skinTiers.Add(new SkinnedTier(tName, tierSig.Key, Hex(tierHashes.Vb0Content, tName),
+                        Hex(tierHashes.Vb2, tName), tier.Stream0Stride, tierSkinFile, tierSkin.Stride,
+                        tierStream0File, tierFace.Shaped, tierFace.Stream1));
+                    skinShapes[tierSig.Key] = ShapesOf(tBid, tName, tPid);
+                    skinLayouts[tierSig.Key] = new RigidTierLayout(tName, tier.Channels);
+                    int mapWarned = warnings.Count;
+                    if (TierMapFor(part, skinLabel, (name, bid, pid), (tName, tBid, tPid), tName,
+                            guarded: !tierSig.Unique) is { } tierMap)
+                    {
+                        skinMaps[tierSig.Key] = tierMap;
+                        WarnUnplaced(tierMap, DonorRanges(compiled));
+                    }
+                    PartWarning(mapWarned);
+                }
+                ClaimReplacedDraws(claimed, MeshPartName(model, part),
+                    PartClaimant(model, part.Token));
+                foreach (var h in claimed) allCaptureHashes.Add(h);   // the hide pass leaves these sections alone
+
+                // presence latch and co-changers exactly as on the rigid route
+                string? skinLatch = null;
+                var skinOthers = skinIbs.SelectMany(h => MeshOthers(h, model)).Distinct().ToList();
+                var (skinCross, skinSiblings) = CoChangers(skinOthers, model);
+                if (skinOthers.Count > 0 && (skinLatch = LatchFor(model)) is not null && skinCross.Count > 0)
+                    PartLine(infos, CoreStrings.BuildReplacementSharesMeshes(Shown(edit),
+                        WearerLabels(skinCross, model), model.Stem));
+                int skinSiblingsWarned = warnings.Count;
+                if (skinSiblings.Count > 0)
+                    PartLine(warnings, CoreStrings.BuildReplacementOnSiblings(Shown(edit),
+                        SiblingLabels(skinSiblings), SelfLabel(model)));
+                PartWarning(skinSiblingsWarned);
+
+                diagnostics.Add($"'{edit.Mesh}' took the skinned replace route ({compiled.SubmeshCount} "
+                    + $"submesh(es), {skinTiers.Count} detail level(s))");
+
+                skinned.Add(new SkinnedReplace
+                {
+                    Suffix = sfx,
+                    Part = MeshPartName(model, part),
+                    DonorDir = skinDir,
+                    Tiers = skinTiers,
+                    TierLayouts = skinLayouts.Count > 0 ? skinLayouts : null,
+                    SubTextures = subMaps.Count > 0 ? subMaps : null,
+                    StockMaps = stockMaps.Count > 0 ? stockMaps : null,
+                    StockProperties = stockProperties.Count > 0 ? stockProperties : null,
+                    ToggleKey = ContentGateTerm(edit),
+                    HideWhenOff = SuppressesInEveryState(edit),
+                    HiddenBy = HiddenByFlag(edit),
+                    ShownBy = ShownByFlag(edit),
+                    SuppressWhen = SuppressTerms(edit),
+                    Latch = skinLatch,
+                    ShapesByHash = skinShapes,
+                    MapsByHash = skinMaps.Count > 0 ? skinMaps : null,
+                });
+                NameAnswer(edit, skinnedWork, skinWarned);
             }
 
             // ---- hides: every shipped tier of every suppressed NON-pool mesh. Suppressed pool parts'
@@ -3135,7 +3541,7 @@ public static class ModBuilder
                         // for the tiers it lost, and its claimed tiers are answered, not in conflict.
                         if ((e.Verb == EditVerbs.Hide || retexHide) && e.Gate.HiddenWhen.Count > 0
                             && !routedPooledHideHashes.Contains(h))
-                            throw new AuthoredRefusalException(CoreStrings.BuildHideAndCapture(e.Mesh));
+                            throw new AuthoredRefusalException(CoreStrings.BuildHideAndCapture(Shown(e)));
                         continue;
                     }
                     anchored = true;
@@ -3150,8 +3556,7 @@ public static class ModBuilder
                     {
                         foreach (var mate in hideSig.Mates)
                         {
-                            string mateMesh = PartOf(model, mate)?.SlotName ?? mate;
-                            string warning = CoreStrings.BuildHideAlsoHides(e.Mesh, mateMesh);
+                            string warning = CoreStrings.BuildHideAlsoHides(Shown(e), PartShown(mate));
                             if (unguardedHideWarnings.Add(warning)) warnings.Add(warning);
                         }
                     }
@@ -3167,12 +3572,12 @@ public static class ModBuilder
                     // disclosure only where someone ELSE's model visibly co-changes
                     if (latch is not null && hideCross.Count > 0)
                     {
-                        string info = CoreStrings.BuildHideSharedDrawn(name, WearerLabels(hideCross, model), model.Stem);
+                        string info = CoreStrings.BuildHideSharedDrawn(Shown(e), WearerLabels(hideCross, model), model.Stem);
                         if (hideNotes.Add(info)) infos.Add(info);
                     }
                     if (hideSiblings.Count > 0)
                     {
-                        string warning = CoreStrings.BuildHideOnSiblings(name, SiblingLabels(hideSiblings),
+                        string warning = CoreStrings.BuildHideOnSiblings(Shown(e), SiblingLabels(hideSiblings),
                             SelfLabel(model));
                         if (hideNotes.Add(warning)) warnings.Add(warning);
                     }
@@ -3182,13 +3587,13 @@ public static class ModBuilder
                 // rather than dropped. A Replace reaches its own capture section instead and a Hide with
                 // no anchor is already refused where its slot fails to re-anchor.
                 if (retexHide && !anchored)
-                    throw new AuthoredRefusalException(CoreStrings.BuildHideTextureOnlyNoTier(e.Mesh));
+                    throw new AuthoredRefusalException(CoreStrings.BuildHideTextureOnlyNoTier(Shown(e)));
                 // The same account for a part hidden in SOME positions with no content of its own: no
                 // pipeline pools it, so no capture section carries its guarded skips, and this install
                 // renders no draw of its own to put them on. An unconditional hide of such a part is the
                 // released shape and says nothing here.
                 if (!anchored && e.Verb == EditVerbs.Hide && e.Gate.HiddenWhen.Count > 0)
-                    throw new AuthoredRefusalException(CoreStrings.BuildHideNothingCarries(e.Mesh));
+                    throw new AuthoredRefusalException(CoreStrings.BuildHideNothingCarries(Shown(e)));
             }
 
             // ---- retextures: one override per STOCK TEXTURE, keyed on its own resource hash ----------
@@ -3229,7 +3634,7 @@ public static class ModBuilder
                         if (shaderProperty is not null && img.ShaderProperty is not null
                             && !string.Equals(shaderProperty, img.ShaderProperty, StringComparison.Ordinal))
                             throw new AuthoredRefusalException(CoreStrings.BuildTwoPicturesOneTexture(
-                                img.DisplayLabel, displayLabel, claim.Mesh, textureName));
+                                img.DisplayLabel, displayLabel, Shown(claim), textureName));
                         throw ImageCollision(textureName, img.Claimant, claimant);
                     }
                 entry.Images.Add(new RetexClaim
@@ -3239,49 +3644,49 @@ public static class ModBuilder
                 });
             }
 
+            string Enc(string src, string kind, bool srgb)
+            {
+                // one encode per (source CONTENT, sRGB family) — EncodeOnce's rule: two outfits
+                // given the same image collapse to one shipped file (and pass the same-image
+                // check below)
+                string resolved = project.Resolve(src);
+                string identity = SourceIdentity(authoredSourceIdentities, resolved);
+                string key = $"{identity}|{srgb}";
+                if (rtxEncoded.TryGetValue(key, out var have)) return have;
+                string stem = $"rtx_{Path.GetFileNameWithoutExtension(resolved)}_{kind}";
+                string dst = Path.Combine(workDir, stem + ".dds");
+                // the first family of a source keeps the plain name (the common case, and the one
+                // that has to stay stable across rebuilds); a second family is suffixed with it
+                if (rtxDstOwner.TryGetValue(dst, out var owner)
+                    && string.Equals(owner, resolved, StringComparison.OrdinalIgnoreCase))
+                    dst = Path.Combine(workDir, $"{stem}_{(srgb ? "srgb" : "lin")}.dds");
+                if (rtxDstOwner.TryGetValue(dst, out var other)
+                    && !string.Equals(other, resolved, StringComparison.OrdinalIgnoreCase))
+                    throw new AuthoredRefusalException(CoreStrings.BuildPictureFileNameShared(other));
+                rtxDstOwner[dst] = resolved;
+                // a passthrough never reaches the encoder, so it says nothing about one either
+                if (!AuthoredDds.IsPassthrough(resolved)) NoteEncoder();
+                AuthoredDds.Encode(resolved, dst, srgb, log, caches?.TextureDir,
+                    encoderCpuLimit, identity);
+                rtxEncoded[key] = dst;
+                return dst;
+            }
+
             foreach (var (e, model, part) in work)
             {
                 if (e.Verb != EditVerbs.Retexture) continue;
                 if (e.Textures is not { Count: > 0 })
-                    throw new AuthoredRefusalException(CoreStrings.BuildTextureEditNoPictures(e.Mesh));
+                    throw new AuthoredRefusalException(CoreStrings.BuildTextureEditNoPictures(Shown(e)));
                 string partName = MeshPartName(model, part);
                 if (part.Materials.Count == 0)
-                    throw new AuthoredRefusalException(CoreStrings.BuildTextureEditNoMaterial(e.Mesh));
+                    throw new AuthoredRefusalException(CoreStrings.BuildTextureEditNoMaterial(Shown(e)));
                 foreach (var t in e.Textures)
                 {
                     if (t.Submesh < 0)
-                        throw new AuthoredRefusalException(CoreStrings.BuildTextureEditBadSubmesh(e.Mesh, t.Submesh));
+                        throw new AuthoredRefusalException(CoreStrings.BuildTextureEditBadSubmesh(Shown(e), t.Submesh));
                     // renderer m_Materials order IS the submesh binding; a shortfall repeats the last
                     // slot, the same rule the preview assigns maps by
                     var material = part.Materials[Math.Min(t.Submesh, part.Materials.Count - 1)];
-
-                    string Enc(string src, string kind, bool srgb)
-                    {
-                        // one encode per (source CONTENT, sRGB family) — EncodeOnce's rule: two outfits
-                        // given the same image collapse to one shipped file (and pass the same-image
-                        // check below)
-                        string resolved = project.Resolve(src);
-                        string identity = SourceIdentity(authoredSourceIdentities, resolved);
-                        string key = $"{identity}|{srgb}";
-                        if (rtxEncoded.TryGetValue(key, out var have)) return have;
-                        string stem = $"rtx_{Path.GetFileNameWithoutExtension(resolved)}_{kind}";
-                        string dst = Path.Combine(workDir, stem + ".dds");
-                        // the first family of a source keeps the plain name (the common case, and the one
-                        // that has to stay stable across rebuilds); a second family is suffixed with it
-                        if (rtxDstOwner.TryGetValue(dst, out var owner)
-                            && string.Equals(owner, resolved, StringComparison.OrdinalIgnoreCase))
-                            dst = Path.Combine(workDir, $"{stem}_{(srgb ? "srgb" : "lin")}.dds");
-                        if (rtxDstOwner.TryGetValue(dst, out var other)
-                            && !string.Equals(other, resolved, StringComparison.OrdinalIgnoreCase))
-                            throw new AuthoredRefusalException(CoreStrings.BuildPictureFileNameShared(other));
-                        rtxDstOwner[dst] = resolved;
-                        // a passthrough never reaches the encoder, so it says nothing about one either
-                        if (!AuthoredDds.IsPassthrough(resolved)) NoteEncoder();
-                        AuthoredDds.Encode(resolved, dst, srgb, log, caches?.TextureDir,
-                            encoderCpuLimit, identity);
-                        rtxEncoded[key] = dst;
-                        return dst;
-                    }
 
                     void Map(string? authored, string kind, Func<string, bool> isSlot,
                         string? shaderProperty = null)
@@ -3296,7 +3701,7 @@ public static class ModBuilder
                             string kindWord = shaderProperty is not null
                                 ? TextureMap.DisplayPropertyLabel(shaderProperty)
                                 : RetextureKindWord(kind);
-                            warnings.Add(CoreStrings.BuildMaterialLacksMap(material.Name, t.Submesh, e.Mesh, kindWord));
+                            warnings.Add(CoreStrings.BuildMaterialLacksMap(material.Name, t.Submesh, Shown(e), kindWord));
                             return;
                         }
                         // the replacement inherits the stock texture's sRGB family: same resource, same slot
@@ -3335,7 +3740,7 @@ public static class ModBuilder
                                 repairPropertyStock[e] = eStock = new Dictionary<(int, string), RepairData.StockTextureRef>();
                             eStock[(t.Submesh, shaderProperty!)] = stockRef;
                         }
-                        string claimant = $"'{e.Mesh}' on {model.Stem}";
+                        string claimant = Claimant(Shown(e), model.Stem);
                         // the sharing measurement decides the mechanism: a private texture rebinds
                         // hash-global (cheapest, covers every pass and LOD); a shared one rebinds at
                         // this subject's own mesh draws so no other wearer repaints
@@ -3360,10 +3765,10 @@ public static class ModBuilder
                                                 StringComparison.Ordinal) && SameTextureResource(x, stock)) is { } own
                                         && OtherPropertyOnResource(m, own) is { } other)
                                         throw PropertyProbeCannotIsolate(stock.TextureName,
-                                            ReferenceEquals(p, part) ? e.Mesh : p.SlotName, shaderProperty, other.Slot);
+                                            PartShown(p.Token), shaderProperty, other.Slot);
                         if ((scopedRoute || bindingAlreadyScoped) && registers is { Count: 0 })
                             throw new AuthoredRefusalException(CoreStrings.BuildPictureUnsafe(
-                                TextureMap.DisplayPropertyLabel(shaderProperty!), e.Mesh, shaderProperty));
+                                TextureMap.DisplayPropertyLabel(shaderProperty!), Shown(e), shaderProperty));
 
                         if (scopedIdx.TryGetValue(bindingKey, out int si))
                         {
@@ -3405,6 +3810,7 @@ public static class ModBuilder
                                     : ImageCollision(stock.TextureName, wide.Images[0].Claimant, claimant);
                             AddWideImage(wide, dds, e, claimant, stock.TextureName, shaderProperty,
                                 shaderProperty is null ? null : TextureMap.DisplayPropertyLabel(shaderProperty));
+                            AddWideMeshes(wide);
                             return;
                         }
                         if (!scopedRoute && !bindingAlreadyScoped)
@@ -3414,6 +3820,7 @@ public static class ModBuilder
                             retexBuild.Add(freshWide);
                             AddWideImage(freshWide, dds, e, claimant, stock.TextureName, shaderProperty,
                                 shaderProperty is null ? null : TextureMap.DisplayPropertyLabel(shaderProperty));
+                            AddWideMeshes(freshWide);
                             return;
                         }
                         scopedIdx[bindingKey] = scopedBuild.Count;
@@ -3425,6 +3832,33 @@ public static class ModBuilder
                         };
                         scopedBuild.Add(fresh);
                         AddScopedAnchors(fresh, dds, ContentGateTerm(e), ShownByFlag(e));
+
+                        // The game-wide rebind runs where something checks the register the texture is
+                        // bound in, and the registers a loader checks differ from loader to loader. So
+                        // every mesh of this outfit that draws the texture, at every detail level, checks
+                        // for itself the registers the shipped measurement states for the shader property
+                        // each of its materials binds the texture under. A property the measurement does
+                        // not name takes the stock picture-map range.
+                        void AddWideMeshes(RetexBuild entry)
+                        {
+                            foreach (var drawing in drawingParts)
+                            {
+                                var registers = drawing.Materials.SelectMany(m => m.Maps)
+                                    .Where(x => SameTextureResource(x, stock))
+                                    .SelectMany(x => slotPlan.ForProperty(x.Slot) is { Count: > 0 } measured
+                                        ? measured : slotPlan.StockMaps)
+                                    .ToList();
+                                foreach (var (name, bid, pid) in Tiers(drawing))
+                                {
+                                    string ib = SigOf(model, bid, name, pid).Key;
+                                    if (!entry.Meshes.TryGetValue(ib, out var mesh))
+                                        entry.Meshes[ib] = mesh = (
+                                            $"{MeshPartName(model, drawing)}_{Remold.Core.Model.MeshName.Lod(name)}",
+                                            new SortedSet<int>());
+                                    mesh.Registers.UnionWith(registers);
+                                }
+                            }
+                        }
 
                         void AddScopedAnchors(ScopedBuild entry, string image, KeyRef? key, string? shown)
                         {
@@ -3447,7 +3881,7 @@ public static class ModBuilder
                                 string ib = SigOf(model, bid, name, pid).Key;
                                 var others = MeshOthers(ib, model);
                                 string? latch = others.Count > 0 ? LatchFor(model) : null;
-                                entry.MeshAt[ib] = name;
+                                entry.MeshAt[ib] = PartShown(drawing.Token);
                                 // dedupe per (anchor, latch): several of this mod's outfits legitimately
                                 // claim one shared anchor, and each contributes its OWN gated bind — the
                                 // emitted OR is what makes the edit follow every claiming outfit
@@ -3480,6 +3914,35 @@ public static class ModBuilder
                             _ => false, property.ShaderProperty);
                 }
             }
+            // A part with no mesh is one image, and its edit rebinds that image game-wide: one section per
+            // distinct hash among the image's copies, each binding the same picture, encoded to the copy's own
+            // colour family. No mesh is checked, since nothing of the item draws one.
+            foreach (var e in imageEdits)
+            {
+                var image = env.SingleImageOf?.Invoke(e.Character, e.Outfit)
+                    ?? throw new AuthoredRefusalException(CoreStrings.BuildImageNotInstalled(e.Outfit));
+                RefuseBlocked(image.Name);
+                foreach (var copy in image.Images)
+                {
+                    var stock = new SubjectMap("", copy.Name ?? image.Name, copy.LogicalBundle, copy.PathId, copy.File);
+                    var info = StockTexture(stock, image.Name);
+                    string dds = Enc(e.ImageFile!, "i", info.Srgb);
+                    if (!repairImages.ContainsKey(e))
+                        repairImages[e] = new RepairData.SlotRecord(SlotOrigin.Authored.RecordName(),
+                            Path.GetFileName(dds), new RepairData.StockTextureRef(copy.LogicalBundle,
+                                copy.Name ?? image.Name, null));
+                    if (retexIdx.TryGetValue(info.Hash, out int at))
+                    {
+                        AddWideImage(retexBuild[at], dds, e, image.Name, image.Name);
+                        continue;
+                    }
+                    retexIdx[info.Hash] = retexBuild.Count;
+                    var section = new RetexBuild { Name = $"{PartName(image.Name, "i")}_{info.Hash}", Hash = info.Hash };
+                    retexBuild.Add(section);
+                    AddWideImage(section, dds, e, image.Name, image.Name);
+                }
+            }
+
             // one anchor mesh, one image. The gate that separates two claims is a whole-frame verdict, so
             // where their anchors MEET it cannot pick between their binds and the later write wins for
             // both; claims on anchor meshes of their own stay separable and each keeps its image.
@@ -3504,7 +3967,9 @@ public static class ModBuilder
             }
             var retex = retexBuild
                 .Select(b => new RetexEntry(b.Name, b.Hash,
-                    b.Images.Select(i => new RetexImage(i.Dds, i.Key, i.ShownBy)).ToList()))
+                    b.Images.Select(i => new RetexImage(i.Dds, i.Key, i.ShownBy)).ToList(),
+                    b.Meshes.Select(m => new RetexMesh(m.Key, m.Value.Suffix, m.Value.Registers.ToList()))
+                        .ToList()))
                 .ToList();
             var scopedRetex = scopedBuild
                 .Select(b => new ScopedRetexEntry(b.Name, b.Hash,
@@ -3549,9 +4014,9 @@ public static class ModBuilder
             if (scopedRetex.Count > 0 && inheritingStockTags.Count > 0)
             {
                 var scopedStock = scopedRetex.Select(s => s.StockHash).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                foreach (var (mesh, hash) in inheritingStockTags.Where(t => scopedStock.Contains(t.Hash))
+                foreach (var (_, shown, _) in inheritingStockTags.Where(t => scopedStock.Contains(t.Hash))
                              .DistinctBy(t => $"{t.Mesh}|{t.Hash}", StringComparer.OrdinalIgnoreCase))
-                    infos.Add(CoreStrings.BuildKeepsOriginalMap(mesh));
+                    infos.Add(CoreStrings.BuildKeepsOriginalMap(shown));
             }
 
             // ---- stock draws: an unreplaced part's own draws of the material a change names ---------------
@@ -3576,7 +4041,10 @@ public static class ModBuilder
                             (pl.StockProperties ?? Array.Empty<StockPropertyTag>()).Select(t => t.Hash))))
                     .Concat(rigids.SelectMany(rg => (rg.StockMaps ?? Array.Empty<StockMapTag>()).Select(t => t.Hash))
                         .Concat(rigids.SelectMany(rg =>
-                            (rg.StockProperties ?? Array.Empty<StockPropertyTag>()).Select(t => t.Hash)))),
+                            (rg.StockProperties ?? Array.Empty<StockPropertyTag>()).Select(t => t.Hash))))
+                    .Concat(skinned.SelectMany(sk => (sk.StockMaps ?? Array.Empty<StockMapTag>()).Select(t => t.Hash))
+                        .Concat(skinned.SelectMany(sk =>
+                            (sk.StockProperties ?? Array.Empty<StockPropertyTag>()).Select(t => t.Hash)))),
                 StringComparer.OrdinalIgnoreCase);
             var materialTellers = new List<Func<string, bool>>
             {
@@ -3634,8 +4102,8 @@ public static class ModBuilder
                 RefuseBlocked(part.SlotName, part.MeshAddress);
                 string material = MaterialLabel(part, position);
                 string Refusal(string cause) => ramp
-                    ? CoreStrings.BuildRampCantBeBuilt(part.SlotName, material, cause)
-                    : CoreStrings.BuildShadingCantBeBuilt(part.SlotName, material, cause);
+                    ? CoreStrings.BuildRampCantBeBuilt(PartShown(part.Token), material, cause)
+                    : CoreStrings.BuildShadingCantBeBuilt(PartShown(part.Token), material, cause);
                 var tiers = Tiers(part);
                 var lod0Shapes = ShapesOf(tiers[0].BundleId, tiers[0].Name, tiers[0].Mesh);
                 var targets = new List<StockDrawTarget>();
@@ -3719,7 +4187,8 @@ public static class ModBuilder
                 int position = part.Materials.ToList().FindIndex(m =>
                     string.Equals(m.Name, pick.Material, StringComparison.OrdinalIgnoreCase));
                 if (position < 0)
-                    throw new AuthoredRefusalException(CoreStrings.BuildRampMaterialGone(pick.Mesh, pick.Material));
+                    throw new AuthoredRefusalException(
+                        CoreStrings.BuildRampMaterialGone(PartShown(part.Token), pick.Material));
                 rampDraws[pick] = (model, part, StockDrawsOf(model, part, position, ramp: true));
             }
             // Resolved once per shading row, so an edit with several rows on one material resolves that
@@ -3735,7 +4204,8 @@ public static class ModBuilder
                 var part = model.Parts.FirstOrDefault(x =>
                         string.Equals(x.SlotName, pick.Part.RendererSlot, StringComparison.OrdinalIgnoreCase))
                     ?? throw new AuthoredRefusalException(
-                        CoreStrings.BuildPartNotInInstall(pick.Part.RendererSlot, model.Character, model.Stem));
+                        CoreStrings.BuildPartNotInInstall(AuthoredBuildPlanner.ShownPartName(pick.Part),
+                            ShownSubject(model.Character, model.Stem)));
                 materialDraws[pick] = (model, part, StockDrawsOf(model, part, pick.MaterialPosition, ramp: false));
             }
 
@@ -3758,6 +4228,7 @@ public static class ModBuilder
                 // The emitter owns tag values: the probes compare against what its tag sections carry.
                 var tagValueOf = MigotoEmitter.TwinTagValues(
                     pipelines.Select(pl => pl.StockMaps).Concat(rigids.Select(rg => rg.StockMaps))
+                        .Concat(skinned.Select(sk => sk.StockMaps))
                         .SelectMany(l => l ?? (IReadOnlyList<StockMapTag>)Array.Empty<StockMapTag>()),
                     scopedRetex.Select(s => s.StockHash));
 
@@ -3791,7 +4262,8 @@ public static class ModBuilder
                     bool together = group.All(rq => rq.Hide)
                         && claimants.All(c => ReferenceEquals(c.Model, claimants[0].Model));
                     if (claimants.Count > 1 && !together)
-                        throw TwinShipRefusal(claimants[0].Token, claimants[1].Token);
+                        throw new AuthoredRefusalException(CoreStrings.BuildTwinsBothChanged(
+                            PartShown(claimants[0].Token), PartShown(claimants[1].Token)));
                     // One variable, one meaning. A key some requests answer by the textures at the guarded
                     // draw and others only by the wardrobe has no single guard: the probe would write tag
                     // verdicts and the sightings option ordinals into the same variable, and each side's
@@ -3872,7 +4344,12 @@ public static class ModBuilder
                     // only a section acting for one of that pair: a collision between two siblings it acts
                     // for neither of leaves it closed at both their draws, which is where it belongs.
                     if (TwinValueCollision(tags.Select(t => t.TagValue).ToList(), ownVerdicts) is { } oneValue)
-                        throw TwinShipRefusal(siblings[oneValue.A - 1].Token, siblings[oneValue.B - 1].Token);
+                    {
+                        // the sentence's fix names the part this mod changes, which is one of the pair
+                        var (changedTwin, otherTwin) = ownVerdicts.Contains(oneValue.A)
+                            ? (oneValue.A, oneValue.B) : (oneValue.B, oneValue.A);
+                        throw TwinShipRefusal(siblings[changedTwin - 1].Token, siblings[otherTwin - 1].Token);
+                    }
                     // A repainted probe tag hides its stock color from the draw probe — the rebound
                     // image answers to no tag — so the retexture's own section writes the verdict at
                     // bind time instead (the emitter pairs them by hash). That bind proves the drawer
@@ -3946,7 +4423,8 @@ public static class ModBuilder
                 // and do nothing — held back below instead. First tag wins, exactly as the emitter dedupes.
                 var slotKinds = new Dictionary<string, StockMapKind>(StringComparer.OrdinalIgnoreCase);
                 foreach (var t in pipelines.SelectMany(x => x.StockMaps ?? Array.Empty<StockMapTag>())
-                             .Concat(rigids.SelectMany(x => x.StockMaps ?? Array.Empty<StockMapTag>())))
+                             .Concat(rigids.SelectMany(x => x.StockMaps ?? Array.Empty<StockMapTag>()))
+                             .Concat(skinned.SelectMany(x => x.StockMaps ?? Array.Empty<StockMapTag>())))
                 {
                     claimed.Add(t.Hash);
                     slotKinds.TryAdd(t.Hash, t.Kind);
@@ -3973,7 +4451,8 @@ public static class ModBuilder
                     catch (Exception e)
                     {
                         throw new AuthoredRefusalException(
-                            CoreStrings.BuildRampPickUnreadable(pick.Mesh, pick.Material, e.Message));
+                            CoreStrings.BuildRampPickUnreadable(PartShown(rampDraws[pick].Part.Token), pick.Material,
+                                e.Message));
                     }
                     // The plan resolved this pick against the live roster, so the part and its material are
                     // the ones this install holds; nothing here re-decides that. What is left is what only
@@ -3987,7 +4466,7 @@ public static class ModBuilder
                     string? rampHash = TryHash(rampMap, pick.Mesh);
                     if (rampHash is null)
                         throw new AuthoredRefusalException(
-                            CoreStrings.BuildRampPickUnrecognized(pick.Mesh, pick.Material));
+                            CoreStrings.BuildRampPickUnrecognized(PartShown(part.Token), pick.Material));
                     // The ramp's OWN hash has to carry the ramp kind value, which is what says which
                     // register holds a ramp at the draw. A hash something else in this build already tags
                     // carries that section's value instead — the ini parse keeps one section per hash — so
@@ -3997,7 +4476,7 @@ public static class ModBuilder
                         && !(slotKinds.TryGetValue(rampHash, out var already)
                              && already == StockMapKind.Ramp))
                         throw new AuthoredRefusalException(
-                            CoreStrings.BuildRampPickAmbiguous(pick.Mesh, pick.Material));
+                            CoreStrings.BuildRampPickAmbiguous(PartShown(part.Token), pick.Material));
                     // The ramp's hash is tagged as the ramp KIND: a later pick naming the same ramp uses
                     // that tag.
                     claimed.Add(rampHash);
@@ -4067,6 +4546,9 @@ public static class ModBuilder
                 // whether or not the change that picked it also carries content.
                 if (binding.AuthoredSlot.Domain == TargetSlotDomain.Game
                     && binding.AuthoredSlot.Input == TargetInputKind.Ramp) continue;
+                // Content a hide covers wherever it is placed compiles to nothing: the part never draws
+                // there, and the plan has already said so about that placement.
+                if (execution.CoveredRows.Contains(binding.RowId)) continue;
                 var edit = EditAnswering(binding.EditDefinitionId);
                 if (edit is null)
                     throw new InvalidOperationException(
@@ -4220,12 +4702,13 @@ public static class ModBuilder
                     }
                 }
             }
-            if (pipelines.Count > 0 || rigids.Count > 0)
+            if (pipelines.Count > 0 || rigids.Count > 0 || skinned.Count > 0)
             {
                 emitted = emitter.Build(new PoolBuildRequest
                 {
                     Pipelines = pipelines,
                     Rigids = rigids.Count > 0 ? rigids : null,
+                    Skinned = skinned.Count > 0 ? skinned : null,
                     OutDir = tmpMod,
                     HideHashes = hides.Count > 0 ? hides : null,
                     Retextures = retex.Count > 0 ? retex : null,
@@ -4277,9 +4760,12 @@ public static class ModBuilder
 
             WriteSidecar(project, env, tmpMod, work,
                 sidecarCaptures.Values.Concat(rigids.SelectMany(r => r.Hashes))
+                    .Concat(skinned.SelectMany(s => s.Hashes
+                        .Concat(s.Tiers.SelectMany(t => new[] { t.PassHash, t.SkinHash, t.ShapedHash, t.Stream1Hash }
+                            .OfType<string>()))))
                     .Concat(stockSites.Select(site => site.IbHash)), hides, retex,
                 scopedRetex, latchList, twinSightings, slotCatalog, slotPlan,
-                stockRampBinds, pickSubjects);
+                stockRampBinds, pickSubjects, requiresGpuSkinning: skinned.Count > 0);
 
             // ---- the repair record, unless the author asked for the mod to ship without one -------------
             // Gated whole rather than written and deleted: the completion pass below and RepairChange both
@@ -4343,7 +4829,8 @@ public static class ModBuilder
                                 RepairData.Bone(bones[source]))).ToList(),
                     };
                 }
-                var repairChanges = work.Select(w => RepairChange(w.Edit, w.Model, w.Part)).ToList();
+                var repairChanges = work.Select(w => RepairChange(w.Edit, w.Model, w.Part))
+                    .Concat(imageEdits.Select(RepairImageChange)).ToList();
                 var repairIntents = repairChanges.Select(change => change.Intent!)
                     .Concat(shippedPicks.Select(pick => pick.Intent!))
                     .Concat(shippedMaterials.Select(material => material.Intent!)).ToList();
@@ -4375,18 +4862,42 @@ public static class ModBuilder
                     .Where(asset => intentAssetIds.Contains(asset.Id))
                     .Select(asset => new RepairData.IntentAssetRecord(asset.Id,
                         IntentName(asset.Kind), asset.Label, asset.Source, asset.Value)).ToList();
+                var repairSubjects = work.Select(w => (w.Model.Character, w.Model.Stem))
+                    .Concat(imageEdits.Select(e => (Character: e.Character, Stem: e.Outfit))).Concat(pickSubjects).Distinct()
+                    .Select(s => new RepairData.SubjectRef(s.Character, s.Stem)).ToList();
+                var repairSingleImages = (project.SingleImages ?? new List<SingleImageItem>())
+                    .Where(image => repairSubjects.Any(subject =>
+                        string.Equals(subject.Character, image.Id, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(subject.Outfit, image.Name, StringComparison.Ordinal)))
+                    .ToList();
+                // a game model is reached by its record, which no roster read can give back
+                var repairGameModels = (project.GameModels ?? new List<GameModelItem>())
+                    .Where(model => repairSubjects.Any(subject =>
+                        string.Equals(subject.Character, model.Id, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(subject.Outfit, model.Name, StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+                bool Named(string id, string name) => repairSubjects.Any(subject =>
+                    string.Equals(subject.Character, id, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(subject.Outfit, name, StringComparison.Ordinal));
+                var repairScenes = (project.Scenes ?? new List<SceneItem>())
+                    .Where(scene => Named(scene.Id, scene.Name)).ToList();
+                var repairMeshes = (project.SingleMeshes ?? new List<SingleMeshItem>())
+                    .Where(mesh => Named(mesh.Id, mesh.Name)).ToList();
                 RepairData.Write(tmpMod, new RepairData.Payload(
                     RepairData.Schema,
                     env.CatalogVersion, env.AppVersion, modKey,
-                    work.Select(w => (w.Model.Character, w.Model.Stem)).Concat(pickSubjects).Distinct()
-                        .Select(s => new RepairData.SubjectRef(s.Character, s.Stem)).ToList(),
+                    repairSubjects,
                     repairChanges,
                     shippedPicks.Count > 0 ? shippedPicks : null,
                     intentAssets is { Count: > 0 } ? intentAssets : null,
                     // written only where the key keeps its position: a per-session key writes the bytes it
                     // always has, and a record without this states nothing rather than stating false
                     project.Info.PersistToggleKey ? true : null,
-                    shippedMaterials.Count > 0 ? shippedMaterials : null));
+                    shippedMaterials.Count > 0 ? shippedMaterials : null,
+                    repairGameModels.Count > 0 ? repairGameModels : null,
+                    repairSingleImages.Count > 0 ? repairSingleImages : null,
+                    repairScenes.Count > 0 ? repairScenes : null,
+                    repairMeshes.Count > 0 ? repairMeshes : null));
             }
             else
                 diagnostics.Add("repair data: this mod is built without it, so the folder cannot be read "
@@ -4423,6 +4934,7 @@ public static class ModBuilder
             string? builtZip = null;
             if (zip)
             {
+                string zipPath = Path.Combine(outRoot, ZipName(packageName, mode, skinned.Count > 0));
                 PublishDistributionZip(finalDir, zipPath);
                 builtZip = zipPath;
             }
@@ -4485,6 +4997,20 @@ public static class ModBuilder
             }
         }
     }
+
+    /// <summary>What a compatibility-mode build appends to its work and staging folders' names, so a build in
+    /// one mode never works in the other's folders.</summary>
+    internal const string CompatibilityTransientSuffix = ".compatibility";
+
+    /// <summary>The distribution zip's file name. A build that holds a Replace the game skins needs the
+    /// game's GPU-skinning switch, and its zip says so in its name; every other build is the same mod in
+    /// both modes and keeps the plain name. The mod folder inside is named the same either way.</summary>
+    public static string ZipName(string packageName, BuildMode mode, bool holdsGameSkinnedReplace) =>
+        packageName + (mode == BuildMode.GpuSkinning && holdsGameSkinnedReplace ? GpuSkinningZipSuffix : "")
+        + ".zip";
+
+    /// <summary>The suffix <see cref="ZipName"/> gives a zip that needs the game's GPU-skinning switch.</summary>
+    public const string GpuSkinningZipSuffix = "_GPU-Skinning";
 
     /// <summary>Write the distribution zip aside and move it onto <paramref name="zipPath"/>, so the
     /// published name only ever holds a complete archive: a write that dies partway (an unreadable source
@@ -4559,6 +5085,17 @@ public static class ModBuilder
     /// <summary>A part's name as a warning or refusal shows it: read in the UI language
     /// (<see cref="PartNames"/>). The name itself keeps every other use.</summary>
     private static string PartShown(string part) => PartNames.Display(part);
+
+    /// <summary>A part as the Edit page names it, for a line said before the build has read the part's
+    /// outfit off the install (<see cref="AuthoredBuildPlanner.ShownPartName"/>). A line said after that
+    /// names the part by its own token.</summary>
+    private static string ShownSlot(string character, string outfit, string rendererSlot) =>
+        AuthoredBuildPlanner.ShownPartName(new TargetPart
+        {
+            Subject = character,
+            Outfit = outfit,
+            RendererSlot = rendererSlot,
+        });
 
     /// <summary>Short part name for ini section names and filenames, which both eat it: lowercase character
     /// + part token, with every character that is not a letter or digit collapsed to <c>_</c>. Letters and
@@ -4656,13 +5193,16 @@ public static class ModBuilder
     /// <param name="pickSubjects">the subjects those picks and the stock shading changes name. A mod may
     /// consist of nothing but these, and then this is the only thing that can say whose outfit the card is
     /// about.</param>
+    /// <param name="requiresGpuSkinning">the build holds a replacement the game skins, which shows only
+    /// with the game's skinning on the graphics card. Written as <c>requires_gpu_skinning</c> only when
+    /// true.</param>
     private static void WriteSidecar(AuthoredProject project, BuildEnv env, string modDir,
         IReadOnlyList<(BuildWorkItem Edit, SubjectModel Model, SubjectPart Part)> work,
         IEnumerable<string> captureHashes, IEnumerable<string> hides, IEnumerable<RetexEntry> retex,
         IEnumerable<ScopedRetexEntry> scopedRetex, IEnumerable<WitnessLatch> latches,
         IEnumerable<TwinSighting> twinSightings, ShaderSlotCatalog? slotCatalog, ShaderSlotPlan slotPlan,
         IReadOnlyList<StockRampBind> stockRamps,
-        IReadOnlyList<(string Character, string Stem)> pickSubjects)
+        IReadOnlyList<(string Character, string Stem)> pickSubjects, bool requiresGpuSkinning = false)
     {
         string? preview = null;
         if (project.Info.Preview is { } prev)
@@ -4685,10 +5225,15 @@ public static class ModBuilder
             author = project.Info.Author,
             description = project.Info.Description,
             preview,
-            character = project.Info.Character ?? (subjects.Count == 1 ? subjects[0].Character : null),
+            // an item the game search found has no character, and the identity the mod minted for it is
+            // never written where another tool shows it
+            character = project.Info.Character ?? (subjects.Count == 1
+                && project.SearchItemName(subjects[0].Character, subjects[0].Stem) is null ? subjects[0].Character : null),
             outfit = project.Info.Outfit,
             source_outfit = subjects.Count == 1 ? subjects[0].Stem : null,
             override_hashes = captureHashes.Concat(hides).Concat(retex.Select(r => r.Hash))
+                // each mesh a game-wide retexture checks its registers at carries a section of this mod
+                .Concat(retex.SelectMany(r => r.Meshes ?? Array.Empty<RetexMesh>()).Select(m => m.Hash))
                 .Concat(scopedRetex.SelectMany(s => s.Images
                     .SelectMany(i => i.Anchors.Select(a => a.Hash)).Append(s.StockHash)))
                 .Concat(latches.SelectMany(l => l.WitnessIbs))
@@ -4712,7 +5257,11 @@ public static class ModBuilder
                 fallback = "inherit_stock_ramp",
             },
         };
+        var json = JsonSerializer.SerializeToNode(doc)!.AsObject();
+        // a replacement the game skins shows only where the game's own skinning runs on the graphics card,
+        // so a manager can say so; a mod without one carries no such member
+        if (requiresGpuSkinning) json["requires_gpu_skinning"] = true;
         File.WriteAllText(Path.Combine(modDir, "gf2mod.json"),
-            JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = true }));
+            json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 }

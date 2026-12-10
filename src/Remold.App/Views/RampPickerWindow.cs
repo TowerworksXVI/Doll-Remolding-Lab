@@ -237,10 +237,20 @@ public sealed class RampPickerWindow : Window
         var dims = new TextBlock { Foreground = Brush("HudSubtextBrush"), FontSize = 11 };
         dims.Bind(TextBlock.TextProperty, new Binding(nameof(RampPickRowVm.Dimensions)));
 
+        // Why the row has no picture, in the colour the window's other could-not-read lines use. It takes
+        // the place the size line has on a row that was read.
+        var problem = new TextBlock
+        {
+            Foreground = Brush("HudAmberBrush"), FontSize = 11,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        problem.Bind(TextBlock.TextProperty, new Binding(nameof(RampPickRowVm.Problem)));
+        problem.Bind(IsVisibleProperty, new Binding(nameof(RampPickRowVm.HasProblem)));
+
         var text = new StackPanel
         {
             Spacing = 1, VerticalAlignment = VerticalAlignment.Center,
-            Children = { title, sourceLine, dims },
+            Children = { title, sourceLine, problem, dims },
         };
         var row = new StackPanel
         {

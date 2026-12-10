@@ -15,18 +15,15 @@ using Xunit;
 namespace Remold.Core.Tests.Migoto;
 
 /// <summary>
-/// The promise a rigged export makes when it ships the SUBJECT's whole skeleton rather than the opened
-/// part's own: weight a modder paints onto a bone their part does not table at all still builds, as long
-/// as some sibling of the outfit POSES that bone. Three merged pieces have to compose for that to hold —
-/// the export offering the bone (extra armature nodes), <see cref="PoolDerive.Derive"/> pulling the
-/// posing sibling into the pool by its bone TABLE while its posed gate lets the bone through, and
-/// <see cref="SwapCompile.CompilePool"/> overwriting the layout target's bone table with the pool UNION
-/// so <c>MeshApply.ResolveAuthoredJoints</c> resolves the painted hash against the union instead of the
-/// target's own short list. Each piece has its own unit tests; nothing proved the composition through a
-/// real <see cref="ModBuilder.Build"/>, which is what this does.
+/// Compatibility mode's account of a bone the replaced part's table lists and its mesh never moves: weight
+/// a modder paints onto it builds, as long as some sibling of the outfit POSES that bone. Two pieces have
+/// to compose for that to hold — <see cref="PoolDerive.Derive"/> pulling the posing sibling into the pool
+/// by its bone TABLE while its posed gate lets the bone through, and <see cref="SwapCompile.CompilePool"/>
+/// building the pool UNION the sibling's recovered row is written into. Each piece has its own unit tests;
+/// this proves the composition through a real <see cref="ModBuilder.Build"/>.
 ///
 /// <para>The world is built here rather than borrowed from <c>ModBuilderTests</c>: the control needs a
-/// sibling that TABLES the bone without posing it, and that shape has no knob in the shared fixture.</para>
+/// sibling that TABLES the bone without posing it.</para>
 /// </summary>
 public class PosedSiblingBoneTests : IDisposable
 {
@@ -46,13 +43,12 @@ public class PosedSiblingBoneTests : IDisposable
 
     // ---- the world: a Replace TARGET and one sibling that owns bones of its own ---------------------
 
-    /// <summary>The target part's own bone table — all the donor could ride before the export started
-    /// shipping the rest of the subject's skeleton.</summary>
+    /// <summary>The bones the target part's mesh moves. Its table also lists <see cref="SiblingBone"/>,
+    /// which no vertex of it rides.</summary>
     private static readonly uint[] BodyBones = { 0x00000101, 0x00000102 };
 
-    /// <summary>The sibling's bones. Nothing of the target's mesh tables these, so
-    /// <see cref="SiblingBone"/> is exactly the bone this test is about: paintable only because the
-    /// export offered it, poseable only because the sibling moves it.</summary>
+    /// <summary>The sibling's bones. <see cref="SiblingBone"/> is exactly the bone this test is about:
+    /// listed by the target, poseable only because the sibling moves it.</summary>
     // The unused row deliberately precedes the used one. The donor compiles SiblingBone at old union slot
     // 3; palette pruning removes 0x106 and must rewrite the surviving influence to compact slot 2.
     private static readonly uint[] MateBones = { 0x00000106, 0x00000105 };
@@ -97,7 +93,8 @@ public class PosedSiblingBoneTests : IDisposable
         string bm = Path.Combine(_root, "sm.bundle");
         string bt = Path.Combine(_root, "st.bundle");
 
-        SyntheticBundle.BuildOneSkinnedMesh(b0, "c_vesna01_body_lod0", Cloud(32, 5), WrappedTris(32), BodyBones);
+        SyntheticBundle.BuildOneSkinnedMesh(b0, "c_vesna01_body_lod0", Cloud(32, 5), WrappedTris(32), BodyBones,
+            tabledOnlyBones: new[] { SiblingBone });
         SyntheticBundle.BuildOneSkinnedMesh(b1, "c_vesna01_body_lod1", Cloud(24, 9), WrappedTris(24), BodyBones);
         if (matePoses)
             SyntheticBundle.BuildOneSkinnedMesh(bm, "c_vesna01_mate_lod0", Cloud(20, 17), WrappedTris(20),
@@ -226,18 +223,18 @@ public class PosedSiblingBoneTests : IDisposable
     [Fact]
     public void Weight_on_a_bone_only_a_sibling_poses_ships_in_the_built_mod()
     {
-        // The whole promise in one build. The modder opened the body, painted onto a bone only the mate
-        // moves — a bone the body's mesh does not table at all — and the mod that ships has to carry that
-        // weight on that bone. Assert it at the two artifacts that state it: the union the donor was
-        // compiled against, and the compiled skin stream itself.
-        Assert.DoesNotContain(SiblingBone, BodyBones);   // the premise: not the target's own bone
+        // The whole promise in one build. The modder opened the body, painted onto a bone the body lists
+        // and only the mate moves, and the mod that ships has to carry that weight on that bone. Assert it
+        // at the two artifacts that state it: the union the donor was compiled against, and the compiled
+        // skin stream itself.
+        Assert.DoesNotContain(SiblingBone, BodyBones);   // the premise: not a bone the target's mesh moves
 
         var env = MakeEnv(matePoses: true);
         var p = NewProject("PosedSibling");
         WriteDonorGlb(BodyBones.Append(SiblingBone).ToArray());
         var lines = new List<string>();
 
-        var r = ReleasedBuild.Build(p, env, _out, lines.Add, zip: false);
+        var r = ReleasedBuild.Build(p, env, _out, lines.Add, zip: false, mode: BuildMode.Compatibility);
 
         // 1. no refusal: the bone IS posed, by the mate — Build returned instead of throwing, and a mod
         // folder came out the far end rather than the half-built state a failed run cleans up
@@ -257,7 +254,7 @@ public class PosedSiblingBoneTests : IDisposable
         int slot = order.IndexOf(SiblingBone);
         Assert.True(slot >= 0,
             $"the shipped union has no slot for 0x{SiblingBone:x8} (order: {string.Join(", ", order)})");
-        // past the target's own table: the slot exists only because the mate joined the pool
+        // past the bones the target moves
         Assert.True(slot >= BodyBones.Length);
         // the donor put two of its six vertices fully on that bone; both arrive, at their full weight.
         // Counting rather than merely finding one is what shows every vertex painted there reached the slot.
@@ -297,7 +294,7 @@ public class PosedSiblingBoneTests : IDisposable
         WriteDonorGlb(BodyBones.Append(SiblingBone).ToArray());
 
         var ex = Assert.Throws<Remold.Core.Project.AuthoredRefusalException>(
-            () => ReleasedBuild.Build(p, env, _out, zip: false));
+            () => ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility));
 
         Assert.Matches(CatalogShape.Of(CoreStrings.BuildUnplacedBonesSource(CatalogShape.Any, CatalogShape.Any)),
             ex.Message);
@@ -308,33 +305,16 @@ public class PosedSiblingBoneTests : IDisposable
     public void The_same_weight_refuses_when_the_sibling_only_tables_that_bone()
     {
         // The control for the test above: strip the mate's POSING of the bone and nothing else. The mate
-        // still tables it, so it still pools and the bone is no orphan — and the build refuses on the
-        // posed gate. That is what says the success case went through the gate's positive path rather
-        // than around it.
+        // still tables it, so it still pools — and the build refuses on the posed gate. That is what says
+        // the success case went through the gate's positive path rather than around it.
         var env = MakeEnv(matePoses: false);
         var p = NewProject("PosedSiblingControl");
         WriteDonorGlb(BodyBones.Append(SiblingBone).ToArray());
 
-        var ex = Assert.Throws<InvalidDataException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
+        var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false,
+            mode: BuildMode.Compatibility));
 
-        Assert.Equal("the new mesh uses 1 bone(s) that no part of this item moves. They are named by "
-            + "'c_vesna01_mate_lod0' but never moved. Re-weight the mesh onto the bones this item moves",
-            ex.Message);
-    }
-
-    [Fact]
-    public void Weight_on_a_joint_with_no_bone_identity_refuses_naming_the_edit()
-    {
-        // A joint whose name carries no bone hash reads as hash 0, which the pool's bone gates skip: no part
-        // can own it. The compile then finds the weight on no bone of the union, and the build refuses
-        // under the edit's name rather than moving those vertices somewhere they were not painted.
-        var env = MakeEnv(matePoses: true);
-        var p = NewProject("UnnamedJoint");
-        WriteDonorGlb(BodyBones.Append(0u).ToArray());
-
-        var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-
-        Assert.Equal(CoreStrings.OffSkeletonEditVerticesBone("c_vesna01_body_lod0", 2, 1), ex.Message);
+        Assert.Equal(CoreStrings.BuildUnposedBones_One("body", 1), ex.Message);
     }
 
     [Fact]
@@ -342,16 +322,15 @@ public class PosedSiblingBoneTests : IDisposable
     {
         // The build-time visibility class, end to end: the mate poses the bone exactly as in the success
         // case, but a dorm timeline can flip it on its own, so it may not be leaned on. The refusal has to
-        // name the mate AND the mechanism, rather than blaming the donor's armature.
+        // name the mate AND the mechanism, rather than saying nothing moves the bone.
         var env = MakeEnv(matePoses: true, timelineHides: new[] { "c_vesna01_mate_lod0" });
         var p = NewProject("PosedSiblingTimeline");
         WriteDonorGlb(BodyBones.Append(SiblingBone).ToArray());
 
-        var ex = Assert.Throws<InvalidDataException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
+        var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false,
+            mode: BuildMode.Compatibility));
 
-        Assert.Contains("Left out: 'c_vesna01_mate_lod0' · a dorm scene can hide or reveal it "
-            + "mid-pose", ex.Message);
-        Assert.DoesNotContain("different armature", ex.Message);
+        Assert.Contains("'mate' · a dorm scene can hide or reveal it mid-pose", ex.Message);
     }
 
     [Fact]
@@ -365,7 +344,7 @@ public class PosedSiblingBoneTests : IDisposable
         WriteDonorGlb(BodyBones.Append(SiblingBone).ToArray());
         var lines = new List<string>();
 
-        var r = ReleasedBuild.Build(p, env, _out, lines.Add, zip: false);
+        var r = ReleasedBuild.Build(p, env, _out, lines.Add, zip: false, mode: BuildMode.Compatibility);
 
         Assert.True(Directory.Exists(r.OutDir));
         Assert.Contains(r.Diagnostics, d => d ==

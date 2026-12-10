@@ -121,16 +121,20 @@
     </DataTemplate>
   </UserControl.Resources>
 
-  <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
-                AllowAutoHide="False">
-    <!-- AllowDrop sits on the whole page, not only on the three surfaces that take a drop: without it the
-         AddHandler drag handlers never fire outside them, so a drag over anything else keeps whatever the
-         platform last offered and reads as droppable. What a drag can actually do is decided in one place,
-         BuildPageView.Accepts, which the drop asks again. -->
-    <Grid Width="{Binding $parent[ScrollViewer].Bounds, Converter={x:Static views:BuildPageView.PageWidth}}"
-          RowDefinitions="*,112" RowSpacing="10" DragDrop.AllowDrop="True">
+  <!-- AllowDrop sits on the whole page, not only on the three surfaces that take a drop: without it the
+       AddHandler drag handlers never fire outside them, so a drag over anything else keeps whatever the
+       platform last offered and reads as droppable. What a drag can actually do is decided in one place,
+       BuildPageView.Accepts, which the drop asks again. -->
+  <Grid RowDefinitions="*,112" RowSpacing="10" DragDrop.AllowDrop="True">
+    <!-- Only the three columns scroll sideways. They keep a minimum width, and in a window narrower than
+         that they scroll under their own bar. The build strip below is outside the scroll: it is always
+         as wide as the window gives the page, so Build, the result buttons and the problem counts stay
+         in view at every window width. -->
+    <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                  AllowAutoHide="False">
 
-      <Grid Grid.Row="0" ColumnDefinitions="250,*,300" ColumnSpacing="10">
+      <Grid Width="{Binding $parent[ScrollViewer].Bounds, Converter={x:Static views:BuildPageView.PageWidth}}"
+            ColumnDefinitions="250,*,300" ColumnSpacing="10">
 
         <!-- Edit library: every authored edit and every placement, read directly from Outline(). -->
         <Border Grid.Column="0" Classes="buildPanel">
@@ -546,6 +550,7 @@
           </StackPanel>
         </ScrollViewer>
       </Grid>
+    </ScrollViewer>
 
       <!-- The build strip: fixed actions, status and verdict rows, with diagnostics in an overlay flyout. -->
       <Border Grid.Row="1" Height="112" BorderBrush="{StaticResource HudBorderBrush}"
@@ -558,6 +563,38 @@
               <Button Classes="primary" Content="{x:Static t:Strings.BuildButton}" Command="{Binding BuildCommand}"
                       IsEnabled="{Binding CanBuild}" ToolTip.ShowOnDisabled="True"
                       ToolTip.Tip="{Binding BuildButtonTip}" />
+              <Button Content="{x:Static t:Strings.BuildCompatibilityButton}" Command="{Binding BuildCompatibilityCommand}"
+                      IsEnabled="{Binding CanBuildCompatibility}" ToolTip.ShowOnDisabled="True"
+                      ToolTip.Tip="{Binding CompatibilityButtonTip}" />
+              <!-- The two build buttons' tooltips say what this mod's build needs. This says what GPU
+                   skinning is and what provides it, whatever the open mod holds. It is a mark and not
+                   words because the action cluster never trims: at the window's minimum width with every
+                   button showing, the row has room for the mark only, sat closer to the build buttons than
+                   the buttons sit to each other. The mark is the one the Edit page's map cards draw. -->
+              <Button Classes="flat" VerticalAlignment="Center" Margin="-3,0,0,0"
+                      ToolTip.Tip="{x:Static t:Strings.BuildAboutGpuSkinning}"
+                      AutomationProperties.Name="{x:Static t:Strings.BuildAboutGpuSkinning}">
+                <Border Width="14" Height="14" CornerRadius="7"
+                        Background="{StaticResource HudSubtextBrush}">
+                  <StackPanel Spacing="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Ellipse Width="2" Height="2" Fill="{StaticResource HudPanelAltBrush}" />
+                    <Rectangle Width="2" Height="5" Fill="{StaticResource HudPanelAltBrush}" />
+                  </StackPanel>
+                </Border>
+                <Button.Flyout>
+                  <Flyout Placement="TopEdgeAlignedLeft">
+                    <StackPanel Spacing="8" Width="400">
+                      <TextBlock Text="{x:Static t:Strings.BuildAboutGpuSkinningTitle}" FontWeight="SemiBold" />
+                      <TextBlock Text="{x:Static t:Strings.BuildAboutGpuSkinningWhat}" TextWrapping="Wrap"
+                                 FontSize="12" />
+                      <TextBlock Text="{x:Static t:Strings.BuildAboutGpuSkinningBuild}" TextWrapping="Wrap"
+                                 FontSize="12" />
+                      <TextBlock Text="{x:Static t:Strings.BuildAboutGpuSkinningCompatibility}"
+                                 TextWrapping="Wrap" FontSize="12" />
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
               <Button Content="{x:Static t:Strings.InstallButton}" Command="{Binding InstallCommand}" IsEnabled="{Binding CanInstall}"
                       IsVisible="{Binding !LoaderNeedsAttention}" ToolTip.ShowOnDisabled="True"
                       ToolTip.Tip="{Binding InstallButtonTip}" />
@@ -568,11 +605,16 @@
               <Button Content="{x:Static t:Strings.BuildOpenInstalled}" Command="{Binding OpenInstalledCommand}"
                       IsVisible="{Binding HasLastInstall}" ToolTip.Tip="{Binding InstalledFolderTip}" />
             </StackPanel>
+            <!-- The action cluster is measured first and never trims; at the window's minimum width with every
+                 button showing, the stale-build line is what gives up room, trimmed with its full text on
+                 hover. -->
             <Grid Grid.Column="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6"
                   IsVisible="{Binding HasLastBuild}" VerticalAlignment="Center">
               <TextBlock Grid.Column="0" Text="{Binding BuildAgainLine}" FontSize="11"
                          VerticalAlignment="Center" Foreground="{StaticResource HudAmberBrush}"
-                         IsVisible="{Binding BuildResultStale}" HorizontalAlignment="Right" />
+                         IsVisible="{Binding BuildResultStale}" HorizontalAlignment="Right"
+                         TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                         ToolTip.Tip="{Binding BuildAgainLine}" />
               <Button Grid.Column="1" Content="{x:Static t:Strings.BuildOpenFolder}" Command="{Binding OpenFolderCommand}"
                       ToolTip.Tip="{Binding FolderTip}" />
               <Button Grid.Column="2" Content="{x:Static t:Strings.BuildOpenZip}" Command="{Binding OpenZipCommand}"
@@ -628,7 +670,7 @@
               </Panel>
 
               <Button Grid.Column="1" Classes="flat diagnosticCounts"
-                      Classes.blocked="{Binding HasBlocked}"
+                      Classes.blocked="{Binding HasBlockingDiagnostics}"
                       Classes.warning="{Binding HasWarningDiagnosticsOnly}"
                       IsVisible="{Binding HasDiagnostics}" Padding="5,2" FontSize="11"
                       VerticalAlignment="Center"
@@ -653,9 +695,12 @@
                     <ScrollViewer MaxHeight="{Binding $parent[Window].Bounds, Converter={x:Static views:BuildPageView.FlyoutMaxHeight}}"
                                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                       <StackPanel Spacing="8">
-                        <StackPanel IsVisible="{Binding HasBlocked}" Spacing="2">
+                        <StackPanel IsVisible="{Binding HasBlockingDiagnostics}" Spacing="2">
                           <TextBlock Text="{Binding BlockedSectionHeader}" FontWeight="SemiBold"
                                      Foreground="{StaticResource HudErrorBrush}" />
+                          <!-- why the last build stopped, in full: the footer's own line is one trimmed row -->
+                          <TextBlock Text="{Binding StoppedLine}" IsVisible="{Binding HasStopped}"
+                                     TextWrapping="Wrap" FontSize="11" Margin="0,3" />
                           <ItemsControl ItemsSource="{Binding BlockedRows}"
                                         ItemTemplate="{StaticResource DiagnosticIssueTemplate}" />
                         </StackPanel>
@@ -684,6 +729,5 @@
           </Border>
         </Grid>
       </Border>
-    </Grid>
-  </ScrollViewer>
+  </Grid>
 </UserControl>

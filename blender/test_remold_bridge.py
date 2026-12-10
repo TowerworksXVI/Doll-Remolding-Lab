@@ -124,6 +124,140 @@ class TextureTransportCarrierTests(unittest.TestCase):
             self.assertEqual(rb._gf2_read_texture_transport(path), [])
 
 
+def _sent_root(primitive_materials, materials=("first", "second", "third"), node="part"):
+    """A glb document as the exporter leaves it: one node on one mesh, a primitive per entry of
+    `primitive_materials` (an index into `materials`, or None for a primitive with no material)."""
+    return {
+        "asset": {"version": "2.0"},
+        "nodes": [{"name": "Armature"}, {"name": node, "mesh": 0}],
+        "materials": [{"name": name} for name in materials],
+        "meshes": [{"name": "part", "primitives": [
+            {"attributes": {"POSITION": 0}, **({} if material is None else {"material": material})}
+            for material in primitive_materials]}],
+    }
+
+
+def _named(root):
+    return [(primitive.get("extras") or {}).get(rb.SUBMESH_EXTRA)
+            for primitive in root["meshes"][0]["primitives"]]
+
+
+class SentSlotTests(unittest.TestCase):
+    """A primitive names the material slot its faces came from, so a slot with no faces, which the
+    exporter leaves out, does not move the slots after it."""
+
+    def test_every_slot_in_use_names_itself(self):
+        root = _sent_root([0, 1, 2])
+        unmatched = rb.gf2_name_sent_slots(root, {"part": [(0, "first"), (1, "second"), (2, "third")]})
+        self.assertEqual(unmatched, [])
+        self.assertEqual(_named(root), [0, 1, 2])
+
+    def test_a_slot_with_no_faces_leaves_the_later_slots_their_numbers(self):
+        root = _sent_root([1, 2])
+        unmatched = rb.gf2_name_sent_slots(root, {"part": [(1, "second"), (2, "third")]})
+        self.assertEqual(unmatched, [])
+        self.assertEqual(_named(root), [1, 2])
+
+    def test_primitives_written_in_another_order_are_paired_by_material(self):
+        root = _sent_root([2, 0])
+        unmatched = rb.gf2_name_sent_slots(root, {"part": [(0, "first"), (2, "third")]})
+        self.assertEqual(unmatched, [])
+        self.assertEqual(_named(root), [2, 0])
+
+    def test_one_primitive_for_two_slots_sharing_a_material_takes_the_first(self):
+        root = _sent_root([0, 1], materials=("shared", "other"))
+        unmatched = rb.gf2_name_sent_slots(root, {"part": [(0, "shared"), (1, "other"), (2, "shared")]})
+        self.assertEqual(unmatched, [])
+        self.assertEqual(_named(root), [0, 1])
+
+    def test_a_slot_with_no_material_pairs_with_a_primitive_that_has_none(self):
+        root = _sent_root([0, None])
+        unmatched = rb.gf2_name_sent_slots(root, {"part": [(0, "first"), (2, None)]})
+        self.assertEqual(unmatched, [])
+        self.assertEqual(_named(root), [0, 2])
+
+    def test_an_existing_extras_object_keeps_its_other_members(self):
+        root = _sent_root([1])
+        root["meshes"][0]["primitives"][0]["extras"] = {"kept": True}
+        rb.gf2_name_sent_slots(root, {"part": [(1, "second")]})
+        self.assertEqual(root["meshes"][0]["primitives"][0]["extras"], {"kept": True, rb.SUBMESH_EXTRA: 1})
+
+    def test_primitives_that_cannot_be_paired_are_reported_and_left_unnamed(self):
+        for primitives, used in (
+                ([0, 1], [(0, "first")]),                       # more primitives than slots in use
+                ([0], [(0, "first"), (1, "second")]),           # fewer
+                ([0, 1], [(0, "first"), (2, "third")]),         # a material no slot in use holds
+        ):
+            root = _sent_root(primitives)
+            self.assertEqual(rb.gf2_name_sent_slots(root, {"part": used}), ["part"], (primitives, used))
+            self.assertEqual(_named(root), [None] * len(primitives))
+
+    def test_an_object_the_file_does_not_hold_is_reported(self):
+        root = _sent_root([0])
+        self.assertEqual(rb.gf2_name_sent_slots(root, {"part": [(0, "first")], "gone": [(0, "first")]}),
+                         ["gone"])
+
+    def test_an_object_with_no_faces_is_not_looked_for(self):
+        root = _sent_root([0])
+        self.assertEqual(rb.gf2_name_sent_slots(root, {"part": [(0, "first")], "emptied": []}), [])
+
+    def test_the_send_refuses_a_mesh_it_cannot_pair(self):
+        root = _sent_root([0, 1])
+        with self.assertRaises(RuntimeError) as refused:
+            rb._gf2_require_named_slots(root, {"part": [(0, "first")]})
+        self.assertIn("'part'", str(refused.exception))
+        self.assertIn("Report the export failure.", str(refused.exception))
+
+    def test_the_image_less_finish_writes_the_names_into_the_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "sent.glb")
+            rb._gf2_glb_write(path, _sent_root([1, 2]), b"")
+            rb._gf2_strip_empty_gltf_arrays(path, {"part": [(1, "second"), (2, "third")]})
+            root, _ = rb._gf2_glb_read(path)
+            self.assertEqual(_named(root), [1, 2])
+            self.assertEqual(rb.gf2_slot_positions(root), {"part": [1, 2]})
+
+    def test_the_texture_finish_writes_the_names_in_the_same_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "sent.glb")
+            root = _sent_root([1, 2])
+            root["buffers"] = [{"byteLength": 0}]
+            rb._gf2_glb_write(path, root, b"")
+            rb._gf2_append_texture_transport(path, [{
+                "owner": {"mesh": "part", "material": 1, "primitive": 1},
+                "property": "_BaseMap", "semantic": "baseColor", "png": b"bytes", "image_name": "Base",
+            }], sent_slots={"part": [(1, "second"), (2, "third")]})
+            root, _ = rb._gf2_glb_read(path)
+            self.assertEqual(_named(root), [1, 2])
+            self.assertEqual([row["property"] for row in rb._gf2_read_texture_transport(path)], ["_BaseMap"])
+
+
+class SlotPositionReadTests(unittest.TestCase):
+    """What an opened file says about its slots: only a mesh whose primitives all name one, each a
+    different one, is put in slot order."""
+
+    @staticmethod
+    def _root(*extras):
+        return {"meshes": [{"name": "part", "primitives": [
+            {"attributes": {}, **({} if extra is None else {"extras": extra})} for extra in extras]}]}
+
+    def test_named_primitives_are_listed_in_file_order(self):
+        root = self._root({rb.SUBMESH_EXTRA: 2}, {rb.SUBMESH_EXTRA: 0})
+        self.assertEqual(rb.gf2_slot_positions(root), {"part": [2, 0]})
+
+    def test_a_mesh_that_names_no_slot_is_not_listed(self):
+        self.assertEqual(rb.gf2_slot_positions(self._root(None, None)), {})
+        self.assertEqual(rb.gf2_slot_positions(self._root({"other": 1})), {})
+
+    def test_a_mesh_naming_only_some_or_repeating_one_is_not_listed(self):
+        self.assertEqual(rb.gf2_slot_positions(self._root({rb.SUBMESH_EXTRA: 1}, None)), {})
+        self.assertEqual(rb.gf2_slot_positions(self._root({rb.SUBMESH_EXTRA: 1}, {rb.SUBMESH_EXTRA: 1})), {})
+
+    def test_a_slot_that_is_not_a_whole_number_from_zero_is_not_a_slot(self):
+        for value in (-1, 1.0, "1", True, None):
+            self.assertEqual(rb.gf2_slot_positions(self._root({rb.SUBMESH_EXTRA: value})), {}, value)
+
+
 class LiveHandlerTests(unittest.TestCase):
     def test_the_handler_skips_while_the_weight_solve_runs(self):
         """The weight solve's throwaway duplicate fires depsgraph updates; the handler must not read
@@ -1043,12 +1177,13 @@ class TransformWarningTests(unittest.TestCase):
                                                    True))
 
 
-def _full_pass(cheap, shipping=("mesh",), unsolvable=(), session=None, off_skeleton=(), solved=None):
+def _full_pass(cheap, shipping=("mesh",), unsolvable=(), session=None, off_skeleton=(), solved=None,
+               off_own=()):
     """Run gf2_run_checks with the scene reads it makes stubbed out, so the composition of the full
     pass is testable without Blender: what the cheap pass returned, what ships, the session, the
-    off-skeleton walk and what the weight solve found are the only inputs it has. `solved` collects
-    the meshes the solve was handed."""
-    def _solve(meshes, arm, unskinned=()):
+    off-skeleton and own-bone walks and what the weight solve found are the only inputs it has. `solved`
+    collects the meshes the solve was handed."""
+    def _solve(meshes, arm, unskinned=(), own=None):
         if solved is not None:
             solved.extend(meshes)
         return list(unsolvable)
@@ -1056,6 +1191,7 @@ def _full_pass(cheap, shipping=("mesh",), unsolvable=(), session=None, off_skele
             mock.patch.object(rb, "gf2_shipping_meshes", lambda: list(shipping)), \
             mock.patch.object(rb, "load_session", lambda: session or {}), \
             mock.patch.object(rb, "gf2_off_skeleton_issues", lambda m, a, u=(): list(off_skeleton)), \
+            mock.patch.object(rb, "gf2_off_own_issues", lambda s, m, a, u=(): list(off_own)), \
             mock.patch.object(rb, "_unsolvable_weights_by_object", _solve):
         return rb.gf2_run_checks(["mesh"], None)
 
@@ -1093,7 +1229,7 @@ class FullPassTests(unittest.TestCase):
         empty-scope blocker the cheap pass raised is the whole answer."""
         calls = []
 
-        def _solve(meshes, arm, unskinned=()):
+        def _solve(meshes, arm, unskinned=(), own=None):
             calls.append(meshes)
             return [("body1", 3)]
 
@@ -1112,6 +1248,13 @@ class FullPassTests(unittest.TestCase):
         self.assertEqual(got, [("HARD", "stray"), ("HARD", "off skeleton"), ("HARD", got[2][1]),
                                ("SOFT", "scale")])
         self.assertIn("'cloth1'", got[2][1])
+
+    def test_an_own_bone_blocker_joins_the_leading_hards_after_the_off_skeleton_one(self):
+        got = _full_pass([("HARD", "stray"), ("SOFT", "scale")],
+                         shipping=(types.SimpleNamespace(name="body1"), types.SimpleNamespace(name="cloth1")),
+                         off_skeleton=[("body1", "off skeleton")], off_own=[("cloth1", "off own")])
+        self.assertEqual(got, [("HARD", "stray"), ("HARD", "off skeleton"), ("HARD", "off own"),
+                               ("SOFT", "scale")])
 
     def test_a_mesh_blocked_for_off_skeleton_weight_is_not_counted_as_unweighted(self):
         """Its vertices carry weight, so the unweighted blocker would misname the fix."""
@@ -1176,6 +1319,59 @@ class OffSkeletonTests(unittest.TestCase):
         line = rb.gf2_binding_line("Pasted", [])
         self.assertIn("'Pasted' is not deformed by the armature in Mod/Armature, so Send would lose its "
                       "weights", line)
+
+
+class OwnBoneTests(unittest.TestCase):
+    """A part's replacement may weight only the part's own bones, and the session says which those are.
+    A send weighting any other bone — another part's on a shared armature, or an ancestor that holds the
+    part's own — is blocked, naming the part, the bones and the vertices on each."""
+
+    SESSION = {"part": None, "parts": [
+        {"name": "c_VesnaSSR0101_slg_body1_lod0", "label": "body1", "ownBones": ["11112222", "3333AAAA"]},
+        {"name": "c_VesnaSSR0101_slg_cloth1_lod0", "label": "cloth1"},
+        {"name": "c_VesnaSSR0101_slg_hair1_lod0", "label": "hair1", "ownBones": []},
+    ]}
+
+    def test_the_session_names_each_parts_own_bones_in_lower_case(self):
+        own = rb.gf2_own_bones(self.SESSION)
+        self.assertEqual(own, {"c_VesnaSSR0101_slg_body1_lod0": {"11112222", "3333aaaa"},
+                               "c_VesnaSSR0101_slg_hair1_lod0": set()})
+        self.assertEqual(rb.gf2_own_bones({}), {})
+        self.assertEqual(rb.gf2_own_bones(None), {})
+        self.assertEqual(rb.gf2_own_bones({"parts": [{"name": "x", "ownBones": "11112222"}]}), {})
+
+    def test_only_weighted_bones_outside_the_own_set_are_named_and_counted(self):
+        weighted = {
+            "Hip_M_11112222": 40,            # its own: fine
+            "Neck_M_3333AAAA.001": 2,        # its own, behind Blender's duplicate suffix: fine
+            "Hand_R_44445555": 3,            # another part's bone
+            "Bip001 Pelvis_66667777": 1,     # an ancestor the part does not own
+            "Spine_88889999": 0,             # nothing weighted on it
+            "Mask": 12,                      # no bone the app knows: the off-skeleton check's to name
+        }
+        self.assertEqual(rb.gf2_off_own_bones({"11112222", "3333aaaa"}, weighted),
+                         [("Bip001 Pelvis_66667777", 1), ("Hand_R_44445555", 3)])
+        self.assertEqual(rb.gf2_off_own_bones({"11112222", "3333aaaa"}, {"Hip_M_11112222": 9}), [])
+
+    def test_the_block_names_the_part_each_bone_with_its_vertices_and_the_fix(self):
+        line = rb.gf2_off_own_line("body1", [("Bip001 Pelvis_66667777", 1), ("Hand_R_44445555", 3)])
+        self.assertEqual(line, "'body1' is weighted to bones the part does not have: "
+                               "'Bip001 Pelvis_66667777' (1 vertex), 'Hand_R_44445555' (3 vertices). "
+                               "Weight-paint those vertices to the part's own bones.")
+        self.assertNotIn("n't", line)
+
+    def test_the_block_reads_as_chinese(self):
+        rb._LANGUAGE["tag"] = rb.SIMPLIFIED_CHINESE
+        try:
+            self.assertEqual(rb.gf2_off_own_line("body1", [("Hand_R_44445555", 3), ("Neck_99990000", 1)]),
+                             "“body1”的权重位于该部件没有的骨骼上：“Hand_R_44445555”（3个顶点）、"
+                             "“Neck_99990000”（1个顶点）。将这些顶点的权重绘制到该部件自己的骨骼上。")
+        finally:
+            rb._LANGUAGE["tag"] = rb.ENGLISH
+
+    def test_a_session_declaring_no_own_bones_checks_nothing_and_reads_no_scene(self):
+        self.assertEqual(rb.gf2_off_own_issues({"parts": [{"name": "body1"}]}, ["mesh"], object()), [])
+        self.assertEqual(rb.gf2_off_own_issues(self.SESSION, ["mesh"], None), [])
 
 
 class _AlphaSocket:

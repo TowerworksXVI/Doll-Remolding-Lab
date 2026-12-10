@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 using AssetsTools.NET;
@@ -31,9 +32,8 @@ public static class StreamDump
 
     /// <summary>Why a mesh's geometry is not offered for Replace. The kinds are separate answers because
     /// they are separate facts about the mesh, and a caller phrasing them for the modder says different
-    /// things about each. The first two are the halves of the recoverable-skin rule
-    /// (<see cref="UnrecoverableSkin"/>); <see cref="SpringRig"/> is the gate's own rule, asked of the
-    /// bone set rather than the skin stream.</summary>
+    /// things about each. They are the halves of the recoverable-skin rule
+    /// (<see cref="UnrecoverableSkin"/>).</summary>
     public enum SkinRefusal
     {
         /// <summary>The mesh carries blend shapes, so its posed vertices aren't pure LBS.</summary>
@@ -42,11 +42,6 @@ public static class StreamDump
         /// <summary>The skin stream carries no per-vertex influences recovery can read: it is absent, or it
         /// is spelled in a shape no lossless widening brings to float4 weights + uint4 indices.</summary>
         SkinLayout,
-
-        /// <summary>The mesh is skinned to a runtime spring chain
-        /// (<see cref="Skeleton.BoneTable.HasSpringChain"/>): the game simulates those bones on its own,
-        /// so replacement geometry is withheld while retexture and hide stay open.</summary>
-        SpringRig,
     }
 
     /// <summary>Why this mesh can't feed palette recovery, or null when it can, plus the blend-shape count on
@@ -57,11 +52,24 @@ public static class StreamDump
     /// rule — every phrasing of it derives from here.</summary>
     public static (SkinRefusal Kind, int BlendShapes)? UnrecoverableSkin(AssetTypeValueField meshField)
     {
-        var shapesField = meshField["m_Shapes"];
-        int shapes = shapesField.IsDummy ? 0 : shapesField["shapes"]["Array"].Children.Count;
+        int shapes = BlendShapeCount(meshField);
         if (shapes > 0) return (SkinRefusal.BlendShapes, shapes);
         return Mesh.SkinLayout.Recoverable(meshField) ? null : (SkinRefusal.SkinLayout, 0);
     }
+
+    /// <summary>How many blend shapes the mesh declares. The game drives a face's expressions with
+    /// them.</summary>
+    internal static int BlendShapeCount(AssetTypeValueField meshField)
+    {
+        var shapesField = meshField["m_Shapes"];
+        return shapesField.IsDummy ? 0 : shapesField["shapes"]["Array"].Children.Count;
+    }
+
+    /// <summary>Whether the mesh's skin is one the game's skinning pass reads and this app reads: a skin
+    /// stream <see cref="Mesh.SkinLayout"/> takes, storing one, two or four influences per vertex. Blend
+    /// shapes play no part in it.</summary>
+    static bool PassReadsSkin(AssetTypeValueField meshField) =>
+        Mesh.SkinLayout.Recoverable(meshField) && StoredInfluences(meshField) is 1 or 2 or 4;
 
     /// <summary>How a replacement of a mesh's geometry reaches the screen.</summary>
     public enum ReplaceRoute
@@ -73,21 +81,103 @@ public static class StreamDump
         /// <summary>A direct geometry swap: the draw carries no per-vertex posing to reproduce, so the
         /// compiled donor streams stand in for the vanilla ones and nothing is recovered.</summary>
         Rigid,
+
+        /// <summary>The game skins the replacement: at each pass that skins the part, the donor is drawn
+        /// a second time through the game's own bone matrices into a buffer of the mod's own, and the part's
+        /// draws read that buffer (<see cref="SkinnedCompile"/>).</summary>
+        Skinned,
     }
 
-    /// <summary>The route a Replace on this mesh takes, or null when its geometry can't be replaced at all.
-    /// A mesh that can feed palette recovery is <see cref="ReplaceRoute.Pooled"/> — whatever width its skin
-    /// is stored at, its draws are posed by exactly what the stream carries. Of the ones that can't, a mesh
-    /// storing NO influences is <see cref="ReplaceRoute.Rigid"/>: nothing per vertex to reproduce. Blend
-    /// shapes are refused, since their morphs are posing no geometry swap reproduces; so is a skin spelled
-    /// in a shape recovery can't read, which IS posed per vertex and needs exactly the recovery its stream
-    /// can't feed. THE one home for the routing rule.</summary>
-    public static ReplaceRoute? Route(AssetTypeValueField meshField) =>
-        UnrecoverableSkin(meshField) switch
+    /// <summary>The route a Replace on this mesh takes in <paramref name="mode"/>, or null when that mode
+    /// can't replace its geometry at all. THE one home for the routing rule.
+    ///
+    /// <para>In <see cref="BuildMode.GpuSkinning"/> a mesh storing one, two or four influences per vertex in
+    /// a skin stream this app reads is <see cref="ReplaceRoute.Skinned"/>: the game's own skinning pass reads
+    /// exactly that width. That holds with blend shapes too: the replacement is skinned from its bind pose,
+    /// so it shows none of the game's expressions (<see cref="LosesExpressions"/>). A mesh storing NO
+    /// influences is <see cref="ReplaceRoute.Rigid"/>: nothing per vertex to reproduce, unless it carries
+    /// blend shapes, which no route of this mode poses. A skin spelled in a shape this app can't read, or
+    /// stored three wide, is refused.</para>
+    ///
+    /// <para>In <see cref="BuildMode.Compatibility"/> a mesh that can feed palette recovery is
+    /// <see cref="ReplaceRoute.Pooled"/>, whatever width its skin is stored at, since its draws are posed by
+    /// exactly what the stream carries; a mesh storing no influences is <see cref="ReplaceRoute.Rigid"/>.
+    /// Blend shapes are refused, and so is a skin spelled in a shape recovery can't read, which IS posed per
+    /// vertex and needs exactly the recovery its stream can't feed. A mesh
+    /// <see cref="CompatibilityRefusalOf"/> refuses takes no route in this mode.</para></summary>
+    public static ReplaceRoute? Route(AssetTypeValueField meshField, BuildMode mode) => mode switch
+    {
+        BuildMode.Compatibility => CompatibilityRefusalOf(meshField) is not null ? null
+            : UnrecoverableSkin(meshField) switch
+            {
+                null => ReplaceRoute.Pooled,
+                (SkinRefusal.BlendShapes, _) => null,
+                _ => StoredInfluences(meshField) == 0 ? ReplaceRoute.Rigid : null,
+            },
+        _ => PassReadsSkin(meshField) ? ReplaceRoute.Skinned
+            : StoredInfluences(meshField) == 0 && BlendShapeCount(meshField) == 0 ? ReplaceRoute.Rigid
+            : null,
+    };
+
+    /// <summary>Why compatibility mode cannot build a Replace on a mesh that <see cref="BuildMode.GpuSkinning"/>
+    /// builds. Each kind is its own answer because the modder reads a different reason for each.</summary>
+    public enum CompatibilityRefusal
+    {
+        /// <summary>The mesh is skinned to a runtime spring chain (<see cref="Skeleton.BoneTable.HasSpringChain"/>):
+        /// the game simulates those bones on its own, and the recovery compatibility mode poses a
+        /// replacement with does not author against that simulation.</summary>
+        SpringChain,
+
+        /// <summary>The mesh carries blend shapes, which the game drives a face's expressions with: the
+        /// recovery compatibility mode poses a replacement with reads posed vertices as pure bone skinning,
+        /// and a blend shape's morph is not.</summary>
+        BlendShapes,
+    }
+
+    /// <summary>Why compatibility mode cannot build a Replace on this mesh, or null when nothing about the
+    /// mesh stops it there. Read off the mesh alone, so the answer is known before any build. A mesh no
+    /// mode can replace (<see cref="ReplaceRefusal"/>) is not offered for Replace at all; this answer is
+    /// only read beside that one, and names blend shapes only on a mesh GPU-skinning mode builds.</summary>
+    public static CompatibilityRefusal? CompatibilityRefusalOf(AssetTypeValueField meshField) =>
+        Skeleton.BoneTable.HasSpringChain(BoneNameHashes(meshField)) ? CompatibilityRefusal.SpringChain
+        : LosesExpressions(meshField) ? CompatibilityRefusal.BlendShapes
+        : null;
+
+    /// <summary>Whether a Replace on this mesh, built in <see cref="BuildMode.GpuSkinning"/>, leaves the game's
+    /// expressions off the replacement: the mesh carries blend shapes and the game's skinning pass skins
+    /// the replacement from its bind pose. Bone-driven movement, such as the gaze, still shows.</summary>
+    public static bool LosesExpressions(AssetTypeValueField meshField) =>
+        BlendShapeCount(meshField) > 0 && PassReadsSkin(meshField);
+
+    /// <summary>The mesh's own bone table, as bone-path hashes in the order its skin indexes them.</summary>
+    internal static IEnumerable<uint> BoneNameHashes(AssetTypeValueField meshField) =>
+        meshField["m_BoneNameHashes"]["Array"].Children.Select(c => c.AsUInt);
+
+    /// <summary>Whether a Replace on this mesh is one the game skins in <see cref="BuildMode.GpuSkinning"/>,
+    /// the one kind of Replace whose build differs between the two modes.</summary>
+    public static bool GameSkins(AssetTypeValueField meshField) =>
+        Route(meshField, BuildMode.GpuSkinning) == ReplaceRoute.Skinned;
+
+    /// <summary>Why <see cref="Route"/> answers no route for this mesh in GPU-skinning mode, or null when it
+    /// answers one: which parts are offered for Replace at all. A mesh with blend shapes and no skin
+    /// weights is refused for its blend shapes; any other refusal is about the skin, a shape or a width no
+    /// route reads. Every surface that refuses a Replace asks this, so none refuses what <see cref="Route"/>
+    /// takes or offers what it refuses.</summary>
+    public static (SkinRefusal Kind, int BlendShapes)? ReplaceRefusal(AssetTypeValueField meshField) =>
+        Route(meshField, BuildMode.GpuSkinning) is not null ? null
+            : BlendShapeCount(meshField) is > 0 and var shapes && StoredInfluences(meshField) == 0
+                ? (SkinRefusal.BlendShapes, shapes)
+                : (SkinRefusal.SkinLayout, 0);
+
+    /// <summary><see cref="ReplaceRefusal"/> as a reason a modder reads, or null when the mesh takes a
+    /// route.</summary>
+    public static SkinWhy? ReplaceRefusalWhy(AssetTypeValueField meshField) =>
+        ReplaceRefusal(meshField) switch
         {
-            null => ReplaceRoute.Pooled,
-            (SkinRefusal.BlendShapes, _) => null,
-            _ => StoredInfluences(meshField) == 0 ? ReplaceRoute.Rigid : null,
+            (SkinRefusal.BlendShapes, var n) => new SkinWhy(SkinReason.BlendShapes, n),
+            (_, _) => new SkinWhy(StoredInfluences(meshField) == 0
+                ? SkinReason.NoWeights : SkinReason.UnreadableLayout),
+            null => null,
         };
 
     /// <summary>The mesh's stored per-vertex influence count: BlendWeight's stored dimension, or

@@ -242,6 +242,14 @@ public static partial class ModImport
             info.PersistToggleKey = PersistsToggleKey();
             if (_mod.PreviewFile is { } preview) info.Preview = CopyPreview(preview);
             _project.AuthoredAgainst = new AuthoredAgainst { CatalogVersion = _payload.GameCatalog };
+            if (_payload.GameModels is { Count: > 0 } gameModels)
+                _project.GameModels = gameModels.Select(AuthoredEditSession.Clone).ToList();
+            if (_payload.SingleImages is { Count: > 0 } singleImages)
+                _project.SingleImages = singleImages.Select(AuthoredEditSession.Clone).ToList();
+            if (_payload.Scenes is { Count: > 0 } scenes)
+                _project.Scenes = scenes.Select(AuthoredEditSession.Clone).ToList();
+            if (_payload.SingleMeshes is { Count: > 0 } meshes)
+                _project.SingleMeshes = meshes.Select(AuthoredEditSession.Clone).ToList();
             _project.WorkspaceIndex = new AuthoredWorkspaceIndex
             {
                 Selection = _payload.Subjects
@@ -396,6 +404,8 @@ public static partial class ModImport
             var textures = TextureRows(rows);
             foreach (var binding in rows.Intent?.Bindings ?? Array.Empty<RepairData.IntentBindingRecord>())
             {
+                if (ShipsNoFiles(rows) && binding.RequestedProjectAssetId is { } unshipped
+                    && NeedsShippedFile(unshipped)) continue;
                 var slot = RegisterSlot(binding, rows.Part);
                 if (binding.RequestedSourceSlot is { } requested)
                 {
@@ -485,6 +495,21 @@ public static partial class ModImport
         private static bool NamesContentEdit(RepairData.ChangeRecord change) =>
             string.Equals(change.Verb, EditVerbs.Hide, StringComparison.Ordinal)
             && string.Equals(change.Intent?.Disposition, "edit", StringComparison.Ordinal);
+
+        /// <summary>Whether this edit's only record is a hide a 0.4 build wrote under its name. Such an edit
+        /// shipped no file at all: a hide covered it in every position it is placed in. Its intent still
+        /// names the pictures, ramps and meshes it was authored with, and those bindings are left out of the
+        /// rebuilt edit, which is what the mod shows. The record files no key position under such an edit, so
+        /// it is placed in Always, where it binds nothing and changes nothing on screen.</summary>
+        private static bool ShipsNoFiles(EditRows rows) =>
+            rows.Borrowed.Count > 0 && rows.Changes.Count == 0 && rows.Ramps.Count == 0;
+
+        /// <summary>Whether the asset's bytes come from a file the mod ships, rather than from the record
+        /// itself.</summary>
+        private bool NeedsShippedFile(string assetId) =>
+            _assets.TryGetValue(assetId, out var record)
+            && FromRecordName<ProjectAssetKind>(record.Kind, "asset kind") is ProjectAssetKind.Picture
+                or ProjectAssetKind.Ramp or ProjectAssetKind.Geometry;
 
         /// <summary>Every key group a record on <paramref name="part"/> carries.</summary>
         private IEnumerable<RepairData.KeyGroupRecord> PartGroups(TargetPart part)
@@ -900,10 +925,11 @@ public static partial class ModImport
                 Domain = domain,
                 // a semantic belongs to a shading value and to nothing else
                 Semantic = input == TargetInputKind.MaterialValue ? binding.Semantic : null,
-                Renderer = binding.Target.Renderer,
+                Renderer = binding.Target.Renderer ?? new GameAssetRef(),
                 Mesh = binding.Target.Mesh,
                 // an edit's own output has no installed material to address
                 Material = domain == TargetSlotDomain.Game ? binding.Target.Material : null,
+                Image = input == TargetInputKind.Image ? binding.Target.Image : null,
             };
             _slots.Add(slot.Id, slot);
             _project.TargetSlots.Add(slot);
@@ -958,6 +984,7 @@ public static partial class ModImport
                 ProjectAssetKind.StructuredValue => WriteValue(asset),
                 _ => throw new InvalidDataException($"asset '{id}' has no kind this app reconstructs"),
             };
+            if (kind == ProjectAssetKind.Picture) asset.ContentSha256 = PictureContent.Of(Resolve(asset.File));
             if (kind == ProjectAssetKind.Geometry) _geometry.Add((rows.EditId, assetId), asset);
             else _written.Add(assetId, asset);
             _byId.Add(id, asset);
@@ -1293,6 +1320,9 @@ public static partial class ModImport
         private static string? ShippedMap(EditRows rows, RepairData.IntentBindingRecord binding,
             IReadOnlyDictionary<int, RepairData.SubmeshRecord> textures)
         {
+            // a part with no mesh: its change names the picture its one image became
+            if (string.Equals(binding.Input, "image", StringComparison.Ordinal))
+                return rows.Changes.FirstOrDefault(change => change.Image is not null)?.Image?.File;
             if (binding.Target.SubmeshIndex is not { } submesh
                 || !textures.TryGetValue(submesh, out var row)) return null;
             return binding.Input switch

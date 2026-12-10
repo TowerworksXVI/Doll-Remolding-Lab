@@ -60,8 +60,8 @@ public class HiddenPartExportTests
         };
         var roster = new AssetExporter.SubjectRoster(new[]
         {
-            new AssetExporter.RosterPart(PropSlot, "prop1", PropLogical, 0, true, VisibilityOverride.None),
-            new AssetExporter.RosterPart(BodySlot, "body1", BodyLogical, 0, true, VisibilityOverride.None),
+            new AssetExporter.RosterPart(PropSlot, PropLogical, 0),
+            new AssetExporter.RosterPart(BodySlot, BodyLogical, 0),
         });
         AssetExporter.BuildRiggedGlbsCore(g.Root, vfs, new Outfit(0, "VesnaSSR01", OutfitKind.Base), "Vesna",
             spec, g.At(Path.Combine(folder, "textures")), null, run.Combined, null, roster, null,
@@ -262,7 +262,8 @@ public class HiddenPartExportTests
 
     /// <summary>An edit of a hidden part sent back before hidden parts opened centred, with one vertex riding
     /// a bone of the body. Opened now, its geometry and its own joint move by minus the centre, while the body's
-    /// bone stays where this session stands it, beside the body, not dragged along with the part.</summary>
+    /// bone — which the part's own armature does not carry — keeps its weight and stays where the edit stood
+    /// it, beside the body, not dragged along with the part.</summary>
     [Fact]
     public void A_legacy_edit_riding_a_body_bone_is_centred_and_leaves_the_body_bone_where_the_session_stands_it()
     {
@@ -299,10 +300,11 @@ public class HiddenPartExportTests
         var ownMoved = JointWorld(legacy, PropBone) * AxisConvention.Reflect(Matrix4x4.CreateTranslation(-Centre));
         Assert.True(BindReference.SameBind(ownMoved, JointWorld(prepared, PropBone)),
             $"the prop's own joint stands at {JointWorld(prepared, PropBone)}, not {ownMoved}");
-        Assert.True(BindReference.SameBind(JointWorld(hidden.PropGlb, BodyBones[0]),
-                JointWorld(prepared, BodyBones[0])),
-            $"the body's bone stands at {JointWorld(prepared, BodyBones[0])}, not where the session stands it, "
-            + $"{JointWorld(hidden.PropGlb, BodyBones[0])}");
+        Assert.DoesNotContain(SharpGLTF.Schema2.ModelRoot.Load(hidden.PropGlb).LogicalNodes,
+            n => n.Name == $"bone_{BodyBones[0]:x8}");
+        Assert.True(BindReference.SameBind(JointWorld(legacy, BodyBones[0]), JointWorld(prepared, BodyBones[0])),
+            $"the body's bone stands at {JointWorld(prepared, BodyBones[0])}, not where the edit stood it, "
+            + $"{JointWorld(legacy, BodyBones[0])}");
     }
 
     /// <summary>Every file the prepare step hands a Blender session says that hidden parts open centred in
@@ -421,8 +423,8 @@ public class HiddenPartExportTests
         var moved = JointWorld(shown.Combined, PropBone)
             * AxisConvention.Reflect(Matrix4x4.CreateTranslation(-Centre));
         Assert.True(BindReference.SameBind(moved, JointWorld(hidden.Combined, PropBone)));
-        // the body's own file offers the prop's bone standing where the centred prop shows it
-        Assert.True(BindReference.SameBind(JointWorld(hidden.PropGlb, PropBone),
-            JointWorld(hidden.BodyGlb, PropBone)));
+        // the body's own file carries none of the prop's bones
+        Assert.DoesNotContain(SharpGLTF.Schema2.ModelRoot.Load(hidden.BodyGlb).LogicalNodes,
+            n => n.Name == $"bone_{PropBone:x8}");
     }
 }

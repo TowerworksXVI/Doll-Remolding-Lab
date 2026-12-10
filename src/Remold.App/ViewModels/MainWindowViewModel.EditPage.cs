@@ -76,6 +76,8 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     {
         EditPage.Load(_projectDocument.Session);
         BuildPage.Load(_projectDocument.Session);
+        GameSearch.ModChanged();
+        OnPropertyChanged(nameof(GameSearchTabHeader));
     }
 
     /// <summary>Read every subject of the open mod into the shared model memo, off the UI thread, redrawing
@@ -101,6 +103,14 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                 { Character = edit.Target.Subject, Outfit = edit.Target.Outfit })
                 .DistinctBy(entry => (entry.Character.ToUpperInvariant(), entry.Outfit.ToUpperInvariant()))
                 .ToList();
+        // a game model or a single image of another game version is found again through that version's
+        // index first
+        if (install is not null)
+        {
+            await ResolveGameModelsAsync(install);
+            await ResolveSingleImagesAsync(install);
+            await ResolveScenesAndMeshesAsync(install);
+        }
         bool settledAny = false;
         foreach (var entry in selection.ToList())
         {
@@ -108,6 +118,8 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
             // not have the next subject's model filed under it.
             if (!ReferenceEquals(document, _projectDocument) || !ReferenceEquals(install, _vfs)) return;
             if (_subjectModels.TryGet(entry.Character, entry.Outfit) is not null) continue;
+            // a single image has no model to read: its one part is its image
+            if (EditSession.SingleImageOf(entry.Character, entry.Outfit) is not null) continue;
             SubjectModel? model;
             try
             {
@@ -128,10 +140,13 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
             // which is what "still being read" said on those subjects' cards until the read that never
             // comes was written down. The record describes the install, so a mod swapped mid-read does not
             // change it; only a re-read of the game does, and that clears it with the models.
-            catch
+            // A read the running game blocked says nothing about the install, so it is recorded apart: the
+            // next read of the subject after the game closes answers, without a rescan.
+            catch (Exception e)
             {
                 if (!ReferenceEquals(install, _vfs)) return;
-                NoteSubjectUnreadable(entry, replanBuild: false);
+                if (e is GameFileHeldException) NoteSubjectHeld(entry, replanBuild: false);
+                else NoteSubjectUnreadable(entry, replanBuild: false);
                 settledAny = true;
                 continue;
             }
@@ -218,6 +233,24 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
         SubjectModelWarmCompleted(replanBuild);
     }
 
+    /// <summary>The running game held a file one subject's read needed. Redrawn the same way, so the page
+    /// says so instead of waiting on a read that has ended.</summary>
+    private void NoteSubjectHeld(SelectionEntry entry, bool replanBuild = true)
+    {
+        _subjectModels.MarkHeld(entry.Character, entry.Outfit);
+        SubjectModelWarmCompleted(replanBuild);
+    }
+
+    /// <summary>Read one subject again where the running game blocked its last read. The page asks this on
+    /// arriving at one of the subject's rows, the retry the held sentence's "try again" names. False where
+    /// the last read was not blocked, so a settled answer is never read twice.</summary>
+    public bool RetryHeldSubjectRead(string subject, string outfit)
+    {
+        if (!_subjectModels.TakeHeld(subject, outfit)) return false;
+        _ = WarmSubjectModelsAsync();
+        return true;
+    }
+
     /// <summary>One subject model became readable. Both panes name parts from the same memo.</summary>
     internal void SubjectModelWarmCompleted(bool replanBuild = true) => _pageDispatch(() =>
     {
@@ -251,10 +284,12 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     /// tells the modder whether to wait or locate the game.</para></summary>
     private EditSubjectRead SubjectReadState(string subject, string outfit)
     {
+        if (SingleImageRead(subject, outfit) is { } image) return image;
         if (!IsScanning && _vfs is null && _subjectModelWarm is null)
             return EditSubjectRead.Unavailable;
         if (_subjectModels.TryGet(subject, outfit) is not null) return EditSubjectRead.Answered;
         if (IsScanning) return EditSubjectRead.Reading;   // a rescan re-reads every selected subject
+        if (_subjectModels.IsHeld(subject, outfit)) return EditSubjectRead.Held;
         if (_subjectModels.IsUnreadable(subject, outfit)) return EditSubjectRead.Unreadable;
         return _vfs is not null || _subjectModelWarm is not null
             ? EditSubjectRead.Reading : EditSubjectRead.Unavailable;
@@ -271,7 +306,8 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
         {
             EditSubjectRead.Unavailable => GameFilesGate.Unavailable,
             EditSubjectRead.Reading => GameFilesGate.SubjectReading,
-            EditSubjectRead.Unreadable => GameFilesGate.SubjectUnreadable,
+            EditSubjectRead.Unreadable => ItemProblem(subject, outfit) ?? GameFilesGate.SubjectUnreadable,
+            EditSubjectRead.Held => GameFilesGate.Held,
             _ => GameFilesGate.Unavailable,
         };
 
@@ -341,6 +377,8 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     public int? TextureUses(EditSlotRef slot)
     {
         var part = slot.Edit.Part;
+        // a single image is bound by no part of any item, so its one use is its own
+        if (slot.Input == TargetInputKind.Image) return GameMapFor(slot) is null ? null : 1;
         if (_subjectModels.TryGet(part.Subject, part.Outfit) is not { } model)
             return null;
         // A position the install has no map at: a slot the game no longer draws anything through after an
@@ -388,6 +426,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     /// itself; a chain would be a second hop, and a card is not the place to walk one.</para></summary>
     private SubjectMap? GameMapFor(EditSlotRef slot)
     {
+        if (slot.Input == TargetInputKind.Image) return SingleImageMap(slot.Edit.Part);
         if (slot.Domain == TargetSlotDomain.Game)
             return MapAt(slot.Edit.Part, slot.MaterialSlotIndex ?? 0, slot.Input, slot.ShaderProperty);
         return slot.Binding switch
@@ -451,7 +490,10 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     /// reason <see cref="PartToken"/> is one — the page asks for every selected subject on every redraw, and
     /// building a subject model costs seconds — so a subject nothing has read yet answers empty.</summary>
     public IReadOnlyList<TargetPart> SubjectParts(string subject, string outfit) =>
-        _subjectModels.TryGet(subject, outfit)?.Parts
+        // a single image is one part with no renderer: its image
+        EditSession.SingleImageOf(subject, outfit) is not null
+            ? new[] { new TargetPart { Subject = subject, Outfit = outfit, RendererSlot = "" } }
+        : _subjectModels.TryGet(subject, outfit)?.Parts
             .Select(part => new TargetPart
             {
                 Subject = subject, Outfit = outfit, RendererSlot = part.SlotName,
@@ -498,8 +540,6 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
             _editResolverInstall = null;
             _resolvedPartCache.Clear();
         }
-        // The wardrobe tables a Blender open classifies part presence against were read off THIS install too.
-        lock (_exportSchemesGate) _exportSchemes = null;
         // The page memoizes each part's resolved answer too, and those were read off THIS install.
         EditPage.ForgetInstallReads();
     }
@@ -539,8 +579,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
             {
                 var edited = EditPreviewService.RenderProjectMesh(projectGlb, samplers);
                 if (edited is not { } render) return null;
-                // The count and nothing else: rendering here would cache an untextured picture under
-                // the game-identity key the bare part's preview is served from.
+                // The count and nothing else: the game mesh's picture is not shown here.
                 int? original = _editPreviews.GameMeshVertexCount(recipe);
                 return new EditMeshPreview(EditPreviewService.DecodeMesh(render.Png), render.VertexCount,
                     original);
@@ -743,7 +782,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
         {
             if (own is not null) return EditPreviewService.DecodeProjectMap(own, rmo);
             if (map is null) return null;
-            string? thumb = _editPreviews.GameTextureThumb(map.BundleId, map.TextureName);
+            string? thumb = _editPreviews.GameTextureThumb(map.BundleId, map.TextureName, map.Ref);
             if (thumb is null) return null;
             // The thumbnail is scaled down, so its own pixel size is not the texture's. The extent comes off
             // the game texture's header, which is what the shipped pane's size line reads too.
@@ -771,7 +810,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
             var game = routes.Where(route => route.Own is null && route.Missing is null && route.Map is not null)
                 .ToArray();
             var thumbs = _editPreviews.GameTextureThumbs(game.Select(route =>
-                (route.Map!.BundleId, route.Map.TextureName)).ToArray());
+                (route.Map!.BundleId, route.Map.TextureName, route.Map.Ref)).ToArray());
 
             var work = routes.Where(route => route.Own is not null).Select(route => (route, thumb: (Core.Workbench.ThumbnailCache.TextureThumb?)null))
                 .Concat(game.Select((route, i) => (route, thumb: thumbs[i]))).ToArray();
@@ -900,8 +939,11 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     // An outfit the roster cannot answer for leaves the character's own name standing alone. Two subjects
     // that then read alike are told apart by the tree itself, which puts each one's stem back on its row
     // for exactly that case.
+    // An item from the game search has no character, so its own name is the whole label, found in this install
+    // or not.
     public string SubjectLabel(string subject, string outfit) =>
-        PickOutfit(subject, outfit) is { } model
+        EditSession.SearchItemName(subject, outfit) is { } name ? name
+        : PickOutfit(subject, outfit) is { } model
             ? _friendly.Subject(subject, model)
             : _friendly.Character(subject);
 
@@ -975,131 +1017,22 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
         });
     }
 
-    // ---- the candidacy roster a rigged open filters its bone tail against ----------------------------
+    // ---- the roster a rigged open reads part placement and hidden bones from ---------------------------
     //
-    // Without one, every open offers the WHOLE subject skeleton: bones a build is certain to refuse paint
-    // on, painted in Blender and thrown away on the way back. The filter itself lives in Core
-    // (AssetExporter.ValidTailBones, off Migoto.PoolDerive.PoolCandidates — the one candidacy seam); what
-    // the app owes it is the subject's rows.
+    // A part's armature carries its own bone table, every joint of it at the part's own bind, whatever the
+    // roster says. The roster says where each part sits in its rig, so a part the game starts hidden opens
+    // centred, and which bones only such parts weight. What the app owes it is the subject's rows.
 
-    /// <summary>The wardrobe scheme by outfit stem, for the whole forward view: every open of every subject
-    /// classifies part presence against the same tables, and reading them is a game-file read.
+    /// <summary>The subject's roster for a rigged export: one row per part of <paramref name="model"/> — not
+    /// only the ones this open writes a glb for — that resolves to a bundle, keyed by the representative slot
+    /// name, with the renderer and rest pose that place it in its rig. Catalog lookups only, so it costs an
+    /// open no game-file read.
     ///
-    /// <para>Read on the OPEN's own worker thread, never the UI one. Two opens racing the first ask both
-    /// build one <see cref="Lazy{T}"/> and one wins — a duplicated table read at worst, never two different
-    /// answers, since the tables are the same on both.</para>
-    ///
-    /// <para>A FAILED load is not "this outfit isn't modular", and it is the WORSE answer of the two: every
-    /// modular part classifies as an unknown variant, no sibling can vouch for another, and the coverage
-    /// pass that would have widened the tail returns nothing — so the offer collapses to the part's own
-    /// posed bones. Bones a build would have accepted paint on simply are not there, which is the direction
-    /// the design calls the bad one, and it happens with nothing said unless the open includes it in
-    /// <see cref="BlenderOpenNotices"/>.</para>
-    ///
-    /// <para>Which is why a MOMENTARY failure is retried and nothing else is — see
-    /// <see cref="RetryTableRead"/> for which is which. A settled failure is KEPT for the session rather
-    /// than re-reading four tables per open to be told the same thing again; an install change clears the
-    /// memo either way. The drop races the first ask the same way: a stale extra retry at worst.</para>
-    /// </summary>
-    private readonly object _exportSchemesGate = new();
-    private Lazy<SchemeTables>? _exportSchemes;
-    internal Func<string, Dictionary<string, IReadOnlyList<PartScheme.Slot>>> ExportSchemesByStem =
-        gameDir => SchemesByStem(gameDir);
-
-    /// <summary>One attempt at the wardrobe tables: the schemes by model stem, or null where the tables
-    /// would not read at all — which is NOT the same as an install with no modular outfits.
-    /// <see cref="Retry"/> says whether the next open should try again.</summary>
-    private readonly record struct SchemeTables(
-        Dictionary<string, IReadOnlyList<PartScheme.Slot>>? ByStem, bool Retry);
-
-    /// <summary>Every modular outfit's wardrobe slots by model stem, off the game's own tables. THROWS
-    /// whatever the read throws: the two callers differ in what a failure means to them — a build says so on
-    /// its status line and keeps its pools conservative for the whole build, an open drops its memo and
-    /// re-reads — so only the read itself is shared, and the tables are named in one place.</summary>
-    internal static Dictionary<string, IReadOnlyList<PartScheme.Slot>> SchemesByStem(string gameDir,
-        Action<string>? note = null)
-    {
-        var db = GameDatabase.FromGameDir(gameDir);
-        return PartScheme.Load(db, note).ByStem(db);
-    }
-
-    /// <summary>Whether a failed wardrobe-table read is worth the NEXT open's while, or is this install's
-    /// settled answer. A sharing violation is a lock — the game had the file open, and it will not always —
-    /// so that one is retried. A table that is not THERE, a folder that is not there, bytes that will not
-    /// parse: all of those answer the same way for as long as this install is loaded, and re-reading four
-    /// tables per open to be told so again costs every open and changes nothing. An install change clears
-    /// the memo regardless, so nothing is remembered across the only event that could alter the answer.
-    ///
-    /// <para>Not-found is an <see cref="IOException"/> by inheritance and a permanent fact by nature, which
-    /// is the one place "retry every I/O failure" gets it wrong.</para></summary>
-    internal static bool RetryTableRead(Exception failure) =>
-        failure is IOException and not (FileNotFoundException or DirectoryNotFoundException);
-
-    /// <summary>One outfit stem's wardrobe slots, through the session-wide memo, plus whether the tables
-    /// themselves would not read (which no null slot list distinguishes on its own).
-    ///
-    /// <para><paramref name="gameDir"/> is the install the CALLER is working against, passed rather than
-    /// read off the live property: an open holds one install for its whole run, and a rescan swapping the
-    /// field mid-open would classify presence against a different one.</para></summary>
-    internal (IReadOnlyList<PartScheme.Slot>? Slots, bool Unreadable) ExportScheme(string gameDir, string stem)
-    {
-        Lazy<SchemeTables> lazy;
-        lock (_exportSchemesGate)
-        {
-            lazy = _exportSchemes ??= new Lazy<SchemeTables>(() =>
-            {
-                try { return new SchemeTables(ExportSchemesByStem(gameDir), Retry: false); }
-                catch (Exception e) { return new SchemeTables(null, RetryTableRead(e)); }
-            }, LazyThreadSafetyMode.ExecutionAndPublication);
-        }
-        var tables = lazy.Value;
-        if (tables.Retry)
-        {
-            lock (_exportSchemesGate)
-                if (ReferenceEquals(_exportSchemes, lazy)) _exportSchemes = null;
-        }
-        if (tables.ByStem is null) return (null, true);
-        return (tables.ByStem.TryGetValue(stem, out var slots) ? slots : null, false);
-    }
-
-    /// <summary>
-    /// The subject's candidacy roster for a rigged export: every part of <paramref name="model"/> — not only
-    /// the ones this open writes a glb for — with the flags <see cref="AssetExporter.SubjectRoster"/> filters
-    /// the exported bone tail by.
-    ///
-    /// <para>Runs OFF the UI thread: the wardrobe tables behind it are a game-file read. The model is the one
-    /// the open already holds — nothing is built here, so an open never pays for a subject read it did not
-    /// already do.</para>
-    ///
-    /// <para><paramref name="vfs"/> and <paramref name="gameDir"/> are the caller's OWN install, not the
-    /// live fields: a lone open takes no rescan hold, so a rescan landing mid-open would otherwise resolve
-    /// these rows through the new catalog while the export reads bundles out of the old one — rows that
-    /// resolve nowhere drop out, and every remaining part's tail narrows with nothing said.</para>
-    ///
-    /// <para>The second half of the answer is whether the WARDROBE TABLES would not read, which the roster
-    /// alone cannot say: a null scheme also means "this outfit is not modular". Unreadable tables narrow
-    /// every modular subject's offer to its own posed bones, so the open includes it in
-    /// <see cref="BlenderOpenNotices"/>.</para>
-    ///
-    /// <para>Visibility is the part's PREFAB-RESIDENT marker alone. The build merges in the timeline-derived
-    /// half as well, but timelines are a build-time input the workbench model never carries, so a part
-    /// withheld only by a timeline is admitted here. Deliberate: the export over-offers by that part's bones
-    /// and the build's posed gate refuses them, which beats hiding bones a build would have accepted.</para>
-    /// </summary>
-    private (AssetExporter.SubjectRoster Roster, bool WardrobeUnreadable) ExportRoster(
-        GameVfs vfs, string gameDir, SubjectModel model)
-    {
-        var scheme = ExportScheme(gameDir, model.Stem);
-        return (ExportRosterRows(vfs.Catalog, model, scheme.Slots), scheme.Unreadable);
-    }
-
-    /// <summary>The roster rows themselves, once the model and the scheme are in hand: one row per part of
-    /// <paramref name="model"/> that resolves to a bundle, keyed by the representative slot name and carrying
-    /// the part token presence classifies from — two different strings, and pairing them the other way round
-    /// would classify every part unknown. Separated from <see cref="ExportRoster"/> so this assembly can be
-    /// exercised without a loaded game.</summary>
-    internal static AssetExporter.SubjectRoster ExportRosterRows(CatalogIndex catalog, SubjectModel model,
-        IReadOnlyList<PartScheme.Slot>? scheme)
+    /// <para><paramref name="catalog"/> is the caller's OWN install, not the live field: a lone open takes no
+    /// rescan hold, so a rescan landing mid-open would otherwise resolve these rows through the new catalog
+    /// while the export reads bundles out of the old one — rows that resolve nowhere drop out, and the hidden
+    /// bones rest on fewer parts with nothing said.</para></summary>
+    internal static AssetExporter.SubjectRoster ExportRosterRows(CatalogIndex catalog, SubjectModel model)
     {
         var parts = new List<AssetExporter.RosterPart>();
         foreach (var p in model.Parts)
@@ -1111,19 +1044,17 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
             // same-named copies, so such a part falls back to its address like any other, and one carrying
             // no address either drops out.
             //
-            // A dropped part is not a neutral omission: it has no mesh to measure, so it certifies nothing,
-            // and every SIBLING that would have been vouched for by it loses that vouching — their tails
-            // narrow, silently. Its own tail goes the other way (unknown candidacy offers everything). So
-            // the drop is the conservative answer for one part and the lossy one for the rest, which is why
-            // the resolution here has to match the build's exactly.
+            // A dropped part is not a neutral omission: it has no mesh to measure and no placement to read,
+            // so the bones only it weights are never named hidden, and a part it would have shown centred
+            // opens where it was modelled. Which is why the resolution here has to match the build's exactly.
             bool smr = !string.IsNullOrEmpty(p.MeshBundle) && p.MeshPathId != 0;
-            var (bundle, which) = smr ? (p.MeshBundle, (MeshSelector)p.MeshPathId)
+            var (bundle, which) = smr ? (p.MeshBundle, new MeshSelector(p.MeshPathId, null, p.MeshFile))
                 : string.IsNullOrEmpty(p.MeshAddress) ? (null, default) : catalog.TierMesh(p.MeshAddress, null, 0);
             if (string.IsNullOrEmpty(bundle)) continue;
-            parts.Add(new AssetExporter.RosterPart(p.SlotName, p.Token, bundle!, which,
-                p.CastsShadows, p.Visibility, p.RendererBundle, p.RendererPathId, p.Pose));
+            parts.Add(new AssetExporter.RosterPart(p.SlotName, bundle!, which,
+                p.RendererBundle, p.RendererPathId, p.Pose));
         }
-        return new AssetExporter.SubjectRoster(parts, scheme, model.PartsPoolAlone);
+        return new AssetExporter.SubjectRoster(parts);
     }
 
     private async Task OpenSessionBlenderAsync(string subject, string outfit, TargetPart? requested,
@@ -1215,7 +1146,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
         foreach (var part in model.Parts)
         {
             var recipe = part.ToRecipePart();
-            var (bundle, which) = vfs.Catalog.TierMesh(recipe.MeshAddress, recipe.MeshBundle, recipe.MeshPathId);
+            var (bundle, which) = vfs.Catalog.TierMesh(recipe.MeshAddress, recipe.MeshBundle, recipe.MeshPathId, recipe.MeshFile);
             if (bundle is null) continue;
             var target = SessionTarget(subject, outfit, part);
             string? sourceEdit = SessionBlenderSourceEdit(snapshot, target, requested, requestedEditId,
@@ -1280,17 +1211,11 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
             StringComparer.OrdinalIgnoreCase);
         foreach (var plan in plans)
             if (plan.TextureMaps is not null) authoredTextureMaps[plan.Token] = plan.TextureMaps;
-        // A set, not a list: the per-part build and the combined one walk the same parts, so a texture neither
-        // could read would otherwise be counted twice on the line the modder reads.
-        var unreadableTextures = new HashSet<string>(StringComparer.Ordinal);
-        // The candidacy roster both builds filter their appended bone tail against. Assembled ONCE, on the
-        // prepare worker, and shared: it spans the SUBJECT rather than the parts either call writes a glb
-        // for, so the per-part build and the composition judge against one answer by construction. It is
-        // assembled off THIS open's own vfs and game dir, never the live fields — see ExportRoster.
+        // The roster both builds read part placement and hidden bones from. Assembled ONCE, on the prepare
+        // worker, and shared: it spans the SUBJECT rather than the parts either call writes a glb for, so the
+        // per-part build and the composition judge against one answer by construction. It is assembled off
+        // THIS open's own catalog, never the live field — see ExportRosterRows.
         AssetExporter.SubjectRoster? roster = null;
-        // …and whether the wardrobe tables behind it would read at all, which narrows every modular
-        // subject's offer to its own posed bones and is otherwise invisible.
-        bool wardrobeUnreadable = false;
         // The same cache objects and identity span the per-part and stock-combined generations. They are
         // minted on the prepare worker and carried out only after that worker has settled.
         RiggedGlbCache? sessionRigCache = null;
@@ -1313,20 +1238,19 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
         {
             await Task.Run(() =>
             {
-                (roster, wardrobeUnreadable) = ExportRoster(vfs, gameDir, model);
+                roster = ExportRosterRows(vfs.Catalog, model);
                 var cacheRoot = CacheRootFor();
                 var stockTextureRoot = LabPaths.StockTextureRootIn(cacheRoot);
                 try
                 {
                     sessionRigCache = RiggedGlbCacheAt(LabPaths.RiggedGlbRootIn(cacheRoot));
-                    sessionRigIdentity = SessionRiggedCacheIdentity(vfs, outfitModel, subject, roster, allSpecs,
-                        wardrobeUnreadable);
+                    sessionRigIdentity = SessionRiggedCacheIdentity(vfs, outfitModel, subject, roster, allSpecs);
                     sessionStockTextures = new StockTextureCache(stockTextureRoot);
                 }
                 catch { /* an unavailable cache falls through to the exporter */ }
 
                 RiggedGlbCache.ServeDependencies servedDependencies = default;
-                if (!wardrobeUnreadable && sessionRigCache is not null
+                if (sessionRigCache is not null
                     && sessionRigIdentity is { } identity && sessionStockTextures is not null)
                     partsRestored = TryRestoreSessionRiggedParts(sessionRigCache, identity, vfs,
                         sessionStockTextures, plans, runDir, out servedDependencies, validatedStock);
@@ -1340,7 +1264,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                     coldPartsBuilt = AssetExporter.BuildRiggedGlbs(gameDir, vfs, outfitModel, subject, allSpecs,
                         mapsDir, status, roster: roster,
                         candidacyCacheFile: LabPaths.CandidacyCacheFileIn(cacheRoot),
-                        stockTextureCacheRoot: stockTextureRoot, unreadableTextures: unreadableTextures,
+                        stockTextureCacheRoot: stockTextureRoot,
                         reportBlenderTexCoordWarnings: true, diagnostics: diagnostics,
                         previewMemo: previewMemo);
                     coldPartsDiagnostics = diagnostics;
@@ -1356,8 +1280,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                     ? cacheablePlans.Where(plan => string.Equals(plan.SlotName,
                         referenceTargetPlan!.Value.SlotName, StringComparison.OrdinalIgnoreCase)).ToList()
                     : cacheablePlans;
-                if (!wardrobeUnreadable && sessionRigCache is not null
-                    && sessionRigIdentity is { } preparedIdentity)
+                if (sessionRigCache is not null && sessionRigIdentity is { } preparedIdentity)
                 {
                     preparedKeys = PreparedSessionPartKeys(preparedIdentity, cacheablePlans);
                     restoredPrepared.UnionWith(TryRestoreSessionPreparedParts(sessionRigCache,
@@ -1369,12 +1292,13 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                     previewMemo: previewMemo);
             });
         }
+        catch (GameFileHeldException held) { status.Report(held.Message); return; }
         catch (IOException) { status.Report(Strings.GameUsingFiles); return; }
         catch (Exception e)
         { status.Report(Strings.BlenderPrepareFailed(Reason(e))); return; }
         // Store the cold build's products off the critical path: Blender should not wait on cache copies.
         if (coldPartsDiagnostics is { } partsDiagnostics && coldPartsBuilt is { } partsBuilt
-            && !wardrobeUnreadable && sessionRigCache is not null
+            && sessionRigCache is not null
             && sessionRigIdentity is { } storeIdentity && sessionStockTextures is not null)
             DeferRiggedGlbPublication($"parts publish ({subject}/{outfit})",
                 () => PublishSessionRiggedParts(sessionRigCache, storeIdentity, vfs, sessionStockTextures,
@@ -1386,8 +1310,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
             if (authoredReferenceCandidate && referenceTargetPlan is { } authoredTarget
                 && sessionRigIdentity is { } keyIdentity)
                 authoredCombinedKey = AuthoredCombinedArtifactKey(keyIdentity, authoredTarget, plans);
-            if (!wardrobeUnreadable && sessionRigCache is not null
-                && sessionRigIdentity is { } earlyIdentity)
+            if (sessionRigCache is not null && sessionRigIdentity is { } earlyIdentity)
             {
                 if (stockCombinedCandidate && sessionStockTextures is not null)
                     restoredCombined = await Task.Run(() => TryRestoreSessionStockCombined(sessionRigCache,
@@ -1405,8 +1328,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                     var remaining = plans.Where(plan => !skipStaticPrepare || !plan.Static)
                         .Where(plan => !string.Equals(plan.SlotName, referenceTargetPlan!.Value.SlotName,
                             StringComparison.OrdinalIgnoreCase)).ToList();
-                    if (!wardrobeUnreadable && sessionRigCache is not null
-                        && sessionRigIdentity is { } preparedIdentity)
+                    if (sessionRigCache is not null && sessionRigIdentity is { } preparedIdentity)
                         restoredPrepared.UnionWith(TryRestoreSessionPreparedParts(sessionRigCache,
                             preparedIdentity, vfs, remaining, preparedKeys, gameSidePrepared));
                     var misses = remaining.Where(plan => !restoredPrepared.Contains(plan.Prepared)).ToList();
@@ -1467,7 +1389,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                 ? writes.Single().Ingress.OutboundSnapshot : preparedParts.Single().PreparedGlb;
         else
         {
-            if (!earlyCombinedRestore && stockCombinedCandidate && !wardrobeUnreadable
+            if (!earlyCombinedRestore && stockCombinedCandidate
                 && sessionRigCache is not null
                 && sessionRigIdentity is { } combinedIdentity && sessionStockTextures is not null)
             {
@@ -1487,7 +1409,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                 var combinedSpecs = preparedParts.Select(part =>
                 {
                     var (bundle, which) = vfs.Catalog.TierMesh(part.Recipe.MeshAddress, part.Recipe.MeshBundle,
-                        part.Recipe.MeshPathId);
+                        part.Recipe.MeshPathId, part.Recipe.MeshFile);
                     return (part.Model.Token, bundle ?? "", part.Recipe.SlotName, (string?)null,
                         (IReadOnlyList<float>?)null, which,
                         (string?)(part.Model.IsStatic ? null : part.PreparedGlb));
@@ -1504,11 +1426,12 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                         candidacyCacheFile: LabPaths.CandidacyCacheFileIn(CacheRootFor()),
                         authoredMaps: authoredMaps,
                         stockTextureCacheRoot: LabPaths.StockTextureRootIn(CacheRootFor()),
-                        unreadableTextures: unreadableTextures, authoredTextureMaps: authoredTextureMaps,
+                        authoredTextureMaps: authoredTextureMaps,
                         diagnostics: combinedDiagnostics,
                         observedGameSidePreparedGlbs: stockCombinedCandidate ? gameSidePrepared : null,
                         previewMemo: previewMemo));
                 }
+                catch (GameFileHeldException held) { status.Report(held.Message); return; }
                 catch (IOException)
                 { status.Report(Strings.GameUsingFiles); return; }
                 catch (Exception e)
@@ -1521,13 +1444,13 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                 if (EditRefusal(EditsLostToTheComposition(plans, fallbacks)) is { } lost)
                 { status.Report(lost); return; }
                 absentFromScene = PartsMissingFromComposition(plans, composed);
-                if (stockCombinedCandidate && !wardrobeUnreadable && sessionRigCache is not null
+                if (stockCombinedCandidate && sessionRigCache is not null
                     && sessionRigIdentity is { } publishIdentity && sessionStockTextures is not null)
                     DeferRiggedGlbPublication($"combined publish ({subject}/{outfit})",
                         () => PublishSessionStockCombined(sessionRigCache, publishIdentity, vfs,
                             sessionStockTextures, combinedDiagnostics, plans, composed, opened));
                 else if (authoredReferenceCandidate && authoredCombinedKey is { } finalKey
-                    && referenceTargetPlan is { } authoredTarget && !wardrobeUnreadable
+                    && referenceTargetPlan is { } authoredTarget
                     && sessionRigCache is not null && sessionRigIdentity is { } authoredIdentity)
                     DeferRiggedGlbPublication($"authored combined publish ({subject}/{outfit})",
                         () => PublishSessionAuthoredCombined(sessionRigCache, authoredIdentity, vfs,
@@ -1547,8 +1470,8 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
             // Edited means "a send would replace mesh work the app already holds" — the workspace file the
             // part opened FROM, never the mere existence of an edit. A maps-only edit therefore addresses
             // that edit without claiming it already holds mesh work.
-            var (hidden, facts) = SessionHiddenFacts(part.PreparedGlb,
-                Path.Combine(partsDir, StorageName(part.Model.SlotName) + ".rigged.glb"));
+            string partRigged = Path.Combine(partsDir, StorageName(part.Model.SlotName) + ".rigged.glb");
+            var (hidden, facts) = SessionHiddenFacts(part.PreparedGlb, partRigged);
             bool named = requestedPart is not null && string.Equals(requestedPart.SlotName,
                 part.Model.SlotName, StringComparison.OrdinalIgnoreCase);
             bool viewportVisible = SessionBlenderViewportVisible(snapshot, part.Target,
@@ -1558,7 +1481,8 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                 writable ? BlenderSessionEdits(snapshot, part.Target) : null,
                 writable ? AuthoredEditSession.NewEditLabel(snapshot, part.Target, null) : null,
                 viewportVisible ? null : false,
-                label: part.Model.Token, hidden: hidden, hiddenFacts: facts);
+                label: part.Model.Token, hidden: hidden, hiddenFacts: facts,
+                ownBones: PreviewMaps.ReadOwnBones(partRigged));
         }).ToList();
         var targets = writes.Select(write => new BlenderSessionTarget(write.Part.Recipe.SlotName,
                 write.Ingress.SourceProjectAssetId ?? "", write.Part.PreparedGlb, write.EditId,
@@ -1568,7 +1492,12 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                 .Select(part => new BlenderSessionTarget(part.Recipe.SlotName, "", part.PreparedGlb,
                     Subject: subject, Outfit: outfit)))
             .ToList();
-        var notices = BlenderOpenNotices(absentFromScene, wardrobeUnreadable, unreadableTextures);
+        // The pictures this open could not read, by the record beside each part's own file: the game's and
+        // the modder's alike, whichever step met them. A part that is not in the scene has none to name.
+        var unread = UnreadMaterials(preparedParts
+            .Where(part => !absentFromScene.Contains(part.Model.Token, StringComparer.OrdinalIgnoreCase))
+            .Select(part => (part.Model.Token, part.Model.Materials, part.PreparedGlb)));
+        var notices = BlenderOpenNotices(absentFromScene, unread);
         try
         {
             BlenderBridge.WriteSession(opened, requested is null ? null : requestedPart!.SlotName,
@@ -1576,7 +1505,10 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
             EnsureWatcher();
             if (!KeepRoundTripId(status, blender: true)) return;
             WatchBlenderExit(BlenderBridge.Launch(blender, script, opened, Path.GetDirectoryName(opened)!), status);
-            if (notices.Count > 0) status.Report(string.Join(" ", notices));
+            // The line the page held until here says the parts are being prepared, and nothing else
+            // replaces it until Blender sends or closes.
+            status.Report(notices.Count > 0 ? string.Join(" ", notices)
+                : pending.Count == 1 ? Strings.BlenderOpenedPart : Strings.BlenderOpenedParts);
         }
         catch (Exception e) { status.Report(Strings.BlenderStartFailed(Reason(e))); }
     }
@@ -1618,14 +1550,19 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                 SessionAuthoredMaps(editSlots, root), editedGlb, SessionAuthoredTextures(editSlots, root),
                 EditGeometryRest(editSlots) ?? workspaceRest(), EditGeometryShift(editSlots));
 
+    /// <summary>One part's entry in a Blender session. <paramref name="ownBones"/> is the part's own bone
+    /// table its rigged build recorded (<see cref="PreviewMaps.ReadOwnBones"/>); it reaches the session only
+    /// for a part the session may send back and that carries a skin, since only such a send has bones to
+    /// check.</summary>
     internal static SessionPart SessionPartForBlender(string slotName, bool edited, bool writable,
         bool unskinned, string? editId, IReadOnlyList<BlenderSessionEdit>? edits,
         string? defaultEditName, bool? viewportVisible, string? label = null, bool hidden = false,
-        PreviewMaps.HiddenFacts? hiddenFacts = null) =>
+        PreviewMaps.HiddenFacts? hiddenFacts = null, IReadOnlyList<string>? ownBones = null) =>
         new(slotName, Edited: edited, Writable: writable, Unskinned: unskinned, EditId: editId,
             Edits: edits, DefaultEditName: defaultEditName, ViewportVisible: viewportVisible,
             Label: label, Hidden: hidden, HiddenBones: hiddenFacts?.Bones,
-            StockMixes: hiddenFacts?.StockMixes ?? false);
+            StockMixes: hiddenFacts?.StockMixes ?? false,
+            OwnBones: writable && !unskinned ? ownBones : null);
 
     /// <summary>What a Blender session says about a part and the parts the game starts hidden: whether
     /// the file it opens was centred as one (<paramref name="prepared"/>'s record states a centre), and
@@ -1988,10 +1925,9 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     internal static RiggedGlbCache.Identity SessionRiggedCacheIdentity(GameVfs vfs, Outfit outfit,
         string subject, AssetExporter.SubjectRoster? roster,
         IReadOnlyList<(string Part, string SourceBundle, string MeshName, string? GlbOut,
-            IReadOnlyList<float>? BakedRest, Remold.Core.Bundles.MeshSelector Which, string? EditedGlb)> specs,
-        bool wardrobeUnreadable) =>
+            IReadOnlyList<float>? BakedRest, Remold.Core.Bundles.MeshSelector Which, string? EditedGlb)> specs) =>
         new(vfs.CatalogVersion, SubjectFingerprint.For(vfs.Catalog, outfit),
-            AssetExporter.RiggedBuildFingerprint(outfit, subject, roster, specs, wardrobeUnreadable));
+            AssetExporter.RiggedBuildFingerprint(outfit, subject, roster, specs));
 
     /// <summary>Restore one requested per-part route under a throwaway sibling run, rebuild the stock-PNG
     /// folder its sidecars name, then rename the whole run into place. Every discrepancy is a silent cache
@@ -2357,13 +2293,14 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     ///
     /// <para>The ARMATURE is refitted to <paramref name="rigged"/> either way. A bare part re-splits that
     /// file and carries its joints by construction; an edit carries whatever armature its workspace glb
-    /// froze at its last send, which may predate this build's bone tail entirely or — if that send came out
-    /// of a combined session — be a whole outfit's union armature dragged into a one-part open. So the
-    /// edit's joints are reduced to the bones its geometry actually rides, and this run's own offer is
-    /// appended after them (<c>refitTo</c>). The modder's paint is what survives: a bone they genuinely
-    /// weight rides through even when this build offers no such bone, and one they merely inherited does
-    /// not. That is the same reduction the COMBINED route already applies to an edit it reads, so the two
-    /// open routes now answer with the same armature for the same part.</para>
+    /// froze at its last send, which may carry other parts' bones or — if that send came out of a combined
+    /// session — be a whole outfit's union armature dragged into a one-part open. So the edit's joints are
+    /// reduced to the bones its geometry actually rides, and this run's own offer (the part's own bones and
+    /// their ancestors) is appended after them (<c>refitTo</c>). The modder's paint is what survives: a bone
+    /// they genuinely weight rides through even when it is not the part's own, so an older edit opens with
+    /// those weights in place for the send check to name, and one they merely inherited does not. That is
+    /// the same reduction the COMBINED route applies to an edit it reads, so the two open routes answer with
+    /// the same armature for the same part.</para>
     ///
     /// <para>The SPACE is this run's. A bare part's file is the rigged build's own; an edit whose file has
     /// no recorded rest on a part that ships lying down (a return taken before the part opened upright)
@@ -2457,17 +2394,38 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     private static string Reason(Exception failure) => Catalog.Sentence(Catalog.Clause(failure.Message));
 
 
+    /// <summary>One material of one part that an open could not read some pictures for: the part's token,
+    /// the material as ② Edit names it, and the shader properties whose pictures would not read.</summary>
+    internal sealed record UnreadMaterial(string Part, string Material, IReadOnlyList<string> Properties);
+
+    /// <summary>The materials an open could not read pictures for, off the record beside each part's
+    /// prepared file (<see cref="PreviewMaps.ReadUnsentBindings"/>), in the parts' order and each part's
+    /// material order. A material is named as ② Edit names it: by its own name, else by its position.
+    /// These are the slots a send back from the session leaves as they are.</summary>
+    internal static IReadOnlyList<UnreadMaterial> UnreadMaterials(
+        IEnumerable<(string Token, IReadOnlyList<SubjectMaterial> Materials, string PreparedGlb)> parts)
+    {
+        var unread = new List<UnreadMaterial>();
+        foreach (var (token, materials, prepared) in parts)
+            foreach (var material in PreviewMaps.ReadUnsentBindings(prepared)
+                         .GroupBy(binding => binding.MaterialIndex).OrderBy(group => group.Key))
+            {
+                string? name = material.Key >= 0 && material.Key < materials.Count
+                    ? materials[material.Key].Name : null;
+                unread.Add(new UnreadMaterial(token,
+                    string.IsNullOrEmpty(name) ? Strings.MaterialByPosition(material.Key) : name,
+                    material.Select(binding => binding.ShaderProperty).Distinct(StringComparer.Ordinal).ToList()));
+            }
+        return unread;
+    }
+
     /// <summary>The notices shared verbatim by the app's launch status and the Blender session document.
     /// The status adds spacing only; the sentences themselves have one construction site.</summary>
     internal static IReadOnlyList<string> BlenderOpenNotices(IReadOnlyList<string> absentParts,
-        bool wardrobeUnreadable, IReadOnlyCollection<string> unreadableTextures)
+        IReadOnlyList<UnreadMaterial> unreadMaterials)
     {
-        var notices = new[]
-        {
-            PartsAbsentNotice(absentParts),
-            WardrobeUnreadableNotice(wardrobeUnreadable),
-            UnreadableTextureNotice(unreadableTextures),
-        };
+        var notices = new List<string?> { PartsAbsentNotice(absentParts) };
+        notices.AddRange(unreadMaterials.Select(UnreadMaterialNotice));
         return notices.OfType<string>().ToList();
     }
 
@@ -2475,18 +2433,16 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
         : Catalog.Plural(parts.Count, Strings.PartsAbsentFromScene_One(Catalog.List(Shown(parts))),
             Strings.PartsAbsentFromScene_Other(Catalog.List(Shown(parts))));
 
-    private static string? WardrobeUnreadableNotice(bool unreadable) => unreadable
-        ? Strings.BlenderWardrobeUnreadable
-        : null;
-
-    private static string? UnreadableTextureNotice(IReadOnlyCollection<string> textures)
+    /// <summary>One sentence for one material: which of its maps could not be read, and that the mod is
+    /// not changed by it. The second half is the answer to the question the first half raises.</summary>
+    private static string UnreadMaterialNotice(UnreadMaterial unread)
     {
-        if (textures.Count == 0) return null;
-        var named = textures.OrderBy(name => name, StringComparer.Ordinal).Take(3).ToList();
-        int rest = textures.Count - named.Count;
-        if (rest > 0) named.Add(Catalog.Plural(rest, Strings.MoreTextures_One(rest), Strings.MoreTextures_Other(rest)));
-        return Catalog.Plural(textures.Count, Strings.TexturesUnreadable_One(Catalog.List(named)),
-            Strings.TexturesUnreadable_Other(Catalog.List(named)));
+        string maps = Catalog.List(unread.Properties
+            .Select(Remold.Core.Textures.TextureMap.DisplayPropertyLabel).ToList());
+        string part = PartNames.Display(unread.Part);
+        return Catalog.Plural(unread.Properties.Count,
+            Strings.OpenTexturesUnread_One(maps, unread.Material, part),
+            Strings.OpenTexturesUnread_Other(maps, unread.Material, part));
     }
 
     private static TargetPart SessionTarget(string subject, string outfit, SubjectPart part) => new()
@@ -3234,6 +3190,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
         var returns = new List<PreparedBlenderReturn>();
         var hides = new List<PreparedBlenderHide>();
         var considered = new List<string>();
+        var partRefusals = new List<string>();
         int unchangedParts = 0;
         string? stagingRoot = null;
         try
@@ -3333,6 +3290,14 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                     unchangedParts++;
                     return;
                 }
+                // The bridge blocks a part weighted to a bone outside its own before it sends. A file that did
+                // not pass that check is held to the same rule here. Every such part is named, and the return
+                // is refused whole below.
+                if (BlenderOffTableRefusal(returned!, target.Part, liveSession) is { } offTable)
+                {
+                    partRefusals.Add(offTable);
+                    return;
+                }
                 var geometryBaseline = OpenGeometryContract(target, geometryContract);
                 if (geometryBaseline is not null) AddPartNotes(target.Part, uvNotes);
                 if (destination.ResumesExact)
@@ -3420,6 +3385,14 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                 list.AddRange(additions);
             }
 
+            // A return is one compound change: a part weighted outside its own bones refuses all of it, naming
+            // each such part.
+            if (partRefusals.Count > 0)
+            {
+                DeleteBlenderStaging(stagingRoot);
+                return PreparedBlenderReturnPlan.Refused(
+                    Strings.BlenderReturnReadRefused(string.Join(" ", partRefusals)));
+            }
             // Named and unopenable, and only ever asked once a part's geometry really was going to be
             // compared: the return then took every part it had, and the commit says so.
             bool unreadable = comparisonGlb is not null && baseline.IsValueCreated && baseline.Value is null;
@@ -3540,7 +3513,10 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                             shift: File.Exists(item.Target.Workspace)
                                 ? PreviewMaps.ReadShift(item.Target.Workspace) : null,
                             hiddenCentred: File.Exists(item.Target.Workspace)
-                                && PreviewMaps.ReadHiddenCentred(item.Target.Workspace));
+                                && PreviewMaps.ReadHiddenCentred(item.Target.Workspace),
+                            // a material slot sent with no faces keeps its position and takes no maps
+                            replacementEmptySubmeshes: Enumerable.Range(0, item.Payload.Submeshes.Count)
+                                .Where(submesh => item.Payload.Submeshes[submesh].Length == 0).ToArray());
                         if (result.Result == ProjectAssetPublishResult.Published) published++;
                         int picturesBefore = pictures;
                         PublishBlenderMaps(change, editId,
@@ -3830,6 +3806,44 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     internal static string BlenderHiddenMixNote(string part) =>
         Strings.BlenderHiddenMixNote(PartNames.Display(part));
 
+    /// <summary>The refusal one part of a file sent back from Blender owes when its mesh weights a bone
+    /// outside the own bones its session entry declares (<see cref="SessionPart.OwnBones"/>), or null where
+    /// it weights only its own or the session declares none for it. Read off the part as the file carries
+    /// it, before anything is written for it.</summary>
+    private static string? BlenderOffTableRefusal(MeshGltf.ParsedGlb returned, string part,
+        BlenderSessionDocument? session)
+    {
+        var entry = session?.Parts.FirstOrDefault(candidate =>
+            string.Equals(candidate.Name, part, StringComparison.OrdinalIgnoreCase));
+        if (entry?.Name is null || entry.Value.OwnBones is null) return null;
+        return BlenderOffTableRefusal(MeshGltf.ImportPayload(returned, part), entry.Value);
+    }
+
+    /// <summary>The refusal for <paramref name="payload"/>, the part <paramref name="entry"/> describes,
+    /// weighting bones outside the entry's own: the part, each such bone as Blender lists it with the
+    /// vertices on it, and the fix. The rule is the build's own (<see cref="Remold.Core.Migoto.SkinnedCompile.OffTable"/>),
+    /// applied to a file that did not pass the bridge's check. A joint with no bone hash is the re-split's
+    /// to refuse, by name, so it is not counted here. Null where the entry declares no own bones or the
+    /// payload weights only them.</summary>
+    internal static string? BlenderOffTableRefusal(MeshApply.Payload payload, SessionPart entry)
+    {
+        if (entry.OwnBones is not { } declared) return null;
+        var table = new List<uint>();
+        foreach (string bone in declared)
+            if (uint.TryParse(bone, System.Globalization.NumberStyles.HexNumber,
+                    System.Globalization.CultureInfo.InvariantCulture, out uint hash))
+                table.Add(hash);
+        var off = Remold.Core.Migoto.SkinnedCompile.OffTable(payload, table,
+                Remold.Core.Migoto.SkinnedCompile.BoneNamer(payload, null))
+            .Where(bone => bone.Hash != 0)
+            .ToList();
+        if (off.Count == 0) return null;
+        string label = string.IsNullOrWhiteSpace(entry.Label) ? entry.Name : entry.Label;
+        return Strings.BlenderReturnOffTable(PartNames.Display(label), Catalog.List(off.Select(bone =>
+            Catalog.Plural(bone.Vertices, Strings.BlenderReturnOffTableBone_One(bone.Name, bone.Vertices),
+                Strings.BlenderReturnOffTableBone_Other(bone.Name, bone.Vertices))).ToList()));
+    }
+
     /// <summary>What a return says when the transaction refuses. It reports no partial landing because
     /// there is none: the whole return is one compound change, so a refusal anywhere leaves the mod exactly
     /// as it was — the same closing sentence a return that could not be READ already gives.</summary>
@@ -3915,6 +3929,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     /// drop route, which asks every question a dragged file is asked.</summary>
     public async Task<string?> PickPictureAsync()
     {
+        if (PickPictureForTests is { } pick) return pick();
         if (MainWindow is not { } owner) return null;
         var picked = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
@@ -3948,7 +3963,8 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
         {
             textureName = map.TextureName;
             textureBundle = map.BundleId;
-            string subject = ModNaming.SubjectSlug(slot.Edit.Part.Subject, slot.Edit.Part.Outfit);
+            string subject = ModNaming.SubjectSlug(slot.Edit.Part.Subject, slot.Edit.Part.Outfit,
+                project.SearchItemName(slot.Edit.Part.Subject, slot.Edit.Part.Outfit));
             bool nameCollision = part.Materials.SelectMany(material => material.Maps).Any(other =>
                 other.PathId != map.PathId
                 && string.Equals(other.BundleId, map.BundleId, StringComparison.OrdinalIgnoreCase)
@@ -4134,10 +4150,17 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                             choice, choice, new List<string> { label }));
                     }
         if (EditSession?.Snapshot() is { RootDir: { } root } project)
+        {
+            // The file the slot uses now is offered whether or not it is still in the mod folder: its row
+            // is what says the file is gone, and without the row the list would mark nothing as in use.
+            string? inUse = slot.ProjectRelativeFile is { Length: > 0 } relative
+                ? Path.GetFullPath(Path.Combine(root, relative)) : null;
             foreach (var asset in project.ProjectAssets.Where(asset => asset.Kind == ProjectAssetKind.Ramp))
             {
                 string file = Path.GetFullPath(Path.Combine(root, asset.File));
-                if (File.Exists(file) && seen.Add(file))
+                bool offered = File.Exists(file)
+                    || string.Equals(file, inUse, StringComparison.OrdinalIgnoreCase);
+                if (offered && seen.Add(file))
                 {
                     var choice = new SessionRampChoice(null, null, file);
                     found.Add(new SessionRampCandidate(choice, choice,
@@ -4145,6 +4168,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                             ? asset.Label : Path.GetFileName(file) }));
                 }
             }
+        }
         return found;
     }
 
@@ -4201,13 +4225,22 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
             : Path.GetFullPath(Path.Combine(EditProjectRoot, boundFile));
         object? install = _vfs;
         string catalogVersion = _vfs?.CatalogVersion ?? "unknown";
+        // Candidates that could not be read and have no row, and the reason where one is known. The list
+        // carries them as one line.
+        int unread = 0;
+        string? unreadCause = null;
+
+        bool BoundTo(SessionRampCandidate candidate) => candidate.Own ? bound is null
+            : candidate.Choice.File is { } path && bound is not null
+                && string.Equals(Path.GetFullPath(path), bound, StringComparison.OrdinalIgnoreCase);
+        SessionRampReadCandidate Landed(SessionRampCandidate candidate, RampImage.Read? read,
+            byte[]? preview, string? problem = null) => new(candidate.Choice, candidate.Labels,
+            candidate.Own, BoundTo(candidate), read, preview, problem);
 
         foreach (var candidate in candidates)
         {
             token.ThrowIfCancellationRequested();
-            bool isBound = candidate.Own ? bound is null : candidate.Choice.File is { } path
-                && bound is not null && string.Equals(Path.GetFullPath(path), bound,
-                    StringComparison.OrdinalIgnoreCase);
+            bool isBound = BoundTo(candidate);
             if (candidate.ReadFrom.IsKeepOwn)
             {
                 decoded.Add(new SessionRampReadCandidate(candidate.Choice, candidate.Labels,
@@ -4239,62 +4272,74 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                      StringComparer.OrdinalIgnoreCase))
         {
             token.ThrowIfCancellationRequested();
-            byte[]? bytes = await Task.Run(() => TryDeobfuscateBundle(group.Key), token);
-            if (bytes is not null)
+            byte[]? bytes = null;
+            // A bundle the running game holds says so in its own sentence, which names the way out; any
+            // other bundle that cannot be read is counted.
+            try { bytes = await Task.Run(() => ReadGameBundle(group.Key), token); }
+            catch (GameFileHeldException held) { unreadCause ??= held.Message; }
+            foreach (var candidate in group)
             {
-                foreach (var candidate in group)
+                token.ThrowIfCancellationRequested();
+                if (bytes is not null && TryReadGameRamp(bytes, candidate.ReadFrom.Ref) is { } read)
                 {
-                    token.ThrowIfCancellationRequested();
-                    try
-                    {
-                        var raw = new BundleReader().GetTextureHashSource(bytes, candidate.ReadFrom.Ref)
-                            ?? throw new InvalidDataException("ramp unavailable");
-                        int size = checked(raw.Width * raw.Height * 8);
-                        var read = new RampImage.Read(raw.Width, raw.Height, raw.PictureData[..size]);
-                        byte[]? preview = SessionRampRows.RenderPreview(read);
-                        if (install is not null) _rampCache.Store(install, catalogVersion,
-                            candidate.ReadFrom, new InstallRampCache.Entry(read, preview));
-                        UpsertRamp(decoded, order, candidate, bound, read, preview);
-                    }
-                    catch (Exception e) when (e is not OutOfMemoryException) { }
+                    byte[]? preview = SessionRampRows.RenderPreview(read);
+                    if (install is not null) _rampCache.Store(install, catalogVersion,
+                        candidate.ReadFrom, new InstallRampCache.Entry(read, preview));
+                    SessionRampRows.Upsert(decoded, order, Landed(candidate, read, preview));
                 }
+                // The material's own row stays on the list and says its picture could not be read; picking
+                // it needs no read. Any other ramp that cannot be read is not offered.
+                else if (candidate.Own)
+                    SessionRampRows.Upsert(decoded, order,
+                        Landed(candidate, null, null, Strings.RampGameReadFailed));
+                else unread++;
             }
-            yield return SessionRampRows.Fold(decoded);
+            yield return SessionRampRows.Fold(decoded, unread, unreadCause);
         }
 
         foreach (var candidate in pendingFiles)
         {
             token.ThrowIfCancellationRequested();
-            try
-            {
-                var read = await Task.Run(() => RampImage.ReadDds(candidate.ReadFrom.File!), token);
-                UpsertRamp(decoded, order, candidate, bound, read, SessionRampRows.RenderPreview(read));
-            }
-            catch (Exception e) when (e is not OutOfMemoryException) { }
-            yield return SessionRampRows.Fold(decoded);
+            string file = candidate.ReadFrom.File!;
+            var read = await Task.Run(() => TryReadRampFile(file), token);
+            if (read is { } got)
+                SessionRampRows.Upsert(decoded, order,
+                    Landed(candidate, got, SessionRampRows.RenderPreview(got)));
+            // The file in use stays on the list and says why it has no picture. A waiting row left as it
+            // was would wait for good.
+            else if (BoundTo(candidate))
+                SessionRampRows.Upsert(decoded, order,
+                    Landed(candidate, null, null, SessionRampRows.FileProblem(file)));
+            else unread++;
+            yield return SessionRampRows.Fold(decoded, unread, unreadCause);
         }
     }
 
-    /// <summary>Land one finished read into the streamed row list AT ITS CANDIDATE'S POSITION. A landing
-    /// replaces the pending placeholder in place, and a row with no placeholder inserts where candidate
-    /// order puts it — so the settled picker reads in the same order the candidates were offered, exactly
-    /// as the pre-streaming fold did, instead of bundle-completion order.</summary>
-    private static void UpsertRamp(List<SessionRampReadCandidate> decoded,
-        IReadOnlyDictionary<(bool Own, SessionRampChoice Choice), int> order,
-        SessionRampCandidate candidate, string? bound, RampImage.Read read, byte[]? preview)
+    private static RampImage.Read? TryReadGameRamp(byte[] bundle, BundleReader.TextureRef which)
     {
-        bool isBound = candidate.Own ? bound is null : candidate.Choice.File is { } path
-            && bound is not null && string.Equals(Path.GetFullPath(path), bound,
-                StringComparison.OrdinalIgnoreCase);
-        var row = new SessionRampReadCandidate(candidate.Choice, candidate.Labels,
-            candidate.Own, isBound, read, preview);
-        int existing = decoded.FindIndex(item => item.IsOwn == candidate.Own
-            && item.Choice == candidate.Choice);
-        if (existing >= 0) { decoded[existing] = row; return; }
-        int rank = order.GetValueOrDefault((candidate.Own, candidate.Choice), int.MaxValue);
-        int insertAt = decoded.FindIndex(item =>
-            order.GetValueOrDefault((item.IsOwn, item.Choice), int.MaxValue) > rank);
-        if (insertAt < 0) decoded.Add(row); else decoded.Insert(insertAt, row);
+        try
+        {
+            if (new BundleReader().GetTextureHashSource(bundle, which) is not { } raw) return null;
+            int size = checked(raw.Width * raw.Height * 8);
+            return new RampImage.Read(raw.Width, raw.Height, raw.PictureData[..size]);
+        }
+        // The list says the ramp could not be read; the log keeps why.
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            AppLog.Write("Couldn't read a toon ramp from the game files", e);
+            return null;
+        }
+    }
+
+    private static RampImage.Read? TryReadRampFile(string file)
+    {
+        try { return RampImage.ReadDds(file); }
+        // The row or the list's line says the file could not be read; the log keeps why.
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            AppLog.Write("Couldn't read a toon ramp file", e);
+            return null;
+        }
     }
 
     private string? ExportSessionRamp(SessionRampChoice choice, string destination)
@@ -4313,7 +4358,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     {
         // Both of these are for the modder: the game files could not give the ramp up. They surface as they
         // are, and neither names the bundle it came from — which is the app's own address for it.
-        byte[] bytes = TryDeobfuscateBundle(choice.Bundle!)
+        byte[] bytes = ReadGameBundle(choice.Bundle!)
             ?? throw new AuthoredRefusalException(Strings.RampGameReadFailed);
         var raw = new BundleReader().GetTextureHashSource(bytes, choice.Ref)
             ?? throw new AuthoredRefusalException(Strings.RampNotInGameFiles(choice.Texture));
@@ -4369,7 +4414,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
                     ProjectAssetKind.Picture, Path.GetFileNameWithoutExtension(path),
                     ProjectAssetIngress.Png, null));
             }
-            catch (AuthoredRefusalException e)
+            catch (Exception e) when (e is AuthoredRefusalException or GameFileHeldException)
             {
                 status.Report(e.Message);
                 return null;
@@ -4645,13 +4690,13 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
         }
         // Both of these reach the screen through the caller's "Couldn't prepare <texture>:" line, so neither
         // names the app's own address for the game files it could not read.
-        byte[] bytes = TryDeobfuscateBundle(map.BundleId)
+        byte[] bytes = ReadGameBundle(map.BundleId)
             ?? throw new InvalidDataException(Strings.MapExportGameFilesUnreadable);
         // A float-format texture would decode to a lossy flattening and could never be encoded back, so it is
         // refused by name here rather than blamed on the game files below.
         if (TextureExport.Probe(bytes, map.Ref) is { Authorable: false })
             throw new InvalidDataException(Strings.MapExportFloatFormat);
-        if (!TextureExport.ExportPng(new BundleReader(), bytes, map.TextureName, destination))
+        if (!TextureExport.ExportPng(new BundleReader(), bytes, map.Ref, destination))
             throw new InvalidDataException(Strings.MapExportGone);
     }
 
@@ -4851,7 +4896,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     private string? MeshEditBlockFor(GameVfs vfs, SubjectPart model)
     {
         var recipe = model.ToRecipePart();
-        var (bundle, which) = vfs.Catalog.TierMesh(recipe.MeshAddress, recipe.MeshBundle, recipe.MeshPathId);
+        var (bundle, which) = vfs.Catalog.TierMesh(recipe.MeshAddress, recipe.MeshBundle, recipe.MeshPathId, recipe.MeshFile);
         if (bundle is null) return null;
         var (why, collapsed) = MeshEditGateFor(vfs)
             .BlenderEditAnswers(bundle, recipe.SlotName, which);
@@ -4865,6 +4910,36 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     // Accepted cost: deobfuscates the mesh bundle once per part per install, off the UI thread, memoized.
     public Task<string?> MeshEditBlockAsync(TargetPart part) => Task.Run(() =>
         _vfs is { } vfs && SubjectPartOf(part) is { } model ? MeshEditBlockFor(vfs, model) : null);
+
+    /// <summary>The ② Edit page's ask: what a replacement of one part warns about, read off the UI thread
+    /// through the mesh-edit gate's memo. Null while the install or the part cannot be read.</summary>
+    public Task<PartReplaceNotes?> ReplaceNotesAsync(TargetPart part) => Task.Run(() =>
+    {
+        if (_vfs is not { } vfs || SubjectPartOf(part) is not { } model) return null;
+        var recipe = model.ToRecipePart();
+        var (bundle, which) = vfs.Catalog.TierMesh(recipe.MeshAddress, recipe.MeshBundle, recipe.MeshPathId, recipe.MeshFile);
+        return bundle is not null && MeshEditGateFor(vfs).Modes(bundle, recipe.SlotName, which) is { } modes
+            ? new PartReplaceNotes(modes.Compatibility is { } refusal ? PartSkinGate.CompatibilityReason(refusal) : null,
+                modes.LosesExpressions)
+            : null;
+    });
+
+    /// <summary>The ② Edit page's ask: the warning for a replacement mesh weighted outside its part's own
+    /// bones, read off the UI thread through the same gates the Build plan blocks on, so the two never
+    /// disagree. Null while the install, the part or the file cannot be read.</summary>
+    public Task<string?> ReplacementWeightsWarningAsync(TargetPart part, string meshFile) => Task.Run(() =>
+    {
+        if (_vfs is not { } vfs || SubjectPartOf(part) is not { } model || CurrentProjectRoot is not { } root)
+            return null;
+        var recipe = model.ToRecipePart();
+        var (bundle, which) = vfs.Catalog.TierMesh(recipe.MeshAddress, recipe.MeshBundle, recipe.MeshPathId, recipe.MeshFile);
+        if (bundle is null || MeshEditGateFor(vfs).OwnBones(bundle, recipe.SlotName, which) is not { } ownBones)
+            return null;
+        string file = Path.GetFullPath(Path.Combine(root, meshFile.Replace('/', Path.DirectorySeparatorChar)));
+        return _replacementWeights.OffTable(file, ownBones) is { Count: > 0 } off
+            ? Strings.EditOffTableWarning(Remold.Core.Migoto.SkinnedCompile.OffTableList(off))
+            : null;
+    });
 
     private readonly object _hiddenPartGateLock = new();
     private HiddenPartGate? _hiddenPartGate;
@@ -4893,7 +4968,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     {
         if (_vfs is not { } vfs || SubjectPartOf(part) is not { } model) return false;
         var recipe = model.ToRecipePart();
-        var (bundle, which) = vfs.Catalog.TierMesh(recipe.MeshAddress, recipe.MeshBundle, recipe.MeshPathId);
+        var (bundle, which) = vfs.Catalog.TierMesh(recipe.MeshAddress, recipe.MeshBundle, recipe.MeshPathId, recipe.MeshFile);
         return bundle is not null && HiddenPartGateFor(vfs).StartsHidden(bundle, recipe.SlotName,
             which, model.RendererBundle, model.RendererPathId, model.Pose);
     });
@@ -5124,12 +5199,13 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     {
         var rows = new List<ShadingSourceRow>();
         bool reading = false;
-        bool unreadable = false;
+        bool unreadable = false, held = false;
         foreach (var (subject, outfit) in subjects)
         {
             if (_subjectModels.TryGet(subject, outfit) is not { } model)
             {
-                if (_subjectModels.IsUnreadable(subject, outfit)) unreadable = true;
+                if (_subjectModels.IsHeld(subject, outfit)) held = true;
+                else if (_subjectModels.IsUnreadable(subject, outfit)) unreadable = true;
                 else reading = true;
                 continue;
             }
@@ -5182,6 +5258,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
             }
         }
         return new ShadingSourceLoad(rows, reading ? EditSubjectRead.Reading
+            : held ? EditSubjectRead.Held
             : unreadable ? EditSubjectRead.Unreadable : EditSubjectRead.Answered,
             _subjectModels.Version);
     }
@@ -5263,6 +5340,7 @@ public partial class MainWindowViewModel : EditPage.IEditPageShell
     // ---- questions, clipboard, navigation -----------------------------------------------------------
 
     internal Func<string, string, string, bool, Task<bool>>? ConfirmForTests { get; set; }
+    internal Func<string?>? PickPictureForTests { get; set; }
     internal Action<PictureIngress>? PictureIngressOpenedForTests { get; set; }
     internal Action<string>? ExportGamePictureForTests { get; set; }
 

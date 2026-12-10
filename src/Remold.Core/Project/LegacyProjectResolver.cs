@@ -35,6 +35,9 @@ public sealed class LegacyProjectResolver
         _env.ResolveSubject(character, outfit)?.Parts.Select(part => part.SlotName).ToList()
             ?? (IReadOnlyList<string>)Array.Empty<string>();
 
+    /// <summary>The part's current-install answer, kept for the life of this resolver. A read the running
+    /// game blocks throws <see cref="GameFileHeldException"/> and keeps nothing, here or in the bundle memo,
+    /// so the next ask reads again.</summary>
     public LegacyResolvedPart? ResolvePart(TargetPart target)
     {
         if (_parts.TryGetValue(target.Key, out var cached)) return cached;
@@ -43,6 +46,17 @@ public sealed class LegacyProjectResolver
 
     private LegacyResolvedPart? ResolvePartOnce(TargetPart target)
     {
+        // a single image's one part has no mesh and names no renderer: it is its image
+        if (_env.SingleImageOf?.Invoke(target.Subject, target.Outfit) is { } image)
+            return target.RendererSlot.Length == 0 && image.Images.Count > 0
+                ? new LegacyResolvedPart(new TargetPart
+                    {
+                        Subject = target.Subject,
+                        Outfit = target.Outfit,
+                        RendererSlot = target.RendererSlot,
+                    }, new GameAssetRef(), new GameAssetRef(), Array.Empty<LegacyResolvedMaterial>(),
+                    Image: image.Images[0])
+                : null;
         var model = _env.ResolveSubject(target.Subject, target.Outfit);
         if (model is null) return null;
         var matches = model.Parts.Where(p =>
@@ -53,13 +67,13 @@ public sealed class LegacyProjectResolver
         var materials = part.Materials.Select((material, index) => new LegacyResolvedMaterial(
             index,
             material.Name,
-            Ref(material.Bundle, material.PathId, material.Name),
+            Ref(material.Bundle, material.PathId, material.Name, material.File),
             material.Maps.Select(map => new LegacyResolvedTexture(
                 InputOf(map.Slot),
                 map.BundleId,
                 map.TextureName,
                 map.PathId == 0 ? null : map.PathId,
-                Ref(map.BundleId, map.PathId, map.TextureName),
+                Ref(map.BundleId, map.PathId, map.TextureName, map.File),
                 map.Slot)).ToList())).ToList();
 
         var tiers = new List<LegacyResolvedTier>();
@@ -70,7 +84,7 @@ public sealed class LegacyProjectResolver
                 Ref(tier.RendererBundle, tier.RendererPathId, tier.SlotName),
                 ResolveMesh(tier.SlotName, tier.MeshAddress, tier.MeshBundle, tier.MeshPathId)));
 
-        var mesh = ResolveMesh(part.SlotName, part.MeshAddress, part.MeshBundle, part.MeshPathId);
+        var mesh = ResolveMesh(part.SlotName, part.MeshAddress, part.MeshBundle, part.MeshPathId, part.MeshFile);
         return new LegacyResolvedPart(
             new TargetPart
             {
@@ -78,11 +92,14 @@ public sealed class LegacyProjectResolver
                 Outfit = target.Outfit,
                 RendererSlot = target.RendererSlot,
             },
-            Ref(part.RendererBundle, part.RendererPathId, part.SlotName),
+            Ref(part.RendererBundle, part.RendererPathId, part.SlotName, part.RendererFile),
             mesh,
             materials,
             tiers,
-            MaterialIndexCounts(mesh));
+            MaterialIndexCounts(mesh),
+            // a part read with a mesh of its own and no renderer is a single mesh's
+            MeshOnly: string.IsNullOrEmpty(part.RendererBundle) && part.RendererPathId == 0
+                && !string.IsNullOrEmpty(part.MeshBundle) && part.MeshPathId != 0);
     }
 
     private IReadOnlyList<int>? MaterialIndexCounts(GameAssetRef mesh)
@@ -91,17 +108,19 @@ public sealed class LegacyProjectResolver
         try
         {
             byte[]? bytes = Bundle(mesh.LogicalBundle);
-            var field = bytes is null ? null : _reader.GetMeshField(bytes, mesh.Name ?? "", mesh.PathId);
+            var field = bytes is null ? null
+                : _reader.GetMeshField(bytes, mesh.Name ?? "", new MeshSelector(mesh.PathId, null, mesh.File));
             return field is null ? null : MeshRaw.From(field).Submeshes
                 .Select(submesh => checked((int)submesh.IndexCount)).ToArray();
         }
-        catch { return null; }
+        catch (Exception e) when (e is not GameFileHeldException) { return null; }
     }
 
-    private GameAssetRef ResolveMesh(string name, string address, string? directBundle, long directPathId)
+    private GameAssetRef ResolveMesh(string name, string address, string? directBundle, long directPathId,
+        int directFile = 0)
     {
         if (!string.IsNullOrWhiteSpace(directBundle) && directPathId != 0)
-            return Ref(directBundle, directPathId, name);
+            return Ref(directBundle, directPathId, name, directFile);
         string? bundle = string.IsNullOrWhiteSpace(address) ? null : _env.ResolveAddress(address);
         if (bundle is null) return Ref(null, 0, name);
         byte[]? bytes = Bundle(bundle);
@@ -124,12 +143,13 @@ public sealed class LegacyProjectResolver
         return bytes;
     }
 
-    private GameAssetRef Ref(string? logicalBundle, long pathId, string? name) => new()
+    private GameAssetRef Ref(string? logicalBundle, long pathId, string? name, int file = 0) => new()
     {
         GameBuild = _env.CatalogVersion ?? "",
         LogicalBundle = logicalBundle ?? "",
         PathId = pathId,
         Name = name,
+        File = file,
     };
 
     private static TargetInputKind InputOf(string slot) =>

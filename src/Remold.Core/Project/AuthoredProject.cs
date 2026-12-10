@@ -17,12 +17,24 @@ public sealed class AuthoredProject
     // what the project builds, so a version that would drop them on save must not open the project.
     public const int CurrentSchema = 3;
 
-    /// <summary>The first authored schema. Every schema from here to <see cref="CurrentSchema"/> reads
-    /// as the current one with nothing to convert, and is saved as the current one.</summary>
+    // 4: the mod holds an item found by the game search (game_models, single_images, scenes,
+    // single_meshes). Only such a mod is written at 4, so a version that would drop the record on save
+    // refuses the project, and a mod holding none is written as 3.
+    public const int SearchItemSchema = 4;
+
+    /// <summary>The first authored schema. Every schema from here to <see cref="SearchItemSchema"/> reads
+    /// with nothing to convert, and is saved as <see cref="SchemaFor"/> says.</summary>
     public const int FirstAuthoredSchema = 2;
 
     /// <summary>Whether a manifest of <paramref name="schema"/> is authored intent this version reads.</summary>
-    public static bool IsAuthored(int schema) => schema is >= FirstAuthoredSchema and <= CurrentSchema;
+    public static bool IsAuthored(int schema) => schema is >= FirstAuthoredSchema and <= SearchItemSchema;
+
+    /// <summary>The schema a project is written at: <see cref="SearchItemSchema"/> when it holds an item the
+    /// game search found, else <see cref="CurrentSchema"/>.</summary>
+    public static int SchemaFor(AuthoredProject project) =>
+        project.GameModels is { Count: > 0 } || project.SingleImages is { Count: > 0 }
+            || project.Scenes is { Count: > 0 } || project.SingleMeshes is { Count: > 0 }
+            ? SearchItemSchema : CurrentSchema;
 
     [JsonPropertyName("schema")] public int Schema { get; set; } = CurrentSchema;
     [JsonPropertyName("app_version")] public string? AppVersion { get; set; }
@@ -33,6 +45,63 @@ public sealed class AuthoredProject
     [JsonPropertyName("edit_definitions")] public List<EditDefinition> EditDefinitions { get; set; } = new();
     [JsonPropertyName("always")] public List<string> Always { get; set; } = new();
     [JsonPropertyName("key_groups")] public List<KeyGroup> KeyGroups { get; set; } = new();
+
+    /// <summary>The game models the mod holds as items, in the order they were added, so the mod reopens with
+    /// no search. Null when it holds none, which keeps the manifest as it was before game models existed.</summary>
+    [JsonPropertyName("game_models")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<GameModelItem>? GameModels { get; set; }
+
+    /// <summary>The single images the mod holds as items, in the order they were added, so the mod reopens with
+    /// no search. Null when it holds none.</summary>
+    [JsonPropertyName("single_images")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<SingleImageItem>? SingleImages { get; set; }
+
+    /// <summary>The scenes the mod holds as items, in the order they were added, so the mod reopens with no
+    /// search. Null when it holds none.</summary>
+    [JsonPropertyName("scenes")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<SceneItem>? Scenes { get; set; }
+
+    /// <summary>The single meshes the mod holds as items, in the order they were added, so the mod reopens with
+    /// no search. Null when it holds none.</summary>
+    [JsonPropertyName("single_meshes")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<SingleMeshItem>? SingleMeshes { get; set; }
+
+    /// <summary>The name the item (<paramref name="subject"/>, <paramref name="outfit"/>) is shown by where its
+    /// subject is an identity this mod minted for an item the game search found. That identity never reaches
+    /// the screen, a build line or a shipped file: the item's name stands in its place. Null for every other
+    /// item, whose subject is the character it is shown by.</summary>
+    public string? SearchItemName(string subject, string outfit)
+    {
+        foreach (var model in GameModels ?? Enumerable.Empty<GameModelItem>())
+            if (string.Equals(model.Id, subject, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(model.Name, outfit, StringComparison.OrdinalIgnoreCase))
+                return model.Name;
+        foreach (var image in SingleImages ?? Enumerable.Empty<SingleImageItem>())
+            if (string.Equals(image.Id, subject, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(image.Name, outfit, StringComparison.Ordinal))
+                return image.Name;
+        foreach (var scene in Scenes ?? Enumerable.Empty<SceneItem>())
+            if (string.Equals(scene.Id, subject, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(scene.Name, outfit, StringComparison.Ordinal))
+                return scene.Name;
+        foreach (var mesh in SingleMeshes ?? Enumerable.Empty<SingleMeshItem>())
+            if (string.Equals(mesh.Id, subject, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(mesh.Name, outfit, StringComparison.Ordinal))
+                return mesh.Name;
+        return null;
+    }
+
+    /// <summary>Whether (<paramref name="subject"/>, <paramref name="outfit"/>) is a single mesh the project
+    /// holds, whose one part has a mesh and no renderer.</summary>
+    public bool IsSingleMesh(string subject, string outfit) =>
+        SingleMeshes?.Any(mesh => mesh is not null
+            && string.Equals(mesh.Id, subject, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(mesh.Name, outfit, StringComparison.Ordinal)) == true;
+
     /// <summary>Materialized workspace inventory used to project the existing one-edit-per-part controls.
     /// It carries no edit, visibility, build-inclusion, key or ramp decisions; those are reconstructed
     /// exclusively from <see cref="EditDefinitions"/>, <see cref="Always"/> and
@@ -66,6 +135,94 @@ public sealed class AuthoredProject
     }
 }
 
+/// <summary>A prefab the game ships that is in no roster tab, held by the mod as an item. Its parts, edits,
+/// placements and selection are those of the item whose subject is <see cref="Id"/> and whose outfit is
+/// <see cref="Name"/>, the name of the model's root object, which the subject reader reads it by. The game
+/// ships distinct models under one name, so the name alone is not the item. The record reaches the model with
+/// no search.</summary>
+public sealed class GameModelItem
+{
+    /// <summary>The item's own identity in this mod, minted when it is added and never shown.</summary>
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+
+    /// <summary>The root object's name, as the game names it.</summary>
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+
+    /// <summary>The root object in the game build it was added in.</summary>
+    [JsonPropertyName("root")] public GameAssetRef Root { get; set; } = new();
+
+    /// <summary>The logical bundles other than the root's that the model's renderers reach in that build:
+    /// their meshes', materials' and textures'. They stand in for the dependency list the catalog does not
+    /// give a bundle read directly.</summary>
+    [JsonPropertyName("bundles")] public List<string> Bundles { get; set; } = new();
+}
+
+/// <summary>An image the game ships that no part of any item binds, held by the mod as an item of one part
+/// with one image and no mesh. The item's subject is <see cref="Id"/> and its outfit is <see cref="Name"/>;
+/// its one part names no renderer, since there is none. The image is the image by its name, size and format:
+/// the game stores some images more than once under one name, and the item covers every such copy.</summary>
+public sealed class SingleImageItem
+{
+    /// <summary>The item's own identity in this mod, minted when it is added and never shown.</summary>
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+
+    /// <summary>The image's name, as the game names it.</summary>
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+
+    [JsonPropertyName("width")] public int Width { get; set; }
+    [JsonPropertyName("height")] public int Height { get; set; }
+
+    /// <summary>The image's stored format, as the game records it.</summary>
+    [JsonPropertyName("format")] public int Format { get; set; }
+
+    /// <summary>Every copy of the image in the game build it was added in.</summary>
+    [JsonPropertyName("images")] public List<GameAssetRef> Images { get; set; } = new();
+}
+
+/// <summary>A scene the game ships, held by the mod as an item. Its parts are the distinct meshes its renderers
+/// draw. Its parts, edits, placements and selection are those of the item whose subject is <see cref="Id"/>
+/// and whose outfit is <see cref="Name"/>. The game ships distinct scenes under one name, so the name alone is
+/// not the item. The record reaches the scene with no search.</summary>
+public sealed class SceneItem
+{
+    /// <summary>The item's own identity in this mod, minted when it is added and never shown.</summary>
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+
+    /// <summary>The scene's name, as the game names it.</summary>
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+
+    /// <summary>The game build the scene was added in.</summary>
+    [JsonPropertyName("game_build")] public string GameBuild { get; set; } = "";
+
+    /// <summary>The logical bundle that holds the scene in that build.</summary>
+    [JsonPropertyName("bundle")] public string Bundle { get; set; } = "";
+
+    /// <summary>The other logical bundles the scene's renderers reach in that build: their meshes',
+    /// materials' and textures'.</summary>
+    [JsonPropertyName("bundles")] public List<string> Bundles { get; set; } = new();
+}
+
+/// <summary>A mesh the game ships that is a part of no item, held by the mod as an item of one part: the mesh.
+/// It has no materials and no renderer, since nothing the app can read draws it. The item's subject is
+/// <see cref="Id"/> and its outfit is <see cref="Name"/>; its one part is named after the mesh.</summary>
+public sealed class SingleMeshItem
+{
+    /// <summary>The item's own identity in this mod, minted when it is added and never shown.</summary>
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+
+    /// <summary>The mesh's name, as the game names it.</summary>
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+
+    /// <summary>How many vertices the mesh holds: with its name, what finds it again after a game update.</summary>
+    [JsonPropertyName("vertex_count")] public int VertexCount { get; set; }
+
+    /// <summary>The mesh carries a skin (bone hashes).</summary>
+    [JsonPropertyName("skinned")] public bool Skinned { get; set; }
+
+    /// <summary>The mesh object in the game build it was added in.</summary>
+    [JsonPropertyName("mesh")] public GameAssetRef Mesh { get; set; } = new();
+}
+
 /// <summary>One immutable object in one game build. The name is display metadata; the build, logical
 /// bundle and path id are its identity.</summary>
 public sealed class GameAssetRef
@@ -76,6 +233,12 @@ public sealed class GameAssetRef
     [JsonPropertyName("name")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Name { get; set; }
+
+    /// <summary>Which serialized file of the bundle holds the object, where it is not the first. A bundle can
+    /// hold several, and a path id names an object only inside its own file. Absent means the first.</summary>
+    [JsonPropertyName("file")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int File { get; set; }
 }
 
 public enum ProjectAssetKind
@@ -122,6 +285,12 @@ public sealed class ProjectAsset
     [JsonPropertyName("hidden_centred")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? HiddenCentred { get; set; }
+    /// <summary>Picture only: the SHA-256 of the file's bytes as this app wrote them, so a build can tell a
+    /// file changed outside the app (<see cref="PictureContent"/>). Absent on a picture whose file was not in
+    /// the mod folder when the mod was opened.</summary>
+    [JsonPropertyName("content_sha256")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ContentSha256 { get; set; }
 }
 
 /// <summary>A narrow semantic authored value. The semantic is the portable identity; a backend-specific
@@ -177,6 +346,9 @@ public enum TargetInputKind
     /// <summary>An ordinary texture binding with no known special semantics. The exact shader property is
     /// the slot identity; this coarse value says only that the binding takes an ordinary picture.</summary>
     Texture,
+    /// <summary>The one image of a part that has no mesh (<see cref="SingleImageItem"/>). The slot names the
+    /// image itself (<see cref="TargetSlot.Image"/>) and no renderer, mesh, material or shader property.</summary>
+    Image,
 }
 
 /// <summary>Whether a slot belongs to the installed game object or to geometry created by this edit.
@@ -221,13 +393,30 @@ public sealed class TargetSlot
     [JsonPropertyName("semantic")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Semantic { get; set; }
-    [JsonPropertyName("renderer")] public GameAssetRef Renderer { get; set; } = new();
+    /// <summary>The renderer the slot's part draws with. An image slot's part and a single mesh's part have
+    /// none: an empty one stands here in memory and is never written.</summary>
+    [JsonIgnore] public GameAssetRef Renderer { get; set; } = new();
+
+    [JsonPropertyName("renderer")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GameAssetRef? RendererRecord
+    {
+        get => Input == TargetInputKind.Image
+            || (Renderer.LogicalBundle.Length == 0 && Renderer.PathId == 0) ? null : Renderer;
+        set => Renderer = value ?? new GameAssetRef();
+    }
     [JsonPropertyName("mesh")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public GameAssetRef? Mesh { get; set; }
     [JsonPropertyName("material")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public GameAssetRef? Material { get; set; }
+
+    /// <summary>The image an <see cref="TargetInputKind.Image"/> slot binds, in the game build the slot was
+    /// resolved in: the first copy of its item's image. Null on every other slot.</summary>
+    [JsonPropertyName("image")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GameAssetRef? Image { get; set; }
 
     /// <summary>The current install's index count at this material position. Derived during re-anchoring,
     /// never authored or persisted; zero proves that the game submits no carrier geometry here.</summary>
@@ -429,6 +618,10 @@ internal static class AuthoredWorkspaceNormalizer
             if (edit?.DisabledMaterialEffects is { Count: 0 }) edit.DisabledMaterialEffects = null;
             if (edit?.CopiedMaterialShading is { Count: 0 }) edit.CopiedMaterialShading = null;
         }
+        if (project.GameModels is { Count: 0 }) project.GameModels = null;
+        if (project.SingleImages is { Count: 0 }) project.SingleImages = null;
+        if (project.Scenes is { Count: 0 }) project.Scenes = null;
+        if (project.SingleMeshes is { Count: 0 }) project.SingleMeshes = null;
         var index = project.WorkspaceIndex;
         if (index?.LegacyTargets is not { } legacy) return;
 
@@ -556,7 +749,7 @@ internal static class AuthoredWorkspaceNormalizer
     private static GameAssetRef Clone(GameAssetRef source) => new()
     {
         GameBuild = source.GameBuild, LogicalBundle = source.LogicalBundle,
-        PathId = source.PathId, Name = source.Name,
+        PathId = source.PathId, Name = source.Name, File = source.File,
     };
 }
 
@@ -567,8 +760,8 @@ public static class AuthoredProjectValidator
     public static IReadOnlyList<string> Errors(AuthoredProject project)
     {
         var errors = new List<string>();
-        if (project.Schema != AuthoredProject.CurrentSchema)
-            errors.Add($"schema must be {AuthoredProject.CurrentSchema}");
+        if (project.Schema != AuthoredProject.SchemaFor(project))
+            errors.Add($"schema must be {AuthoredProject.SchemaFor(project)}");
         if (project.Info is null) errors.Add("info is required");
         if (project.Always is null) errors.Add("always list is required");
 
@@ -619,6 +812,13 @@ public static class AuthoredProjectValidator
             }
             else if (asset.Value is not null)
                 errors.Add($"{at} carries a structured value for {asset.Kind}");
+            if (asset.ContentSha256 is { } content)
+            {
+                if (asset.Kind != ProjectAssetKind.Picture)
+                    errors.Add($"{at} carries a content record for {asset.Kind}");
+                else if (!PictureContent.IsRecord(content))
+                    errors.Add($"{at} has a malformed content record");
+            }
             if (asset.Source is not null)
             {
                 int sources = (asset.Source.GameAsset is null ? 0 : 1)
@@ -637,7 +837,7 @@ public static class AuthoredProjectValidator
         foreach (var slot in targetSlots.Where(s => s is not null))
         {
             string at = $"target slot '{slot.Id}'";
-            ValidatePart(slot.Part, at, errors);
+            ValidatePart(slot.Part, at, errors, IsSingleImagePart(project, slot.Part));
             if (slot.Input == TargetInputKind.Unknown) errors.Add($"{at} has no input kind");
             if (slot.Input == TargetInputKind.Texture && string.IsNullOrWhiteSpace(slot.ShaderProperty))
                 errors.Add($"{at} has no shader property");
@@ -650,7 +850,24 @@ public static class AuthoredProjectValidator
                 errors.Add($"{at} has no material-value semantic");
             if (slot.Input != TargetInputKind.MaterialValue && slot.Semantic is not null)
                 errors.Add($"{at} carries a semantic for a non-material input");
-            ValidateGameRef(slot.Renderer, $"{at} renderer", errors);
+            if (slot.Input == TargetInputKind.Image)
+            {
+                if (slot.Domain != TargetSlotDomain.Game || slot.Mesh is not null || slot.Material is not null
+                    || slot.ShaderProperty is not null || slot.SubmeshIndex is not null
+                    || slot.MaterialSlotIndex is not null)
+                    errors.Add($"{at} image slot names something other than its image");
+                if (!IsSingleImagePart(project, slot.Part)) errors.Add($"{at} image slot is not on a single image");
+                ValidateGameRef(slot.Image, $"{at} image", errors);
+                continue;
+            }
+            if (slot.Image is not null) errors.Add($"{at} names an image but is not an image slot");
+            // a single mesh's one part has a mesh and no renderer, and names none
+            if (slot.Part is { } owner && project.IsSingleMesh(owner.Subject, owner.Outfit))
+            {
+                if (slot.Renderer.LogicalBundle.Length > 0 || slot.Renderer.PathId != 0)
+                    errors.Add($"{at} names a renderer on a single mesh");
+            }
+            else ValidateGameRef(slot.Renderer, $"{at} renderer", errors);
             if (slot.Input == TargetInputKind.Geometry && slot.Mesh is null)
                 errors.Add($"{at} has no exact mesh reference");
             if (slot.Mesh is not null) ValidateGameRef(slot.Mesh, $"{at} mesh", errors);
@@ -664,7 +881,7 @@ public static class AuthoredProjectValidator
         foreach (var edit in editDefinitions.Where(e => e is not null))
         {
             string at = $"edit definition '{edit.Id}'";
-            ValidatePart(edit.Target, at, errors);
+            ValidatePart(edit.Target, at, errors, IsSingleImagePart(project, edit.Target));
             if (string.IsNullOrWhiteSpace(edit.Label)) errors.Add($"{at} has no label");
             if (edit.DisabledMaterialEffects is { } disabledEffects)
             {
@@ -763,6 +980,10 @@ public static class AuthoredProjectValidator
 
         ValidatePlacements(project.Always, edits, "always", contentLimit: false, errors);
         ValidateKeyGroups(project, edits, errors);
+        ValidateGameModels(project.GameModels, errors);
+        ValidateSingleImages(project.SingleImages, errors);
+        ValidateScenes(project.Scenes, errors);
+        ValidateSingleMeshes(project.SingleMeshes, errors);
 
         return errors;
     }
@@ -857,6 +1078,86 @@ public static class AuthoredProjectValidator
         }
     }
 
+    private static void ValidateSingleImages(IReadOnlyList<SingleImageItem>? images, List<string> errors)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var copies = new HashSet<(string, string, long)>();
+        foreach (var image in images ?? Array.Empty<SingleImageItem>())
+        {
+            if (image is null) { errors.Add("single image entry is required"); continue; }
+            string at = $"single image '{image.Name}'";
+            if (string.IsNullOrWhiteSpace(image.Name)) errors.Add("single image has no name");
+            if (string.IsNullOrWhiteSpace(image.Id)) errors.Add($"{at} has no id");
+            else if (!ids.Add(image.Id)) errors.Add($"{at} is listed more than once");
+            if (image.Width <= 0 || image.Height <= 0) errors.Add($"{at} has no size");
+            if (image.Images is not { Count: > 0 }) { errors.Add($"{at} names no image"); continue; }
+            foreach (var copy in image.Images)
+            {
+                ValidateGameRef(copy, $"{at} image", errors);
+                if (copy is not null
+                    && !copies.Add((copy.GameBuild, copy.LogicalBundle.ToLowerInvariant(), copy.PathId)))
+                    errors.Add($"{at} names an image another single image names");
+            }
+        }
+    }
+
+    private static void ValidateScenes(IReadOnlyList<SceneItem>? scenes, List<string> errors)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var places = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var scene in scenes ?? Array.Empty<SceneItem>())
+        {
+            if (scene is null) { errors.Add("scene entry is required"); continue; }
+            string at = $"scene '{scene.Name}'";
+            if (string.IsNullOrWhiteSpace(scene.Name)) errors.Add("scene has no name");
+            if (string.IsNullOrWhiteSpace(scene.Id)) errors.Add($"{at} has no id");
+            else if (!ids.Add(scene.Id)) errors.Add($"{at} is listed more than once");
+            if (string.IsNullOrWhiteSpace(scene.GameBuild)) errors.Add($"{at} has no game build");
+            if (string.IsNullOrWhiteSpace(scene.Bundle)) errors.Add($"{at} has no bundle");
+            else if (!places.Add($"{scene.GameBuild}\u001f{scene.Bundle}\u001f{scene.Name}"))
+                errors.Add($"{at} names a scene another scene names");
+            if (scene.Bundles is null || scene.Bundles.Any(string.IsNullOrWhiteSpace))
+                errors.Add($"{at} has an empty bundle");
+        }
+    }
+
+    private static void ValidateSingleMeshes(IReadOnlyList<SingleMeshItem>? meshes, List<string> errors)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var objects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var mesh in meshes ?? Array.Empty<SingleMeshItem>())
+        {
+            if (mesh is null) { errors.Add("single mesh entry is required"); continue; }
+            string at = $"single mesh '{mesh.Name}'";
+            if (string.IsNullOrWhiteSpace(mesh.Name)) errors.Add("single mesh has no name");
+            if (string.IsNullOrWhiteSpace(mesh.Id)) errors.Add($"{at} has no id");
+            else if (!ids.Add(mesh.Id)) errors.Add($"{at} is listed more than once");
+            ValidateGameRef(mesh.Mesh, $"{at} mesh", errors);
+            if (mesh.Mesh is { } m
+                && !objects.Add($"{m.GameBuild}\u001f{m.LogicalBundle}\u001f{m.File}\u001f{m.PathId}"))
+                errors.Add($"{at} names a mesh another single mesh names");
+        }
+    }
+
+    private static void ValidateGameModels(IReadOnlyList<GameModelItem>? models, List<string> errors)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var model in models ?? Array.Empty<GameModelItem>())
+        {
+            if (model is null) { errors.Add("game model entry is required"); continue; }
+            string at = $"game model '{model.Name}'";
+            if (string.IsNullOrWhiteSpace(model.Name)) errors.Add("game model has no name");
+            if (string.IsNullOrWhiteSpace(model.Id)) errors.Add($"{at} has no id");
+            else if (!ids.Add(model.Id)) errors.Add($"{at} is listed more than once");
+            if (model.Root is { } root && !roots.Add($"{root.GameBuild}\u001f{root.LogicalBundle}\u001f{root.PathId}"))
+                errors.Add($"{at} names a root another game model names");
+            ValidateGameRef(model.Root, $"{at} root", errors);
+            if (model.Bundles is null || model.Bundles.Any(string.IsNullOrWhiteSpace))
+                errors.Add($"{at} has an empty bundle");
+        }
+    }
+
     internal static string StateSignature(KeyGroupState state) => string.Join('\x1e',
         (state.ActiveEditIds ?? new List<string>()).OrderBy(id => id, StringComparer.Ordinal));
 
@@ -935,7 +1236,8 @@ public static class AuthoredProjectValidator
     {
         (ProjectAssetKind.Geometry, TargetInputKind.Geometry) => true,
         (ProjectAssetKind.Picture, TargetInputKind.BaseColor or TargetInputKind.Normal
-            or TargetInputKind.Rmo or TargetInputKind.Blend or TargetInputKind.Texture) => true,
+            or TargetInputKind.Rmo or TargetInputKind.Blend or TargetInputKind.Texture
+            or TargetInputKind.Image) => true,
         (ProjectAssetKind.Ramp, TargetInputKind.Ramp) => true,
         (ProjectAssetKind.StructuredValue, TargetInputKind.RmoAlpha or TargetInputKind.MaterialValue) => true,
         _ => false,
@@ -954,13 +1256,21 @@ public static class AuthoredProjectValidator
         if (value.PathId == 0) errors.Add($"{at} has no path id");
     }
 
-    private static void ValidatePart(TargetPart? part, string at, List<string> errors)
+    /// <param name="imagePart">The part is a single image's one part, which has no renderer and names none.</param>
+    private static void ValidatePart(TargetPart? part, string at, List<string> errors, bool imagePart = false)
     {
         if (part is null) { errors.Add($"{at} has no target part"); return; }
         if (string.IsNullOrWhiteSpace(part.Subject)) errors.Add($"{at} has no subject");
         if (string.IsNullOrWhiteSpace(part.Outfit)) errors.Add($"{at} has no outfit");
-        if (string.IsNullOrWhiteSpace(part.RendererSlot)) errors.Add($"{at} has no renderer slot");
+        if (imagePart ? part.RendererSlot is not "" : string.IsNullOrWhiteSpace(part.RendererSlot))
+            errors.Add(imagePart ? $"{at} names a renderer on a single image" : $"{at} has no renderer slot");
     }
+
+    /// <summary>Whether <paramref name="part"/> is the one part of a single image the project holds.</summary>
+    private static bool IsSingleImagePart(AuthoredProject project, TargetPart? part) =>
+        part is not null && project.SingleImages?.Any(image => image is not null
+            && string.Equals(image.Id, part.Subject, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(image.Name, part.Outfit, StringComparison.Ordinal)) == true;
 
     internal static bool IsProjectRelativeFile(string? path)
     {
@@ -996,6 +1306,7 @@ public static class AuthoredProjectSerializer
     public static string Serialize(AuthoredProject project)
     {
         AuthoredWorkspaceNormalizer.Normalize(project);
+        project.Schema = AuthoredProject.SchemaFor(project);
         ThrowIfInvalid(project);
         return JsonSerializer.Serialize(project, Json);
     }
@@ -1022,7 +1333,7 @@ public static class AuthoredProjectSerializer
     {
         int schema = ReadSchema(json);
         if (!AuthoredProject.IsAuthored(schema))
-            throw new InvalidDataException(schema > AuthoredProject.CurrentSchema
+            throw new InvalidDataException(schema > AuthoredProject.SearchItemSchema
                 ? NewerProject(mod) : CoreStrings.ProjectDamaged);
 
         AuthoredProject? project;
@@ -1031,9 +1342,9 @@ public static class AuthoredProjectSerializer
         if (project is null) throw new InvalidDataException(CoreStrings.ProjectDamaged);
         // An earlier authored schema lacks only fields that are optional in the current one, so it is the
         // current schema as it stands.
-        project.Schema = AuthoredProject.CurrentSchema;
         DropAlternateTierGeometry(project);
         AuthoredWorkspaceNormalizer.Normalize(project);
+        project.Schema = AuthoredProject.SchemaFor(project);
         ThrowIfInvalid(project);
         return project;
     }

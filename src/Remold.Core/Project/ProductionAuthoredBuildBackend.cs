@@ -29,23 +29,45 @@ public sealed class ProductionAuthoredBuildBackend : IAuthoredBuildBackend
     private readonly IMaterialGameValueReader _materialValues;
     private readonly Func<TargetSlot, string?>? _meshReplaceBlock;
     private readonly Func<TargetSlot, IReadOnlyList<MaterialEffectOperation>?>? _effectEvidence;
+    private readonly Func<TargetSlot, bool>? _meshLosesExpressions;
+    private readonly Func<TargetSlot, ProjectAsset, string?>? _replacementBlock;
+    private readonly Func<TargetPart, string?>? _itemProblem;
 
+    /// <param name="replacementBlock">Why the mesh file an edit replaces the slot's game mesh with cannot be
+    /// built, as the plan verdict's own reason, or null when it can. Asked only of a full-detail geometry
+    /// slot whose replacement is a project file; without it the build execution's refusal is the only
+    /// one.</param>
     /// <param name="meshReplaceBlock">Why the slot's game mesh cannot take replacement geometry, as the
     /// plan verdict's own reason, or null when it can. Asked only of geometry slots with active replacement
     /// work; without it the backend cannot judge the mesh and the build execution's refusal is the
     /// backstop.</param>
+    /// <param name="itemProblem">Why a part's whole item cannot be named in this install, as the clause a part
+    /// the install does not answer for is refused with in place of the part's own; null where the item is not
+    /// the reason.</param>
+    /// <param name="meshLosesExpressions">Whether replacing the slot's game mesh leaves the game's
+    /// expressions off the replacement (<see cref="IAuthoredBuildBackend.ReplaceLosesExpressions"/>). Without
+    /// it the plan says nothing about expressions.</param>
     public ProductionAuthoredBuildBackend(Func<TargetPart, LegacyResolvedPart?> resolvePart,
         Func<TargetSlot, MaterialRenderEvidence?>? materialEvidence = null,
         IMaterialGameValueReader? materialValues = null,
         Func<TargetSlot, string?>? meshReplaceBlock = null,
-        Func<TargetSlot, IReadOnlyList<MaterialEffectOperation>?>? effectEvidence = null)
+        Func<TargetSlot, IReadOnlyList<MaterialEffectOperation>?>? effectEvidence = null,
+        Func<TargetSlot, bool>? meshLosesExpressions = null,
+        Func<TargetSlot, ProjectAsset, string?>? replacementBlock = null,
+        Func<TargetPart, string?>? itemProblem = null)
     {
+        _replacementBlock = replacementBlock;
+        _itemProblem = itemProblem;
         _resolvePart = resolvePart ?? throw new ArgumentNullException(nameof(resolvePart));
         _materialEvidence = materialEvidence;
         _materialValues = materialValues ?? new MaterialFamilyValueReader();
         _meshReplaceBlock = meshReplaceBlock;
         _effectEvidence = effectEvidence;
+        _meshLosesExpressions = meshLosesExpressions;
     }
+
+    public bool ReplaceLosesExpressions(TargetSlot currentSlot) =>
+        _meshLosesExpressions?.Invoke(currentSlot) == true;
 
     public BuildSlotResolution ResolveSlot(TargetSlot authoredSlot)
     {
@@ -64,7 +86,20 @@ public sealed class ProductionAuthoredBuildBackend : IAuthoredBuildBackend
         }
         if (part is null)
             return new BuildSlotResolution(BuildPlanVerdict.Unresolved, null,
-                CoreStrings.PlanReasonPartGone);
+                _itemProblem?.Invoke(authoredSlot.Part) ?? CoreStrings.PlanReasonPartGone);
+
+        // a part with no mesh has one image and binds nothing else
+        if (part.Image is { } image)
+            return authoredSlot.Input == TargetInputKind.Image && Exact(image)
+                ? new BuildSlotResolution(BuildPlanVerdict.Resolved, new TargetSlot
+                {
+                    Id = authoredSlot.Id,
+                    Part = Clone(authoredSlot.Part),
+                    Input = TargetInputKind.Image,
+                    Domain = TargetSlotDomain.Game,
+                    Image = Clone(image),
+                }, "the image resolved to exact current-install objects")
+                : new BuildSlotResolution(BuildPlanVerdict.Unresolved, null, CoreStrings.PlanReasonPartGone);
 
         GameAssetRef renderer = part.Renderer;
         GameAssetRef mesh = part.Mesh;
@@ -84,7 +119,8 @@ public sealed class ProductionAuthoredBuildBackend : IAuthoredBuildBackend
             renderer = tiers[0].Renderer;
             mesh = tiers[0].Mesh;
         }
-        if (!Exact(renderer) || !Exact(mesh))
+        // a single mesh's part has a mesh and no renderer
+        if ((!part.MeshOnly && !Exact(renderer)) || !Exact(mesh))
             return new BuildSlotResolution(BuildPlanVerdict.Unresolved, null,
                 CoreStrings.PlanReasonMeshUnidentified);
 
@@ -130,6 +166,10 @@ public sealed class ProductionAuthoredBuildBackend : IAuthoredBuildBackend
             Mesh = Clone(mesh),
             Material = material is null ? null : Clone(material),
             DrawIndexCount = drawIndexCount,
+            // the mesh slot answers for the whole part: which of its materials draw at all, which is what
+            // says where a replacement's ranges fold
+            MaterialIndexCounts = authoredSlot.Input == TargetInputKind.Geometry
+                ? part.MaterialIndexCounts?.ToArray() : null,
         }, "the structural route resolved to exact current-install objects");
     }
 
@@ -156,7 +196,7 @@ public sealed class ProductionAuthoredBuildBackend : IAuthoredBuildBackend
             return Block(BuildPlanVerdict.Unsupported, CoreStrings.PlanReasonValueNotBuildable);
 
         // Replacement geometry is a capability of the GAME mesh, not of the replacement: a mesh the swap
-        // routes cannot take (blend shapes, an unreadable skin shape, a spring rig) blocks at plan
+        // routes cannot take (an unreadable skin shape, blend shapes with no skin) blocks at plan
         // altitude, where the ③ page can name the edit — the build execution's own refusal stays behind
         // it as the drift backstop.
         if (request.CurrentSlot.Input == TargetInputKind.Geometry
@@ -164,6 +204,16 @@ public sealed class ProductionAuthoredBuildBackend : IAuthoredBuildBackend
                 or EffectiveValueKind.SourceGameSlot
             && _meshReplaceBlock?.Invoke(request.CurrentSlot) is { } meshBlocked)
             return Block(BuildPlanVerdict.Unsupported, meshBlocked);
+
+        // The replacement itself can also be one the build refuses: a mesh weighted outside its part's own
+        // bones. Asked of the part's full-detail mesh, whose bone table is the one the build holds a
+        // replacement to.
+        if (request.CurrentSlot.Input == TargetInputKind.Geometry
+            && request.EffectiveValue is { Kind: EffectiveValueKind.ProjectAsset, ProjectAsset: { } replacement }
+            && (request.CurrentSlot.Tier is null
+                || string.Equals(request.CurrentSlot.Tier, "lod0", StringComparison.OrdinalIgnoreCase))
+            && _replacementBlock?.Invoke(request.CurrentSlot, replacement) is { } replacementBlocked)
+            return Block(BuildPlanVerdict.NeedsRepair, replacementBlocked);
 
         var proof = Targeting(request);
         if (proof.Decision is { } failure) return failure;
@@ -360,6 +410,7 @@ public sealed class ProductionAuthoredBuildBackend : IAuthoredBuildBackend
 
         string kind = slot.Input switch
         {
+            TargetInputKind.Image => "exact-image-resource",
             TargetInputKind.Geometry => "renderer-index-buffer-and-draw-range",
             TargetInputKind.BaseColor or TargetInputKind.Normal or TargetInputKind.Rmo
                 or TargetInputKind.Blend or TargetInputKind.Texture
@@ -432,7 +483,7 @@ public sealed class ProductionAuthoredBuildBackend : IAuthoredBuildBackend
         BuildPlanVerdict verdict, string reason) => (null, reason, Block(verdict, reason));
 
     private static BuildTargetingProof Proof(TargetSlot slot, string kind) =>
-        new(kind, ObjectId(slot.Renderer)
+        new(kind, slot.Image is { } image ? ObjectId(image) : ObjectId(slot.Renderer)
             + (slot.Input == TargetInputKind.Geometry && slot.Mesh is not null
                 ? " / " + ObjectId(slot.Mesh) : "")
             + (slot.SubmeshIndex is { } submesh
@@ -448,7 +499,7 @@ public sealed class ProductionAuthoredBuildBackend : IAuthoredBuildBackend
         && !string.IsNullOrWhiteSpace(value.LogicalBundle) && value.PathId != 0;
 
     private static string ObjectId(GameAssetRef value) =>
-        $"{value.GameBuild}:{value.LogicalBundle}:{value.PathId}";
+        $"{value.GameBuild}:{value.LogicalBundle}:{value.PathId}" + (value.File == 0 ? "" : $"@{value.File}");
 
     private static TargetPart Clone(TargetPart source) => new()
     {
@@ -463,5 +514,6 @@ public sealed class ProductionAuthoredBuildBackend : IAuthoredBuildBackend
         LogicalBundle = source.LogicalBundle,
         PathId = source.PathId,
         Name = source.Name,
+        File = source.File,
     };
 }

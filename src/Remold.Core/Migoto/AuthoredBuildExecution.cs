@@ -59,6 +59,10 @@ internal sealed class BuildWorkItem
     /// <summary>Replace only — the authored donor glb, weighted to the outfit's reference armature.</summary>
     public string? DonorFile { get; init; }
 
+    /// <summary>A retexture of a part with no mesh only — the picture that replaces the part's one image. The
+    /// image itself is the item's, as the install names it (<see cref="BuildEnv.SingleImageOf"/>).</summary>
+    public string? ImageFile { get; init; }
+
     /// <summary>Replace: per-donor-submesh texture set. Retexture: per-VANILLA-submesh. Read off THIS
     /// state's own bindings, so a part replaced differently in two states never ships one state's pictures
     /// twice.</summary>
@@ -97,6 +101,7 @@ internal sealed class BuildWorkItem
     public IEnumerable<string> ReferencedFiles()
     {
         if (DonorFile is not null) yield return DonorFile;
+        if (ImageFile is not null) yield return ImageFile;
         if (Textures is not null)
             foreach (var t in Textures)
             {
@@ -251,7 +256,7 @@ public sealed class AuthoredBuildExecution
             });
             if (crossGroupHide)
             {
-                flagName = FlagName(part.Target, flags.Select(flag => flag.Name));
+                flagName = FlagName(project, part.Target, flags.Select(flag => flag.Name));
                 flags.Add(new HiddenFlag(flagName, hiddenPositions));
             }
 
@@ -264,7 +269,7 @@ public sealed class AuthoredBuildExecution
                 string? shownName = null;
                 if (positions.Count > 1)
                 {
-                    shownName = FlagName(part.Target, shownFlags.Select(flag => flag.Name));
+                    shownName = FlagName(project, part.Target, shownFlags.Select(flag => flag.Name));
                     shownFlags.Add(new ShownFlag(shownName, positions
                         .Select(condition => new KeyRef(condition.Key!, condition.StateIndex)).ToArray()));
                 }
@@ -425,12 +430,16 @@ public sealed class AuthoredBuildExecution
 
     /// <summary>An ini-safe flag name for one part, unique among <paramref name="taken"/>. The hider and
     /// content flags live in separate variable namespaces, so each list is uniquified against itself: two
-    /// changes of ONE part each answering several positions is what needs the numbering.</summary>
-    private static string FlagName(TargetPart target, IEnumerable<string> taken)
+    /// changes of ONE part each answering several positions is what needs the numbering. An item the game
+    /// search found is named by its own name: the identity the mod minted for it never reaches a shipped
+    /// file.</summary>
+    private static string FlagName(AuthoredProject project, TargetPart target, IEnumerable<string> taken)
     {
         var claimed = new HashSet<string>(taken, StringComparer.Ordinal);
         var sb = new System.Text.StringBuilder();
-        foreach (char c in $"{target.Subject}_{target.Outfit}_{target.RendererSlot}")
+        string named = project.SearchItemName(target.Subject, target.Outfit) is { } item
+            ? $"{item}_{target.RendererSlot}" : $"{target.Subject}_{target.Outfit}_{target.RendererSlot}";
+        foreach (char c in named)
             sb.Append(char.IsLetterOrDigit(c) ? char.ToLowerInvariant(c) : '_');
         string stem = sb.ToString(), pick = stem;
         for (int n = 2; claimed.Contains(pick); n++) pick = $"{stem}_{n}";
@@ -449,6 +458,21 @@ public sealed class AuthoredBuildExecution
             binding.AuthoredSlot, binding.EffectiveValue?.ProjectAsset)).ToList();
         var toggle = operation.EditDefinitionId is { } editId
             ? released.GetValueOrDefault(editId) : null;
+        // a part with no mesh binds its one image and nothing else
+        if (bindings.FirstOrDefault(binding => binding.AuthoredSlot.Input == TargetInputKind.Image) is { } image)
+            return image.EffectiveValue?.ProjectAsset is { Kind: ProjectAssetKind.Picture } picture
+                ? new BuildWorkItem
+                {
+                    Character = part.Target.Subject,
+                    Outfit = part.Target.Outfit,
+                    Mesh = part.Target.RendererSlot,
+                    Verb = EditVerbs.Retexture,
+                    ImageFile = picture.File,
+                    Gate = gate,
+                    Operation = operation,
+                    Toggle = toggle,
+                }
+                : null;
         var geometry = bindings.FirstOrDefault(binding =>
             binding.AuthoredSlot.Input == TargetInputKind.Geometry
             && (binding.AuthoredSlot.Tier is null || string.Equals(binding.AuthoredSlot.Tier,

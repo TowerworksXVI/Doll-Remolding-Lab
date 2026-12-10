@@ -132,6 +132,10 @@ public enum MapAnswer
     /// showed is a material with nothing there, and that is what lands — flat where a flat map exists
     /// (normal, RMO), the original picture where none does (base colour, other properties).</summary>
     Removed,
+    /// <summary>The session could not send this slot its picture, because the picture could not be read when
+    /// the session opened. Blender was handed nothing for the slot, so nothing that came back speaks for
+    /// it. Not an ask: the slot keeps the binding it has.</summary>
+    Unsent,
 }
 
 /// <summary>The picture a session sent one slot, as an untouched answer names it: the file, and whether it
@@ -304,6 +308,13 @@ public static class PreviewMaps
         [JsonPropertyName("bindings")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public List<TransportBinding>? Bindings { get; set; }
+        /// <summary>The slots whose picture could not be read when the file was written, so the file holds
+        /// no image for them: each as the binding it would have been, with the picture that would not read
+        /// as its source and no outbound hash. A send back asks nothing of such a slot
+        /// (<see cref="MapAnswer.Unsent"/>).</summary>
+        [JsonPropertyName("unsent")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<TransportBinding>? Unsent { get; set; }
         /// <summary>The scene-rest uprighting the glb's geometry is baked by (<see cref="RestBake"/>,
         /// 16 floats); absent on a file in bind space.</summary>
         [JsonPropertyName("baked_rest")]
@@ -331,6 +342,12 @@ public static class PreviewMaps
         [JsonPropertyName("hidden_centred")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public bool? HiddenCentred { get; set; }
+        /// <summary>The part's own full-detail bone table, as eight-digit hex hashes: the only bones a build
+        /// lets a replacement of the part weight. Written by the part's own rigged export; absent
+        /// elsewhere.</summary>
+        [JsonPropertyName("own_bones")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<string>? OwnBones { get; set; }
     }
 
     /// <summary>What an export says beside a part's glb about the parts its subject starts hidden: the
@@ -401,6 +418,10 @@ public static class PreviewMaps
                 HiddenBones = doc.HiddenBones,
                 StockMixes = doc.StockMixes,
                 HiddenCentred = doc.HiddenCentred,
+                OwnBones = doc.OwnBones,
+                // which slots hold no picture is part of what the file says; the picture that would not
+                // read is not a dependency
+                Unsent = doc.Unsent?.Select(binding => binding with { Source = "" }).ToList(),
             };
             Bytes(JsonSerializer.SerializeToUtf8Bytes(contentAddressed, JsonOpts));
             return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
@@ -468,6 +489,14 @@ public static class PreviewMaps
             HiddenBones = doc.HiddenBones,
             StockMixes = doc.StockMixes,
             HiddenCentred = doc.HiddenCentred,
+            OwnBones = doc.OwnBones,
+            // named where it is: a picture that could not be read is not one to copy
+            Unsent = doc.Unsent?.Select(binding => binding with
+            {
+                Source = string.IsNullOrWhiteSpace(binding.Source) ? binding.Source
+                    : Path.GetRelativePath(destinationDirectory,
+                        Path.GetFullPath(Path.Combine(sourceDirectory, binding.Source))),
+            }).ToList(),
         };
         File.WriteAllText(SidecarPath(destination), JsonSerializer.Serialize(portable, JsonOpts));
     }
@@ -815,11 +844,14 @@ public static class PreviewMaps
     /// slot rows carry content hashes, which no move touches. <paramref name="bakedRest"/> and
     /// <paramref name="shift"/> say which space the geometry is in; <paramref name="hidden"/> says what the
     /// export read about the subject's hidden parts; <paramref name="hiddenCentred"/> marks a file prepared
-    /// for a session in which hidden parts open centred.</summary>
+    /// for a session in which hidden parts open centred; <paramref name="ownBones"/> is the part's own bone
+    /// table as eight-digit hex hashes; <paramref name="unsent"/> names the slots whose picture could not be
+    /// read, which the file holds no image for.</summary>
     public static void WriteSidecar(string glbPath, IEnumerable<Entry> entries,
         IEnumerable<SubmeshSource> submeshes, IEnumerable<SlotSource>? slots = null,
         IEnumerable<TransportBinding>? bindings = null, IReadOnlyList<float>? bakedRest = null,
-        IReadOnlyList<float>? shift = null, HiddenFacts? hidden = null, bool hiddenCentred = false)
+        IReadOnlyList<float>? shift = null, HiddenFacts? hidden = null, bool hiddenCentred = false,
+        IReadOnlyList<string>? ownBones = null, IEnumerable<TransportBinding>? unsent = null)
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(glbPath))!;
         var embedded = entries as IReadOnlyCollection<Entry> ?? entries.ToList();
@@ -830,8 +862,11 @@ public static class PreviewMaps
         var transport = (bindings ?? Array.Empty<TransportBinding>())
             .Select(binding => binding with { Source = Rel(dir, binding.Source) })
             .ToList();
+        var notSent = (unsent ?? Array.Empty<TransportBinding>())
+            .Select(binding => binding with { Source = Rel(dir, binding.Source), OutboundHash = "" })
+            .ToList();
         if (rel.Count == 0 && transport.Count == 0 && bakedRest is null && shift is null && hidden is null
-            && !hiddenCentred)
+            && !hiddenCentred && ownBones is null && notSent.Count == 0)
         {
             // nothing to record: clear the sidecar — a stale one would resolve an authored image as stock
             var stale = SidecarPath(glbPath);
@@ -847,11 +882,13 @@ public static class PreviewMaps
                     Submeshes = subs,
                     Slots = slots?.ToList() ?? new List<SlotSource>(),
                     Bindings = transport.Count == 0 ? null : transport,
+                    Unsent = notSent.Count == 0 ? null : notSent,
                     BakedRest = bakedRest?.ToList(),
                     Shift = shift?.ToList(),
                     HiddenBones = hidden?.Bones.ToList(),
                     StockMixes = hidden is { StockMixes: true } ? true : null,
                     HiddenCentred = hiddenCentred ? true : null,
+                    OwnBones = ownBones?.ToList(),
                 },
                 JsonOpts));
     }
@@ -886,6 +923,15 @@ public static class PreviewMaps
         return doc?.HiddenBones is { } bones ? new HiddenFacts(bones, doc.StockMixes == true) : null;
     }
 
+    /// <summary>The part's own bone table its export recorded beside a glb, as eight-digit hex hashes; null
+    /// where it recorded none.</summary>
+    public static IReadOnlyList<string>? ReadOwnBones(string glbPath)
+    {
+        var path = SidecarPath(glbPath);
+        if (!File.Exists(path)) return null;
+        return JsonSerializer.Deserialize<Sidecar>(File.ReadAllText(path), JsonOpts)?.OwnBones;
+    }
+
     /// <summary>The scene-rest uprighting a glb's geometry is baked by, as its record states it (see
     /// <see cref="RestBake"/>); null where the record says nothing, which is a file in bind space.</summary>
     public static IReadOnlyList<float>? ReadBakedRest(string glbPath)
@@ -893,6 +939,22 @@ public static class PreviewMaps
         var path = SidecarPath(glbPath);
         if (!File.Exists(path)) return null;
         return JsonSerializer.Deserialize<Sidecar>(File.ReadAllText(path), JsonOpts)?.BakedRest;
+    }
+
+    /// <summary>The slots an outbound glb's record names as not sent, because their picture could not be
+    /// read when the file was written; empty where every picture was. Source paths are made absolute.</summary>
+    public static IReadOnlyList<TransportBinding> ReadUnsentBindings(string glbPath)
+    {
+        var path = SidecarPath(glbPath);
+        if (!File.Exists(path)) return Array.Empty<TransportBinding>();
+        var rows = JsonSerializer.Deserialize<Sidecar>(File.ReadAllText(path), JsonOpts)?.Unsent;
+        if (rows is not { Count: > 0 }) return Array.Empty<TransportBinding>();
+        var dir = Path.GetDirectoryName(Path.GetFullPath(glbPath))!;
+        return rows.Select(binding => binding with
+        {
+            Source = string.IsNullOrWhiteSpace(binding.Source) ? binding.Source
+                : Path.GetFullPath(Path.Combine(dir, binding.Source)),
+        }).ToList();
     }
 
     /// <summary>The exact property bindings recorded for an outbound glb. Source paths are made absolute;

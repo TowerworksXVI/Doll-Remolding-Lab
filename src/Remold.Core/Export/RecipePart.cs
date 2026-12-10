@@ -74,7 +74,8 @@ public sealed record RecipePart(
     IReadOnlyList<RecipeTierSlot> SiblingTiers,
     string? MeshBundle = null,
     long MeshPathId = 0,
-    bool IsStatic = false)
+    bool IsStatic = false,
+    int MeshFile = 0)
 {
     /// <summary>Slot name AND mesh address present — the character/RX route.</summary>
     public bool IsRecipeBacked => !string.IsNullOrEmpty(SlotName) && !string.IsNullOrEmpty(MeshAddress);

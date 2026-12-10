@@ -82,6 +82,27 @@ public static class BuildGate
     }
 }
 
+/// <summary>What the footer says after "Build stopped:" for the exception a build run ended on. A refusal was
+/// written for the modder and is shown as it is. A file Windows would not hand the build and a disk with no
+/// room left each name their way out. Everything else is the build's own machinery, and the whole of it is in
+/// the run's log, so the line says only that it happened.</summary>
+public static class BuildFailureReason
+{
+    private const int SharingViolation = unchecked((int)0x80070020);
+    private const int LockViolation = unchecked((int)0x80070021);
+    private const int HandleDiskFull = unchecked((int)0x80070027);
+    private const int DiskFull = unchecked((int)0x80070070);
+
+    public static string Of(Exception failure) => failure switch
+    {
+        AuthoredRefusalException => failure.Message,
+        System.IO.IOException { HResult: DiskFull or HandleDiskFull } => Strings.BuildFailedDiskFull,
+        System.IO.IOException { HResult: SharingViolation or LockViolation } => Strings.BuildFailedFileInUse,
+        UnauthorizedAccessException => Strings.BuildFailedFileInUse,
+        _ => Strings.BuildFailedPlainly,
+    };
+}
+
 public sealed record BuildIssueOwner(string EditDefinitionId, string Edit, string Part);
 
 /// <summary>The attribution added around a planner reason. The reason itself remains byte-for-byte intact;

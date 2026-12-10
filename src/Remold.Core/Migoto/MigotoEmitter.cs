@@ -321,6 +321,10 @@ public sealed record PoolBuildRequest
     /// <see cref="Pipelines"/>, since both name shipped files by suffix.</summary>
     public IReadOnlyList<RigidReplace>? Rigids { get; init; }
 
+    /// <summary>The replacements the game skins, in a stable caller-chosen order. Suffixes unique across
+    /// these, <see cref="Rigids"/> and <see cref="Pipelines"/>.</summary>
+    public IReadOnlyList<SkinnedReplace>? Skinned { get; init; }
+
     /// <summary>ib hashes of outfit meshes to skip. Must not repeat any pipeline's capture hash —
     /// the runtime runs every section whose match filters pass on a hash, so a hide beside a capture
     /// would act on the same draws the capture's skip already covers.</summary>
@@ -488,8 +492,14 @@ public sealed record RetexImage(string DdsFile, KeyRef? ToggleKey = null, string
 /// <para>The override keys on the texture resource, not on any draw, so one section covers every pass,
 /// environment and LOD tier with no slot knowledge. The reach is game-wide — any mesh sampling that
 /// texture is retextured, and two mods editing the same stock texture collide by construction.</para>
+///
+/// <para>The section runs where something checks the register the texture is bound in. The loader's own
+/// configuration checks a list of registers that differs from loader to loader, so the mod checks for
+/// itself at the draws of <paramref name="Meshes"/>, the outfit's own meshes that draw the texture. A draw
+/// of any other mesh is reached only where the loader checks the register.</para>
 /// </summary>
-public sealed record RetexEntry(string Name, string Hash, IReadOnlyList<RetexImage> Images)
+public sealed record RetexEntry(string Name, string Hash, IReadOnlyList<RetexImage> Images,
+    IReadOnlyList<RetexMesh>? Meshes = null)
 {
     /// <summary>The single-image entry, which is what one claim on a stock texture comes to and what every
     /// emission that predates alternate-state retextures kept saying.</summary>
@@ -497,6 +507,12 @@ public sealed record RetexEntry(string Name, string Hash, IReadOnlyList<RetexIma
         string? shownBy = null)
         : this(name, hash, new[] { new RetexImage(ddsFile, toggleKey, shownBy) }) { }
 }
+
+/// <summary>One mesh that draws a game-wide retextured texture: the mesh's section key
+/// (<paramref name="Hash"/>), an ini-safe <paramref name="Suffix"/> naming its section where nothing else
+/// owns the key, and the ps <paramref name="Registers"/> the texture can be bound in at that mesh's draws
+/// (null = the stock picture-map range).</summary>
+public sealed record RetexMesh(string Hash, string Suffix, IReadOnlyList<int>? Registers = null);
 
 /// <summary>One mesh anchor of a draw-scoped retexture: the anchor's ib <paramref name="Hash"/>, an
 /// ini-safe <paramref name="Suffix"/> naming its section, and the presence latch gating the bind
@@ -737,6 +753,11 @@ public sealed partial class MigotoEmitter
     {
         public IReadOnlyList<ReplaceSummary> Replaces { get; init; } = Array.Empty<ReplaceSummary>();
         public IReadOnlyList<string> Rigids { get; init; } = Array.Empty<string>();
+        /// <summary>Each part whose replacement the game skins.</summary>
+        public IReadOnlyList<string> Skinned { get; init; } = Array.Empty<string>();
+        /// <summary>Each part whose replacement the game skins at a pass that also binds a buffer it rebuilds
+        /// for the part's expressions.</summary>
+        public IReadOnlyList<string> SkinnedFaces { get; init; } = Array.Empty<string>();
         /// <summary>A replacement's draw list finds the slots the game bound the part's textures in.</summary>
         public bool SlotProbe { get; init; }
         /// <summary>The file holds a <c>[ShaderOverride_MaterialPass_*]</c> section.</summary>
@@ -818,6 +839,14 @@ public sealed partial class MigotoEmitter
         foreach (string part in mod.Rigids)
             Tell($"{part}'s replacement is drawn in place of the original without per-vertex",
                 "posing (CommandListRigid_*).");
+        foreach (string part in mod.Skinned)
+            Tell($"{part}'s replacement is skinned by the game's own pass for the part, into a buffer of the",
+                "mod's own for each copy on screen (TextureOverride_SkinPass_*, PoolSkin_*), and drawn in place",
+                "of the original wherever that copy's buffer was written (CommandListSkin_*).");
+        foreach (string part in mod.SkinnedFaces)
+            Tell($"While {part} shows an expression, the game's pass binds a buffer rebuilt for it, so the pass",
+                "also runs under that buffer's key where the part's own stream 1 is bound",
+                "(TextureOverride_SkinPassShaped_*). The replacement shows none of the expressions.");
         if (mod.SlotProbe)
             lines.AddRange(new[]
             {
@@ -1032,14 +1061,93 @@ public sealed partial class MigotoEmitter
     const string VarStockRampProbe = "zz_sr";
 
     /// <summary>The section-local flag saying this section put something in <c>ps-t</c><paramref
-    /// name="register"/> at the current draw, so its restore after the draw runs only then. A section that
-    /// bound nothing leaves the register to whoever did: its own save may hold another mod's resource, and
-    /// putting that back would outlast the draw.</summary>
+    /// name="register"/> at the current draw, so it draws the game's draw itself and restores the register
+    /// only then. A section that bound nothing leaves the register to whoever did: its own save may hold
+    /// another mod's resource, and putting that back would take it from the draw.</summary>
     static string BoundVar(int register) => $"zz_bt{register}";
 
     /// <summary>The section-local flag saying this section bound its patched constant buffer for a material
     /// patch group at the current draw.</summary>
     static string BoundCbVar(string gid) => $"zz_bcb_{gid}";
+
+    /// <summary>Up while a section of this mod has skipped the game's current draw of a mesh whose section
+    /// also carries draw-scoped binds. Those binds draw the game's draw themselves where they bound
+    /// anything, and this is what keeps them from drawing one the mod hides, replaces or omits. The
+    /// section that owns the mesh's hash clears it at its top, before any skip, and every skip there sets
+    /// it; a routed replacement's scope section reads it on the same draw, after the owning section.</summary>
+    const string VarDrawSkipped = "zz_skip";
+
+    /// <summary>The texture registers a section keyed on a mesh's index buffer checks for texture overrides
+    /// before it draws the game's draw itself: every register a stock picture map can be bound in. A loader
+    /// may check its texture registers after the index buffer, so without these the draw the section makes
+    /// would lack the texture swaps the game's own draw would have had, this mod's game-wide retextures and
+    /// other mods' alike. The list is the build's own and follows no loader's.</summary>
+    IReadOnlyList<int> RedrawTextureChecks => ProbeSlots;
+
+    /// <summary>One texture-override check of a ps register. The check is <c>pre</c>: an unprefixed one would
+    /// also join the section's post half, and the loader would then check every draw's registers a second
+    /// time.</summary>
+    static string TextureCheck(int register) => $"pre checktextureoverride = ps-t{register}";
+
+    /// <summary>The registers this build checks itself at each mesh that draws a game-wide retextured
+    /// texture, by the mesh's section key, in first-seen order with the suffix that names its section. A
+    /// mesh several retextures name checks the union of their registers.</summary>
+    List<(string Hash, string Suffix, SortedSet<int> Registers)> RetexMeshChecks(
+        IEnumerable<RetexEntry>? entries)
+    {
+        var checks = new List<(string Hash, string Suffix, SortedSet<int> Registers)>();
+        foreach (var mesh in (entries ?? Array.Empty<RetexEntry>())
+                     .SelectMany(e => e.Meshes ?? Array.Empty<RetexMesh>()))
+        {
+            int at = checks.FindIndex(c => string.Equals(c.Hash, mesh.Hash, StringComparison.Ordinal));
+            if (at < 0)
+            {
+                checks.Add((mesh.Hash, mesh.Suffix, new SortedSet<int>()));
+                at = checks.Count - 1;
+            }
+            checks[at].Registers.UnionWith(mesh.Registers ?? ProbeSlots);
+        }
+        // a plan that names no register checks none, and a mesh with nothing to check gets no section
+        checks.RemoveAll(c => c.Registers.Count == 0);
+        return checks;
+    }
+
+    /// <summary>The section keys of every mesh a game-wide retexture checks its registers at.</summary>
+    IEnumerable<string> RetexMeshKeys(IEnumerable<RetexEntry>? entries) =>
+        RetexMeshChecks(entries).Select(c => c.Hash);
+
+    /// <summary>The game's draw skipped, and, where <paramref name="flagged"/>, <see cref="VarDrawSkipped"/>
+    /// raised so the section's draw-scoped binds do not draw it again.</summary>
+    static IEnumerable<string> SkipLines(bool flagged)
+    {
+        yield return "handling = skip";
+        if (flagged) yield return $"${VarDrawSkipped} = 1";
+    }
+
+    /// <summary><see cref="SkipLines"/> as ini text.</summary>
+    static string SkipText(bool flagged) => string.Concat(SkipLines(flagged).Select(line => line + "\n"));
+
+    /// <summary>The line that clears <see cref="VarDrawSkipped"/> at the top of a section carrying
+    /// draw-scoped binds or owning the hash of one that does.</summary>
+    static string ClearDrawSkipped => $"${VarDrawSkipped} = 0\n";
+
+    /// <summary>Whether lines folded into a section that owns their mesh read or raise
+    /// <see cref="VarDrawSkipped"/>, which is what makes that section clear the flag and raise it at each
+    /// skip. A game-wide retexture's register checks do neither.</summary>
+    static bool UsesDrawSkipped(IEnumerable<string> lines) =>
+        lines.Any(line => line.Contains($"${VarDrawSkipped}", StringComparison.Ordinal));
+
+    /// <summary>Whether a build carries any draw-scoped binds on a mesh's draws (a scoped retexture, a ramp
+    /// pick or a material change on an unreplaced part), which is what declares
+    /// <see cref="VarDrawSkipped"/>.</summary>
+    static bool HasAnchorBodies(IReadOnlyCollection<ScopedRetexEntry>? scoped, IReadOnlyCollection<StockRampBind>? ramps,
+        IEnumerable<StockDrawSite>? sites, IEnumerable<MaterialPatchGroup>? patchGroups)
+    {
+        if (scoped is { Count: > 0 } || ramps is { Count: > 0 }) return true;
+        var patched = (patchGroups ?? Array.Empty<MaterialPatchGroup>())
+            .Select(group => group.Sfx).ToHashSet(StringComparer.Ordinal);
+        return (sites ?? Array.Empty<StockDrawSite>()).Any(site => patched.Contains(site.Id));
+    }
 
     // The section-local scratch a material probe reads each register through, and its answer: whether the
     // material's own texture is bound at this draw.
@@ -1930,6 +2038,8 @@ public sealed partial class MigotoEmitter
         for (int range = 0; range < draws.Count; range++)
         {
             var (count, start, baseVertex) = draws[range];
+            // a range with no triangles is drawn nowhere, so it has no piece
+            if (count == 0) continue;
             var indices = new uint[count];
             for (int i = 0; i < count; i++)
                 indices[i] = bpi == 2 ? BitConverter.ToUInt16(ib, (start + i) * 2) : BitConverter.ToUInt32(ib, (start + i) * 4);
@@ -1949,7 +2059,7 @@ public sealed partial class MigotoEmitter
                 pieces.Add(new PosePiece(k, range, piece.Vertices, piece.Indices, piece.StreamElements));
             }
         }
-        if (pieces.Count > draws.Count)
+        if (pieces.Count > draws.Count(draw => draw.Count > 0))
             diagnostics.Add($"{sfx}: the replacement is drawn in {pieces.Count} pieces, as its {vcount} vertices exceed the {windowVertices} one stream holds");
         return new PoseRouteEmission(kernels, tierKernel, paletteRows, pieces, pieces.Max(p => p.Elements), sources);
     }
@@ -2947,10 +3057,12 @@ public sealed partial class MigotoEmitter
         var diagnostics = new List<string>();
         var mergedTierWarnings = new List<MergedTierWarning>();
         var reqRigids = req.Rigids ?? Array.Empty<RigidReplace>();
-        if (req.Pipelines.Count == 0 && reqRigids.Count == 0)
+        var reqSkinned = req.Skinned ?? Array.Empty<SkinnedReplace>();
+        if (req.Pipelines.Count == 0 && reqRigids.Count == 0 && reqSkinned.Count == 0)
             throw new InvalidOperationException("pooled build with no Replace pipelines");
         // one suffix names one replacement's shipped files, whichever route it took
-        var suffixes = req.Pipelines.Select(p => p.Suffix).Concat(reqRigids.Select(r => r.Suffix)).ToList();
+        var suffixes = req.Pipelines.Select(p => p.Suffix).Concat(reqRigids.Select(r => r.Suffix))
+            .Concat(reqSkinned.Select(s => s.Suffix)).ToList();
         if (suffixes.Distinct(StringComparer.Ordinal).Count() != suffixes.Count)
             throw new InvalidOperationException("pipeline suffixes must be unique: "
                 + string.Join(", ", suffixes));
@@ -2978,7 +3090,9 @@ public sealed partial class MigotoEmitter
                 throw new InvalidOperationException($"{pipe.Suffix}: anchor '{pipe.Anchor}' is not a pool part");
         }
 
-        var conversion = BindConversions(req, anchorOf);
+        // The pooled route's preparation reads nothing but pipelines; a build with none skips it whole.
+        bool oldRoute = req.Pipelines.Count > 0;
+        var conversion = oldRoute ? BindConversions(req, anchorOf) : new Dictionary<string, Matrix4x4>();
         Matrix4x4? Conv(string dir) => conversion.TryGetValue(dir, out var d) ? d : null;
         var loadCache = new ConcurrentDictionary<string, StreamsLoad>(StringComparer.Ordinal);
         var unionInputCache = new ConcurrentDictionary<string, PoolMath.UnionInput>(StringComparer.Ordinal);
@@ -3007,16 +3121,19 @@ public sealed partial class MigotoEmitter
         // is removed once every pipeline has spoken.
         var solvedOperatorUsers = new HashSet<string>(StringComparer.Ordinal);
         var convertedOperators = new HashSet<string>(StringComparer.Ordinal);
-        var analysis = SolveOperators(req, Load, UnionInput, Conv, classificationOnly: true);
+        var analysis = oldRoute ? SolveOperators(req, Load, UnionInput, Conv, classificationOnly: true)
+            : new Dictionary<(string Name, string Dir), OperatorSolve>();
         OperatorArt Analysis(string name, string dir)
         {
             var solve = analysis[(name, dir)];
             solve.Error?.Throw();
             return solve.Art!;
         }
-        var prunePlans = PlanPalettePruning(req, anchorOf, Load, UnionInput, analysis, diagnostics,
-            out var demandedRows);
-        var solved = SolveOperators(req, Load, UnionInput, Conv, demandedRows);
+        var demandedRows = new Dictionary<(string Name, string Dir), HashSet<int>>();
+        var prunePlans = oldRoute ? PlanPalettePruning(req, anchorOf, Load, UnionInput, analysis, diagnostics,
+            out demandedRows) : new List<PalettePrunePlan>();
+        var solved = oldRoute ? SolveOperators(req, Load, UnionInput, Conv, demandedRows)
+            : new Dictionary<(string Name, string Dir), OperatorSolve>();
         OperatorArt Operator(string name, string dir)
         {
             if (opCache.TryGetValue(name, out var a))
@@ -4108,6 +4225,13 @@ public sealed partial class MigotoEmitter
             }
         }
 
+        // ---- replacements the game skins: the rigid draw side, plus a pass per detail level ----------
+        foreach (var s in reqSkinned)
+        {
+            rigids.Add(SkinnedEmissionOf(s, req.OutDir, diagnostics, SubMapsFor, out int skinnedVerts));
+            vcountTotal += skinnedVerts;
+        }
+
         // neutral data maps (UNORM — sampled linearly), shipped only for the kind some submesh asks for.
         // Stomping a slot whose per-pass meaning is unknown paints with the neutral's raw colour, so a
         // slot nobody asked to blank keeps the anchor's real map through the save/restore.
@@ -4122,7 +4246,7 @@ public sealed partial class MigotoEmitter
         var slotTags = new List<StockMapTag>();
         var tagKinds = new Dictionary<string, StockMapKind>(StringComparer.OrdinalIgnoreCase);
         foreach (var tags in req.Pipelines.Select(p => p.StockMaps)
-                     .Concat(reqRigids.Select(r => r.StockMaps)))
+                     .Concat(reqRigids.Select(r => r.StockMaps)).Concat(reqSkinned.Select(s => s.StockMaps)))
             foreach (var t in tags ?? Array.Empty<StockMapTag>())
             {
                 if (tagKinds.TryGetValue(t.Hash, out var kind))
@@ -4136,6 +4260,7 @@ public sealed partial class MigotoEmitter
             }
         var propertyTags = req.Pipelines.SelectMany(p => p.StockProperties ?? Array.Empty<StockPropertyTag>())
             .Concat(reqRigids.SelectMany(r => r.StockProperties ?? Array.Empty<StockPropertyTag>()))
+            .Concat(reqSkinned.SelectMany(s => s.StockProperties ?? Array.Empty<StockPropertyTag>()))
             .GroupBy(t => $"{t.Hash}\u001f{t.ShaderProperty}", StringComparer.OrdinalIgnoreCase)
             .Select(g => g.First()).OrderBy(t => t.ShaderProperty, StringComparer.Ordinal)
             .ThenBy(t => t.Hash, StringComparer.OrdinalIgnoreCase).ToList();
@@ -4164,27 +4289,45 @@ public sealed partial class MigotoEmitter
                     .SelectMany(g => g.Members).SelectMany(m => m.Meshes ?? Array.Empty<PoolGroupMesh>())
                     .Select(m => m.CaptureHash)))
                 .Concat(reqRigids.SelectMany(r => new[] { r.Hash }.Concat(r.TierHashes ?? Array.Empty<string>())))
+                .Concat(reqSkinned.SelectMany(s => s.Hashes))
                 .Concat(req.HideHashes ?? Array.Empty<string>())
                 .Concat((req.Latches ?? Array.Empty<WitnessLatch>()).SelectMany(l => l.WitnessIbs))
                 .Concat((req.ScopedRetextures ?? Array.Empty<ScopedRetexEntry>())
                     .SelectMany(e => e.Images.SelectMany(i => i.Anchors.Select(a => a.Hash))))
                 .Concat((req.StockRamps ?? Array.Empty<StockRampBind>()).Select(b => b.IbHash))
                 .Concat((req.StockDraws ?? Array.Empty<StockDrawSite>()).Select(s => s.IbHash))
-                .Concat((req.TwinSightings ?? Array.Empty<TwinSighting>()).Select(t => t.Hash))));
+                .Concat(RetexMeshKeys(req.Retextures))
+                .Concat((req.TwinSightings ?? Array.Empty<TwinSighting>()).Select(t => t.Hash)))
+                // each skinning pass reads its level's stream 2 by a tag on that buffer, and a level with
+                // blend shapes its stream 1 too
+                .Concat(reqSkinned.SelectMany(s => s.Tiers.SelectMany(t =>
+                    (t.Stream1Hash is { } stream1 ? new[] { t.SkinHash, stream1 } : new[] { t.SkinHash })
+                    .Select(h => (Hash: h, Part: req.MeshLabels?.GetValueOrDefault(t.DrawHash) ?? ""))))));
+        var skinTags = SkinSlotTags(rigids, tagKinds, propertyTags, req.Retextures ?? Array.Empty<RetexEntry>(),
+            req.ScopedRetextures ?? Array.Empty<ScopedRetexEntry>(),
+            MintedProbeTagHashes(guards.Values, req.StockRamps, req.StockDraws),
+            req.StockRamps ?? Array.Empty<StockRampBind>());
         var hides = (req.HideHashes ?? Array.Empty<string>()).Distinct(StringComparer.Ordinal).ToList();
         var units = BuildCaptureUnits(pipes, req.ToggleKey, guards, req.HiddenFlags);
         foreach (var h in hides)
             if (units.ByHash.ContainsKey(h))
                 throw new InvalidOperationException(
                     $"hide hash {h} is also a pipeline capture hash — the capture's skip already covers it");
-        // A rigid replacement owns a section per hash it draws at, so no other section may claim one:
-        // the runtime runs every match-passing section on a hash, so two claimants would both skip and
-        // both draw at the same fires — double suppression and a double donor draw, never intended.
+        // The rigid and skinned replacements of one part own ONE section per hash they draw at, and no
+        // other section may claim one: the runtime runs every match-passing section on a hash, so two
+        // claimants would both skip and both draw at the same fires. Several replacements of one part
+        // share that section, each under its own key gate (RigidGroups); the plan has already refused two
+        // of one part that no key gate tells apart. The section's draw-scoped blocks fold into the group's
+        // first replacement, which is what names the section. The checks below are invariants: the builder
+        // refuses a key two parts' replacements claim, or a pooled capture also holds, by name, and its hide
+        // pass leaves every replaced key alone.
         var hideSet = new HashSet<string>(hides, StringComparer.Ordinal);
+        var rigidGroups = RigidGroups(rigids);
         var rigidOwner = new Dictionary<string, RigidEmission>(StringComparer.Ordinal);
-        foreach (var r in rigids)
-            foreach (var h in r.Hashes)
+        foreach (var group in rigidGroups)
+            foreach (var h in group[0].Hashes)
             {
+                var r = group[0];
                 if (units.ByHash.ContainsKey(h))
                     throw new InvalidOperationException(
                         $"'{r.Sfx}' replaces draw {h}, which a pooled pipeline also captures. "
@@ -4245,7 +4388,8 @@ public sealed partial class MigotoEmitter
         var allLatches = (req.Latches ?? Array.Empty<WitnessLatch>()).Concat(meshLatches).ToList();
         var sightings = RouteSightings(allLatches, units, hides, req.ScopedRetextures, rigidOwner.Keys,
             new HashSet<string>(guards.Keys, StringComparer.Ordinal),
-            LiveSightings(req.TwinSightings, guards.Values), req.StockRamps, req.StockDraws);
+            LiveSightings(req.TwinSightings, guards.Values), req.StockRamps, req.StockDraws,
+            RetexMeshKeys(req.Retextures));
         // Grouped ahead of the retexture text: a group at an unreplaced part's own draw is written inside
         // that part's section, which the retexture text composes.
         var materialPatches = MaterialPatchGroups(req.MaterialPatches, pipes, rigids, req.OutDir,
@@ -4266,7 +4410,7 @@ public sealed partial class MigotoEmitter
             req.ScopedRetextures ?? Array.Empty<ScopedRetexEntry>(), allLatches,
             req.KeysStartingOff, guards, req.StockRamps, materialPatches, req.KeyCycles,
             req.HiddenFlags, hideScope, req.ShownFlags, req.PersistToggleKey, req.StockDraws, req.AppVersion, req.MeshLabels,
-            tail: retexIni);
+            tail: retexIni, skinTags: skinTags);
         // A slim operator's vertex list is written with the operator and declared with the mesh; a mesh
         // that only cached pipelines recover reads it through its packet instead, so a list no section
         // binds is neither declared nor shipped. Its offsets stay: the kernel binds them.
@@ -4349,13 +4493,15 @@ public sealed partial class MigotoEmitter
                 .Concat(scoped.SelectMany(e => e.Images.SelectMany(i => i.Anchors.Select(a => a.Hash))))
                 .Concat(ramps.Select(b => b.IbHash))
                 .Concat(sites.Select(s => s.IbHash))
+                .Concat(RetexMeshKeys(retex))
                 .Concat((twinSightings ?? Array.Empty<TwinSighting>()).Select(t => t.Hash))));
         Directory.CreateDirectory(outDir);
         // no pipelines here, so no hash is capture-claimed; a sighting still routes into the hide or
         // scoped-anchor section that owns its ib
         var units = BuildCaptureUnits(Array.Empty<PipelineEmission>(), modKey, guards);
         var sightings = RouteSightings(latches, units, hides, scoped,
-            twins: LiveSightings(twinSightings, guards.Values), stockRamps: ramps, stockDraws: sites);
+            twins: LiveSightings(twinSightings, guards.Values), stockRamps: ramps, stockDraws: sites,
+            retexMeshes: RetexMeshKeys(retex));
         var patchGroups = MaterialPatchGroups(materialPatches, new List<PipelineEmission>(),
             new List<RigidEmission>(), outDir, sites);
         WriteMaterialPatchShaders(outDir, patchGroups);
@@ -4373,11 +4519,13 @@ public sealed partial class MigotoEmitter
         var overlayKeyNames = overlayKeys.Select(k => k?.Key).ToList();
         var declared = ModKeys.Distinct(new[] { modKey }.Concat(overlayKeyNames));
         var lat = latches ?? Array.Empty<WitnessLatch>();
+        bool anchorBodies = HasAnchorBodies(scoped, ramps, sites, patchGroups);
         if (declared.Count > 0 || lat.Count > 0 || scoped.Count > 0 || guards.Count > 0
-            || ramps.Count > 0 || shown.Count > 0)
+            || ramps.Count > 0 || shown.Count > 0 || anchorBodies)
         {
             P.Append("[Constants]\n");
             if (scoped.Count > 0) P.Append($"global ${VarRetexProbe} = 0\nglobal ${VarRetexSlot} = 0\n");
+            if (anchorBodies) P.Append($"global ${VarDrawSkipped} = 0\n");
             if (ramps.Count > 0)
                 P.Append($"global ${VarRampSlot} = 0\nglobal ${VarStockRampProbe} = 0\n");
             if (guards.Count > 0)
@@ -4429,14 +4577,18 @@ public sealed partial class MigotoEmitter
         for (int i = 0; i < hides.Count; i++)
         {
             OpenTextureOverride(P, $"Hide_{i}", hides[i]);
+            var scopeLines = HideScopeLines(hideScope, hides[i]);
             // sighting UNGATED: a witness silenced while a key was off would read the outfit as
             // absent the frame it comes back on
             if (sightings.ByHash.TryGetValue(hides[i], out var seen))
                 foreach (var line in seen) P.Append(line).Append('\n');
+            // a folded draw-scoped body reads whether the hide skipped this draw
+            bool hideFlagged = UsesDrawSkipped(scopeLines);
+            if (hideFlagged) P.Append(ClearDrawSkipped);
             // where this hash also fires on a sibling mesh's draws, each skip waits for the probe to find
             // its own hidden mesh's tagged texture bound
-            AppendHideSkips(P, guards, hideClaims, hides[i], modKey, keyCycles);
-            foreach (var line in HideScopeLines(hideScope, hides[i])) P.Append(line).Append('\n');
+            AppendHideSkips(P, guards, hideClaims, hides[i], modKey, keyCycles, flagged: hideFlagged);
+            foreach (var line in scopeLines) P.Append(line).Append('\n');
             P.Append("\n");
         }
         P.Append(retexTail);
@@ -4493,7 +4645,7 @@ public sealed partial class MigotoEmitter
     /// emitted. A skip whose conditions another skip already covers is dropped.</summary>
     void AppendHideSkips(StringBuilder P, IReadOnlyDictionary<string, TwinGuard> guards,
         IReadOnlyDictionary<string, IReadOnlyList<HideClaim>>? claims, string hash, string? modKey,
-        IReadOnlyList<KeyCycle>? keyCycles)
+        IReadOnlyList<KeyCycle>? keyCycles, bool flagged = false)
     {
         var guard = guards.TryGetValue(hash, out var found) ? found : null;
         var onHash = HideClaimsOn(claims, hash, guard);
@@ -4518,7 +4670,7 @@ public sealed partial class MigotoEmitter
         foreach (var gate in CollapseSkips(Uncovered(gates), modKey, keyCycles))
         {
             gate.Open(P);
-            P.Append("handling = skip\n");
+            P.Append(SkipText(flagged));
             gate.Close(P);
         }
         if (shared is not null) P.Append("endif\n");
@@ -4635,17 +4787,27 @@ public sealed partial class MigotoEmitter
     /// pooled chain, whose compute stays in the capture section, and for a rigid draw.</para></summary>
     sealed record RoutedDraw(string Sfx, DrawShapeSet Shapes, Gate DrawGate, int DonorDraws,
         bool IsRigid = false, DrawShapeSet? AnchorShapes = null, TierMaterialMap? Map = null,
-        PosePasses? Pose = null)
+        PosePasses? Pose = null, IReadOnlySet<int>? EmptyDraws = null)
     {
+        /// <summary>The stem of the draw lists this section runs; set by a route whose lists are named
+        /// apart from the rigid and pooled ones.</summary>
+        public string? ListStem { get; init; }
+
         /// <summary>The material position of this section's mesh that donor range <paramref name="donorDraw"/>
         /// renders under, or -1 when the tier carries that range's region nowhere and it is not drawn.</summary>
         public int TargetPosition(int donorDraw) =>
             RoutedTargetPosition(Shapes, AnchorShapes, Map, donorDraw);
 
+        /// <summary>Donor range <paramref name="donorDraw"/> has triangles. One with none
+        /// (<see cref="EmptyDraws"/>) still holds its material position, so the ranges after it land
+        /// on their own, but nothing draws for it: a section whose only ranges are empty is not emitted,
+        /// and the material's own draw stays suppressed.</summary>
+        public bool HasTriangles(int donorDraw) => EmptyDraws is null || !EmptyDraws.Contains(donorDraw);
+
         /// <summary>Every donor range this section draws, in range order. Short of the full list when the
         /// map drops one, which is what keeps a dropped range out of the whole-mesh pass too.</summary>
         public IEnumerable<int> CarriedDraws =>
-            Enumerable.Range(0, DonorDraws).Where(di => TargetPosition(di) >= 0);
+            Enumerable.Range(0, DonorDraws).Where(di => HasTriangles(di) && TargetPosition(di) >= 0);
 
         /// <summary>The map leaves at least one donor range with nowhere to draw at this detail level.</summary>
         public bool DropsAnyDraw => RoutedDropsAnyDraw(Shapes, AnchorShapes, Map, DonorDraws);
@@ -4673,6 +4835,14 @@ public sealed partial class MigotoEmitter
         int donorDraws) =>
         map is not null && Enumerable.Range(0, donorDraws)
             .Any(di => RoutedTargetPosition(shapes, anchorShapes, map, di) < 0);
+
+    /// <summary>The donor ranges with no triangles, or null when every range has some (see
+    /// <see cref="RoutedDraw.HasTriangles"/>).</summary>
+    static IReadOnlySet<int>? EmptyDrawsOf(IReadOnlyList<(int Count, int Start, int Base)> draws)
+    {
+        var empty = Enumerable.Range(0, draws.Count).Where(di => draws[di].Count == 0).ToHashSet();
+        return empty.Count == 0 ? null : empty;
+    }
 
     /// <summary>The build's capture sections, in emission order and by the hash each one owns.</summary>
     /// <summary>The capture sections, and every pose block they and their routed draw sections run
@@ -4828,7 +4998,8 @@ public sealed partial class MigotoEmitter
                         chain.Add("endif");
                     }
                     if (RoutedShapes(pipe.AnchorShapes, h) is { } routed0)
-                        u.RoutedDraws.Add(new RoutedDraw(sfx, routed0, drawGate, pipe.Draws.Count, Pose: pose));
+                        u.RoutedDraws.Add(new RoutedDraw(sfx, routed0, drawGate, pipe.Draws.Count, Pose: pose,
+                            EmptyDraws: EmptyDrawsOf(pipe.Draws)));
                     else
                     {
                         if (pose is not null) chain.Add(pose.Block(part));
@@ -4901,7 +5072,8 @@ public sealed partial class MigotoEmitter
                     // those shapes each donor range belongs at, and which ranges this tier draws at all
                     var tierRouted = t.Shapes is null ? null
                         : new RoutedDraw(sfx, t.Shapes, drawGate, pipe.Draws.Count,
-                            AnchorShapes: pipe.AnchorShapes, Map: t.Map, Pose: pose);
+                            AnchorShapes: pipe.AnchorShapes, Map: t.Map, Pose: pose,
+                            EmptyDraws: EmptyDrawsOf(pipe.Draws));
                     if (RoutedShapes(t.Shapes, t.Hash, tierRouted) is not null)
                         u.RoutedDraws.Add(tierRouted!);
                     else
@@ -4991,17 +5163,19 @@ public sealed partial class MigotoEmitter
         IReadOnlyList<string> hides, IReadOnlyList<ScopedRetexEntry>? scoped,
         IEnumerable<string>? rigidHashes = null, IReadOnlySet<string>? guardedHashes = null,
         IReadOnlyList<TwinSighting>? twins = null, IReadOnlyList<StockRampBind>? stockRamps = null,
-        IReadOnlyList<StockDrawSite>? stockDraws = null)
+        IReadOnlyList<StockDrawSite>? stockDraws = null, IEnumerable<string>? retexMeshes = null)
     {
         var s = new Sightings();
         var hideSet = new HashSet<string>(hides, StringComparer.Ordinal);
         hideSet.UnionWith(rigidHashes ?? Array.Empty<string>());
-        // a stock ramp pick or shading change owns its mesh's section exactly as a scoped retexture anchor
-        // does, so a sighting on that hash lands INSIDE it rather than minting a witness section of its own
+        // a stock ramp pick, a shading change or a game-wide retexture's register checks own their mesh's
+        // section exactly as a scoped retexture anchor does, so a sighting on that hash lands INSIDE it
+        // rather than minting a witness section of its own
         var anchors = new HashSet<string>((scoped ?? Array.Empty<ScopedRetexEntry>())
             .SelectMany(e => e.Images).SelectMany(i => i.Anchors).Select(a => a.Hash), StringComparer.Ordinal);
         anchors.UnionWith((stockRamps ?? Array.Empty<StockRampBind>()).Select(b => b.IbHash));
         anchors.UnionWith((stockDraws ?? Array.Empty<StockDrawSite>()).Select(site => site.IbHash));
+        anchors.UnionWith(retexMeshes ?? Array.Empty<string>());
         foreach (var l in latches ?? Array.Empty<WitnessLatch>())
             for (int i = 0; i < l.WitnessIbs.Count; i++)
             {
@@ -5181,6 +5355,98 @@ public sealed partial class MigotoEmitter
     static string MeshRow(string part) =>
         part.Length > 0 ? CoreStrings.EmitterNewMeshOn(PartShown(part)) : CoreStrings.EmitterRowWithNewMesh;
 
+    /// <summary>The rigid and skinned replacements by the part they replace, in the order each part first
+    /// appears. A part with several replacements (one per key position or content flag that answers it)
+    /// draws them from one section per hash, each under its own gates; every member of a group draws at
+    /// the same hashes and takes the same route, since the part's own meshes decide both.</summary>
+    static List<List<RigidEmission>> RigidGroups(IReadOnlyList<RigidEmission> rigids)
+    {
+        var groups = new List<List<RigidEmission>>();
+        var byPart = new Dictionary<string, List<RigidEmission>>(StringComparer.Ordinal);
+        foreach (var r in rigids)
+        {
+            if (!byPart.TryGetValue(r.Part, out var group))
+                groups.Add(byPart[r.Part] = group = new List<RigidEmission>());
+            else if (!group[0].Hashes.SequenceEqual(r.Hashes, StringComparer.Ordinal)
+                     || (group[0].Skinned is null) != (r.Skinned is null))
+                throw new InvalidOperationException($"'{group[0].Sfx}' and '{r.Sfx}' replace one part "
+                    + $"'{r.Part}' at different draws or by different routes");
+            group.Add(r);
+        }
+        return groups;
+    }
+
+    /// <summary>The name a group of replacements' sections are named by: its one replacement's suffix, or,
+    /// where a part has several, the part's.</summary>
+    static string GroupName(IReadOnlyList<RigidEmission> group) => group.Count == 1 ? group[0].Sfx : group[0].Part;
+
+    /// <summary>One replacement's share of the section on <paramref name="hash"/>, its detail level
+    /// <paramref name="tier"/>: where its gates hold, the game's draw is skipped and the replacement drawn.
+    /// Several replacements of one part each write their share in turn, and the key gates the plan proved
+    /// exclusive decide which one draws; where none holds, the game's own draw runs. A standalone skip an
+    /// earlier replacement already wrote (<paramref name="skipsSaid"/>, by gate) is not written again; this
+    /// one's are added to <paramref name="said"/>. <paramref name="flagged"/> raises the skipped flag the
+    /// section's draw-scoped binds read. Returns the replacement's routed draw on this hash, or null where
+    /// it draws here.</summary>
+    static RoutedDraw? EmitReplacementGates(StringBuilder P, RigidEmission r, int tier, string hash,
+        string? modKey, IReadOnlyDictionary<string, TwinGuard> guards, bool flagged,
+        IReadOnlySet<string> skipsSaid, List<string> said)
+    {
+        // Suppression and draw gate SEPARATELY — the same split the pooled route makes: sharing one gate
+        // returns the vanilla draw when off; dropping the tier-2 key from the suppression gate leaves the
+        // part absent. A skinned replacement's content also waits for the pass to have marked the drawing
+        // copy's element, so a copy without one keeps the game's own draw; its hides (hide-when-off, a
+        // hiding state, a hider flag) suppress without it.
+        var latchVars = LatchTerms(r.Latch);
+        var hideVars = With(latchVars, ShownTerm(r.ShownBy));
+        var contentVars = r.Skinned is null ? hideVars : With(hideVars, SkinMarked(r.Sfx, tier));
+        var contentGate = new Gate(new KeyRef?[] { ModTerm(modKey), r.ToggleKey }, contentVars);
+        var drawGate = r.HiddenBy is null ? contentGate
+            : new Gate(new KeyRef?[] { ModTerm(modKey), r.ToggleKey },
+                With(contentVars, HiddenTerm(r.HiddenBy)));
+        var skipGate = r.HideWhenOff
+            ? new Gate(new KeyRef?[] { ModTerm(modKey) }, latchVars) : contentGate;
+        // one guarded skip per extra hiding state, as on the pooled route
+        var hiddenSkips = SuppressGates(r.SuppressWhen, modKey, latchVars);
+        // a skinned part a hider flag takes off screen is suppressed whether its copy was marked or not
+        if (r.Skinned is not null && r.HiddenBy is not null && !r.HideWhenOff)
+            hiddenSkips.Add(new Gate(new KeyRef?[] { ModTerm(modKey), r.ToggleKey },
+                With(hideVars, new GateVarState(HiddenVar(r.HiddenBy), 1))));
+        // no key of its own: the two gates collapse into the single wrapped region of an unkeyed emission
+        bool oneGate = hiddenSkips.Count == 0
+            && string.Equals(skipGate.Id, drawGate.Id, StringComparison.Ordinal);
+        // a multi-submesh target, or one whose map drops a range, routes its donor draw per submesh (the
+        // pooled anchors' rule); a guarded hash keeps the draw here, inside the guard's verdict
+        var routedDraw = r.RoutedOn(hash, guards, drawGate);
+        if (oneGate)
+        {
+            drawGate.Open(P);
+            P.Append(SkipText(flagged));
+            if (routedDraw is null) P.Append($"run = {r.ListStem}_{r.Sfx}\n");
+            drawGate.Close(P);
+            return routedDraw;
+        }
+        // two wrapped regions rather than a nesting, the shape a pooled capture section emits when its
+        // suppression gate differs from its draw's
+        void Skip(Gate g)
+        {
+            if (skipsSaid.Contains(g.Id)) return;
+            said.Add(g.Id);
+            g.Open(P);
+            P.Append(SkipText(flagged));
+            g.Close(P);
+        }
+        Skip(skipGate);
+        foreach (var g in hiddenSkips) Skip(g);
+        if (routedDraw is null)
+        {
+            drawGate.Open(P);
+            P.Append($"run = {r.ListStem}_{r.Sfx}\n");
+            drawGate.Close(P);
+        }
+        return routedDraw;
+    }
+
     /// <summary>One rigid replacement as the ini needs it: the sections it owns, the strides and index
     /// format its shipped buffers declare, its donor submesh draws and their texture asks.</summary>
     sealed record RigidEmission(string Sfx, IReadOnlyList<string> Hashes, int Vb0Stride, int? Vb1Stride,
@@ -5192,6 +5458,13 @@ public sealed partial class MigotoEmitter
         IReadOnlyList<StreamVariant> Vb0Variants, IReadOnlyDictionary<string, int> TierVb0,
         IReadOnlyList<StreamVariant> Vb1Variants, IReadOnlyDictionary<string, int> TierVb1, string Part)
     {
+        /// <summary>Set on a replacement the game skins: its passes and pools. Its draw side is this
+        /// record's, with the copy's element bound in slot 0.</summary>
+        public SkinnedEmission? Skinned { get; init; }
+
+        /// <summary>The stem of this replacement's draw-list names.</summary>
+        public string ListStem => Skinned is null ? "CommandListRigid" : SkinListStem;
+
         /// <summary>The vertex and index binds of this replacement's draw lists: each slot's primary
         /// buffer, then the variant the drawing section named. vb3 carries stream 0 as vb0 does. A
         /// replacement shipping no variant emits the plain binds.</summary>
@@ -5230,7 +5503,8 @@ public sealed partial class MigotoEmitter
             RoutesOn(hash, guards)
                 ? new RoutedDraw(Sfx, ShapesByHash![hash], drawGate, Draws.Count, IsRigid: true,
                     AnchorShapes: ShapesByHash.GetValueOrDefault(Hashes[0]),
-                    Map: MapsByHash?.GetValueOrDefault(hash))
+                    Map: MapsByHash?.GetValueOrDefault(hash), EmptyDraws: EmptyDrawsOf(Draws))
+                    { ListStem = ListStem }
                 : null;
 
         /// <summary>Draw-scoped retexture blocks anchored at one of this replacement's hashes, by hash —
@@ -5298,7 +5572,7 @@ public sealed partial class MigotoEmitter
         {
             var runs = routedDraws
                 .Select(r => (Routed: r, Dis: Enumerable.Range(0, r.DonorDraws)
-                    .Where(di => ks.Contains(r.TargetPosition(di))).ToList()))
+                    .Where(di => r.HasTriangles(di) && ks.Contains(r.TargetPosition(di))).ToList()))
                 .Where(x => x.Dis.Count > 0).ToList();
             if (runs.Count == 0) continue;
             OpenTextureOverride(P, $"{ownerName}_DrawS{firstK}", hash);
@@ -5306,7 +5580,7 @@ public sealed partial class MigotoEmitter
             P.Append($"match_index_count = {shape.Count}\n");
             foreach (var (routed, dis) in runs)
             {
-                string listStem = routed.IsRigid ? "CommandListRigid" : "CommandListDraw";
+                string listStem = routed.ListStem ?? (routed.IsRigid ? "CommandListRigid" : "CommandListDraw");
                 routed.DrawGate.Open(P);
                 if (routed.Pose is { } pose) P.Append(pose.Block($"{ownerName}_DrawS{firstK}", dis.Contains)).Append('\n');
                 foreach (int di in dis) P.Append($"run = {listStem}S{di}_{routed.Sfx}\n");
@@ -5331,7 +5605,7 @@ public sealed partial class MigotoEmitter
         P.Append($"match_index_count = {full}\n");
         foreach (var (routed, dis) in fullRuns)
         {
-            string listStem = routed.IsRigid ? "CommandListRigid" : "CommandListDraw";
+            string listStem = routed.ListStem ?? (routed.IsRigid ? "CommandListRigid" : "CommandListDraw");
             routed.DrawGate.Open(P);
             if (routed.Pose is { } pose) P.Append(pose.Block($"{ownerName}_DrawFull", dis is null ? null : dis.Contains)).Append('\n');
             if (dis is null) P.Append($"run = {listStem}_{routed.Sfx}\n");
@@ -5777,7 +6051,8 @@ public sealed partial class MigotoEmitter
         IReadOnlyDictionary<string, List<string>>? hideScope = null,
         IReadOnlyList<ShownFlag>? shownFlags = null, bool persistModKey = false,
         IReadOnlyList<StockDrawSite>? stockDraws = null, string? appVersion = null,
-        IReadOnlyDictionary<string, string>? meshLabels = null, string tail = "")
+        IReadOnlyDictionary<string, string>? meshLabels = null, string tail = "",
+        IReadOnlyDictionary<string, SkinSlotTag>? skinTags = null)
     {
         var P = new StringBuilder();
         var guards = twinGuards ?? new Dictionary<string, TwinGuard>(StringComparer.Ordinal);
@@ -5827,7 +6102,8 @@ public sealed partial class MigotoEmitter
             // the stream-1 variant selector: every anchor capture writes it, so it is never reset either
             .Concat(pipes.Where(p => p.Vb1Variants.Count > 0).Select(p => Vb1Var(p.Sfx)))
             .Concat(rigids.Where(r => r.Vb0Variants.Count > 0).Select(r => RigidStreamVar(r.Sfx, 0)))
-            .Concat(rigids.Where(r => r.Vb1Variants.Count > 0).Select(r => RigidStreamVar(r.Sfx, 1))).ToList();
+            .Concat(rigids.Where(r => r.Vb1Variants.Count > 0).Select(r => RigidStreamVar(r.Sfx, 1)))
+            .Concat(rigids.SelectMany(SkinnedVars)).ToList();
         // The pooled route's textures start cleared when the mod loads: every ring slot at frame 0 with no
         // rows, and the frame number at 1, so no slot a previous load or no draw wrote matches a frame. The
         // [Present] pass advances the number once a frame while any pooled pipeline is on.
@@ -5852,7 +6128,8 @@ public sealed partial class MigotoEmitter
             stockRamps is { Count: > 0 }, keyCycles, hiddenFlags, shownFlags,
             pipes.Select(p => p.SubMaps).Concat(rigids.Select(r => r.SubMaps))
                 .Any(m => m.Any(x => x is not null && !x.Blend.IsInherit)), propertyTags,
-            persistModKey, poseClears, framePresent));
+            persistModKey, poseClears, framePresent,
+            HasAnchorBodies(scopedRetextures, stockRamps, stockDraws, patchGroups)));
 
         // resource declarations: per-pipeline blocks; shared per-part resources declared by the first
         // pipeline that pools the part
@@ -6028,6 +6305,11 @@ public sealed partial class MigotoEmitter
         // rigid replacements declare only what they bind: the compiled streams, verbatim
         foreach (var r in rigids)
         {
+            if (r.Skinned is { } skinnedRes)
+            {
+                P.Append(SkinnedDeclarations(r, skinnedRes));
+                continue;
+            }
             P.Append($"[Resource_RigidVB0_{r.Sfx}]\ntype = Buffer\nstride = {r.Vb0Stride}\n"
                    + $"filename = rigid_vb0_{r.Sfx}.buf\n");
             if (r.Vb1Stride is { } vb1)
@@ -6043,6 +6325,9 @@ public sealed partial class MigotoEmitter
                    + $"filename = rigid_ib_{r.Sfx}.buf\n");
         }
         P.Append("[Resource_SaveVB0]\n\n[Resource_SaveVB1]\n\n[Resource_SaveVB3]\n\n[Resource_SaveIB]\n\n");
+        // a skinned replacement's pass saves slot 2 around the donor's skin data, and the game's output
+        // target around the donor's draw into the mod's own buffer
+        if (rigids.Any(r => r.Skinned is not null)) P.Append($"[Resource_SaveVB2]\n\n[{SkinSaveSo0}]\n\n");
         // the gathers bind their lookup at vs-t1, which the block around them saves and puts back
         if (pipes.Any(p => p.PoseRoute is not null))
         {
@@ -6090,17 +6375,21 @@ public sealed partial class MigotoEmitter
             // a sighting records that the outfit is on screen, which EITHER sibling's draw proves, so it
             // stays outside the guard
             foreach (var line in u.SightingLines) P.Append(line).Append('\n');
+            // a draw-scoped body on this hash, here or in its scope section, reads whether this section
+            // skipped the draw
+            bool unitScoped = UsesDrawSkipped(u.ScopeLines);
+            if (unitScoped) P.Append(ClearDrawSkipped);
             bool guarded = OpenTwinGuardIfAny(P, guards, u.Hash);
             foreach (var line in u.CaptureLines) P.Append(line).Append('\n');
             if (u.Skips)
             {
                 // an always-on suppression covers every keyed one, so it emits alone
-                if (u.SkipGates.Any(g => g.IsAlwaysOn)) P.Append("handling = skip\n");
+                if (u.SkipGates.Any(g => g.IsAlwaysOn)) P.Append(SkipText(unitScoped));
                 else
                     foreach (var g in CollapseSkips(u.SkipGates, modKey, keyCycles))
                     {
                         g.Open(P);
-                        P.Append("handling = skip\n");
+                        P.Append(SkipText(unitScoped));
                         g.Close(P);
                     }
             }
@@ -6130,91 +6419,76 @@ public sealed partial class MigotoEmitter
         // sections drop silently at parse time, and a tier's "_{i}" makes DERIVED names two suffixes can
         // meet on ("t" at tier 1, "t_1" at tier 0), so names are claimed as they are used.
         var usedRigidNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var r in rigids)
+        // the stream-2 hashes a skinned pass has written its own tag section on, one section per hash
+        var skinTagged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var usedPassNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in RigidGroups(rigids))
         {
-            // Suppression and draw gate SEPARATELY — the same split the pooled route makes: sharing one
-            // gate returns the vanilla draw when off; dropping the tier-2 key from the suppression gate
-            // leaves the part absent.
-            var latchVars = LatchTerms(r.Latch);
-            var contentVars = With(latchVars, ShownTerm(r.ShownBy));
-            var contentGate = new Gate(new KeyRef?[] { ModTerm(modKey), r.ToggleKey }, contentVars);
-            var drawGate = r.HiddenBy is null ? contentGate
-                : new Gate(new KeyRef?[] { ModTerm(modKey), r.ToggleKey },
-                    With(contentVars, HiddenTerm(r.HiddenBy)));
-            var skipGate = r.HideWhenOff
-                ? new Gate(new KeyRef?[] { ModTerm(modKey) }, latchVars) : contentGate;
-            // one guarded skip per extra hiding state, as on the pooled route
-            var hiddenSkips = SuppressGates(r.SuppressWhen, modKey, latchVars);
-            // no key of its own: the two gates collapse into the single wrapped region of an unkeyed emission
-            bool oneGate = hiddenSkips.Count == 0
-                && string.Equals(skipGate.Id, drawGate.Id, StringComparison.Ordinal);
-            for (int i = 0; i < r.Hashes.Count; i++)
+            var first = group[0];
+            bool skinnedGroup = first.Skinned is not null;
+            for (int i = 0; i < first.Hashes.Count; i++)
             {
-                string name = $"Rigid_{r.Sfx}{(i == 0 ? "" : $"_{i}")}";
+                string hash = first.Hashes[i];
+                string name = $"{(skinnedGroup ? "Skin" : "Rigid")}_{GroupName(group)}{(i == 0 ? "" : $"_{i}")}";
                 while (!usedRigidNames.Add(name)) name += "_";
-                OpenTextureOverride(P, name, r.Hashes[i]);
+                OpenTextureOverride(P, name, hash);
                 // sighting UNGATED, as at hides: a witness silenced while a key was off would read the
                 // outfit as absent the frame it comes back on
-                if (sightings.ByHash.TryGetValue(r.Hashes[i], out var seen))
+                if (sightings.ByHash.TryGetValue(hash, out var seen))
                     foreach (var line in seen) P.Append(line).Append('\n');
+                // ungated too: they only name which copy and which detail level this draw is, for each
+                // replacement the section chooses among
+                foreach (var r in group)
+                    if (r.Skinned is { } skinnedDraw) P.Append(SkinnedDrawPrelude(r, skinnedDraw, i));
+                // a draw-scoped body on this hash, here or in its scope section, reads whether this section
+                // skipped the draw
+                bool hasScope = first.ScopeLines.TryGetValue(hash, out var scope);
+                bool scopeFlagged = hasScope && UsesDrawSkipped(scope!);
+                if (scopeFlagged) P.Append(ClearDrawSkipped);
+                // ungated, as the sighting is: it only names which buffers this hash's draw reads
+                foreach (var r in group)
+                {
+                    if (r.Vb0Variants.Count > 0)
+                        P.Append($"${RigidStreamVar(r.Sfx, 0)} = {r.TierVb0.GetValueOrDefault(hash)}\n");
+                    if (r.Vb1Variants.Count > 0)
+                        P.Append($"${RigidStreamVar(r.Sfx, 1)} = {r.TierVb1.GetValueOrDefault(hash)}\n");
+                }
                 // this hash also fires on a sibling mesh's draws, so the suppression and the donor draw
                 // wait for the probe to find this part's own tagged texture bound
-                // ungated, as the sighting is: it only names which buffers this hash's draw reads
-                if (r.Vb0Variants.Count > 0)
-                    P.Append($"${RigidStreamVar(r.Sfx, 0)} = {r.TierVb0.GetValueOrDefault(r.Hashes[i])}\n");
-                if (r.Vb1Variants.Count > 0)
-                    P.Append($"${RigidStreamVar(r.Sfx, 1)} = {r.TierVb1.GetValueOrDefault(r.Hashes[i])}\n");
-                bool rigidGuarded = OpenTwinGuardIfAny(P, guards, r.Hashes[i]);
-                // a multi-submesh target, or one whose map drops a range, routes its donor draw per submesh
-                // (the pooled anchors' rule); a guarded hash keeps the draw here, inside the guard's verdict
-                var routedDraw = r.RoutedOn(r.Hashes[i], guards, drawGate);
-                if (oneGate)
+                bool rigidGuarded = OpenTwinGuardIfAny(P, guards, hash);
+                var routedDraws = new List<RoutedDraw>();
+                // a standalone skip an earlier replacement of the part already emitted says nothing new
+                var skipsSaid = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var r in group)
                 {
-                    drawGate.Open(P);
-                    P.Append(routedDraw is null
-                        ? $"handling = skip\nrun = CommandListRigid_{r.Sfx}\n"
-                        : "handling = skip\n");
-                    drawGate.Close(P);
-                }
-                else
-                {
-                    // two wrapped regions rather than a nesting, the shape a pooled capture section emits
-                    // when its suppression gate differs from its draw's
-                    skipGate.Open(P);
-                    P.Append("handling = skip\n");
-                    skipGate.Close(P);
-                    foreach (var g in hiddenSkips)
-                    {
-                        g.Open(P);
-                        P.Append("handling = skip\n");
-                        g.Close(P);
-                    }
-                    if (routedDraw is null)
-                    {
-                        drawGate.Open(P);
-                        P.Append($"run = CommandListRigid_{r.Sfx}\n");
-                        drawGate.Close(P);
-                    }
+                    var said = new List<string>();
+                    if (EmitReplacementGates(P, r, i, hash, modKey, guards, scopeFlagged, skipsSaid, said)
+                        is { } routedDraw)
+                        routedDraws.Add(routedDraw);
+                    skipsSaid.UnionWith(said);
                 }
                 CloseTwinGuard(P, rigidGuarded);
-                // after the suppression and the donor draw, and outside this replacement's gate — the same
+                // after the suppression and the donor draw, and outside every replacement's gate — the same
                 // place a pooled capture section runs its scoped-retexture blocks. On a routed hash the
                 // block moves after the draw sections, exactly as at a routed pooled capture.
-                bool hasScope = r.ScopeLines.TryGetValue(r.Hashes[i], out var scope);
-                if (routedDraw is null && hasScope)
+                if (routedDraws.Count == 0 && hasScope)
                     foreach (var line in scope!) P.Append(line).Append('\n');
                 P.Append("\n");
-                if (routedDraw is not null)
+                if (routedDraws.Count > 0)
                 {
-                    EmitRoutedDrawSections(P, r.Hashes[i], name, new[] { routedDraw });
+                    EmitRoutedDrawSections(P, hash, name, routedDraws);
                     if (hasScope)
                     {
-                        OpenTextureOverride(P, $"{name}_Scope", r.Hashes[i]);
+                        OpenTextureOverride(P, $"{name}_Scope", hash);
                         foreach (var line in scope!) P.Append(line).Append('\n');
                         P.Append("\n");
                     }
                 }
             }
+            if (skinnedGroup)
+                P.Append(SkinnedPassSections(group,
+                    skinTags ?? throw new InvalidOperationException("a skinned replacement reached the ini with no slot-2 tags"),
+                    skinTagged, usedPassNames));
         }
 
         // hides: a hash captured by any pipeline is never ALSO a hide (refused in Build)
@@ -6223,16 +6497,20 @@ public sealed partial class MigotoEmitter
             foreach (var h in hideHashes)
             {
                 OpenTextureOverride(P, $"Hide_{hi++}", h);
+                var scopeLines = HideScopeLines(hideScope, h);
                 // sighting UNGATED: a witness silenced while a key was off would read the outfit as
                 // absent the frame it comes back on
                 if (sightings.ByHash.TryGetValue(h, out var seen))
                     foreach (var line in seen) P.Append(line).Append('\n');
+                // a folded draw-scoped body reads whether the hide skipped this draw
+                bool hideFlagged = UsesDrawSkipped(scopeLines);
+                if (hideFlagged) P.Append(ClearDrawSkipped);
                 // where this hash also fires on a sibling mesh's draws, each skip waits for the probe to
                 // find its own hidden mesh's tagged texture bound
-                AppendHideSkips(P, guards, hideClaims, h, modKey, keyCycles);
+                AppendHideSkips(P, guards, hideClaims, h, modKey, keyCycles, flagged: hideFlagged);
                 // a scoped retexture anchored on this same draw, folded in: it carries its own probe and
                 // self-corrects, so it sits outside the guard exactly as it does in a capture section
-                foreach (var line in HideScopeLines(hideScope, h)) P.Append(line).Append('\n');
+                foreach (var line in scopeLines) P.Append(line).Append('\n');
                 P.Append("\n");
             }
         }
@@ -6416,6 +6694,7 @@ public sealed partial class MigotoEmitter
             if (units.Ordered.Any(u => u.RoutedDraws.Any(rd => !rd.IsRigid && rd.Sfx == sfx)))
                 for (int di = 0; di < pipe.Draws.Count; di++)
                 {
+                    if (pipe.Draws[di].Count == 0) continue;   // no section runs an empty range's list
                     P.Append($"\n[CommandListDrawS{di}_{sfx}]\n"
                            + "Resource_SaveVB0 = ref vb0\nResource_SaveVB1 = ref vb1\nResource_SaveVB3 = ref vb3\nResource_SaveIB = ref ib\n");
                     P.Append(DonorBinds(pipe));
@@ -6433,6 +6712,11 @@ public sealed partial class MigotoEmitter
         foreach (var r in rigids)
         {
             if (pipes.Count > 0 || rigids.IndexOf(r) > 0) P.Append("\n");
+            if (r.Skinned is { } skinnedLists)
+            {
+                EmitSkinnedLists(P, r, skinnedLists, guards, slotTags, propertyTags, texRes, patchGroups);
+                continue;
+            }
             P.Append($"[CommandListRigid_{r.Sfx}]\n"
                    + "Resource_SaveVB0 = ref vb0\nResource_SaveVB1 = ref vb1\nResource_SaveVB3 = ref vb3\nResource_SaveIB = ref ib\n");
             bool rigidTexed = DonorTexed(r.SubMaps);
@@ -6450,6 +6734,7 @@ public sealed partial class MigotoEmitter
             if (r.Hashes.Any(h => r.RoutesOn(h, guards)))
                 for (int di = 0; di < r.Draws.Count; di++)
                 {
+                    if (r.Draws[di].Count == 0) continue;   // as the pooled per-range lists
                     P.Append($"\n[CommandListRigidS{di}_{r.Sfx}]\n"
                            + "Resource_SaveVB0 = ref vb0\nResource_SaveVB1 = ref vb1\nResource_SaveVB3 = ref vb3\nResource_SaveIB = ref ib\n");
                     P.Append(r.Binds());
@@ -6473,7 +6758,10 @@ public sealed partial class MigotoEmitter
             StateKeys(modKey, changeKeys, keyCycles))
         {
             Replaces = ReplaceSummaries(pipes),
-            Rigids = rigids.Select(r => r.Part).ToList(),
+            Rigids = rigids.Where(r => r.Skinned is null).Select(r => r.Part).ToList(),
+            Skinned = rigids.Where(r => r.Skinned is not null).Select(r => r.Part).ToList(),
+            SkinnedFaces = rigids.Where(r => r.Skinned?.Passes.Any(p => p.ShapedHash is not null) == true)
+                .Select(r => r.Part).ToList(),
             SlotProbe = slotProbe,
             MaterialPasses = materialPasses,
             Retextures = retexSections,
@@ -6609,6 +6897,9 @@ public sealed partial class MigotoEmitter
         var declaredPatchLocals = new HashSet<string>(StringComparer.Ordinal);
         for (int di = only >= 0 ? only : 0; di < (only >= 0 ? only + 1 : draws.Count); di++)
         {
+            // A range with no triangles draws nothing, so it takes no binds either: a bind it made would
+            // only have to be put back before the next range's draw.
+            if (draws[di].Count == 0) continue;
             if (donorTexed)
                 foreach (var (kind, slotVar) in slotVars) Bind(di, kind, slotVar, ProbeSlots);
             foreach (var property in properties) BindProperty(di, property);
@@ -6860,8 +7151,8 @@ public sealed partial class MigotoEmitter
         // each stock ramp pick and each stock shading change of that mesh probes and binds inside it. Every
         // save is unconditional, since a save is only a reference. Each restore runs only where this section
         // bound that register at this draw: a section that bound nothing leaves the register to whoever did,
-        // because its own save may then hold another mod's resource, and putting that back after the draw
-        // would leave it bound past it.
+        // because its own save may then hold another mod's resource, and putting that back would take it
+        // away from the draw it was bound for.
         var anchors = new List<(string Hash, string Suffix)>();
         var anchored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var perAnchor = new Dictionary<string,
@@ -6891,6 +7182,15 @@ public sealed partial class MigotoEmitter
             if (anchored.Add(site.IbHash)) anchors.Add((site.IbHash, site.Id));
             list.Add(site);
         }
+        // The registers a game-wide retexture's own meshes check for themselves. The rebind runs where
+        // something checks the register its texture is bound in, and which registers a loader checks is
+        // the loader's business; at these draws the mod does not wait on it.
+        var checksAt = new Dictionary<string, SortedSet<int>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (hash, suffix, registers) in RetexMeshChecks(entries))
+        {
+            checksAt[hash] = registers;
+            if (anchored.Add(hash)) anchors.Add((hash, suffix));
+        }
         var usedSuffixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (ibHash, first) in anchors)
         {
@@ -6913,7 +7213,7 @@ public sealed partial class MigotoEmitter
                 foreach (var texture in PatchTextures(group))
                     saves.TryAdd(texture.Slot, $"Resource_MaterialTextureSave_{group.Gid}_{texture.Slot}");
             // The bound flags and the pixel-program answers are declared at the section's top level, where
-            // the restores after the draw can read them.
+            // the repeated draw and the restores after it can read them.
             foreach (int s in saves.Keys) body.Add($"local ${BoundVar(s)} = 0");
             foreach (var group in patchedHere) body.Add($"local ${BoundCbVar(group.Gid)} = 0");
             foreach (var group in groupsHere) body.Add($"local $zz_material_ps_{group.Gid}");
@@ -6998,19 +7298,40 @@ public sealed partial class MigotoEmitter
                 body.Add("endif");
                 body.Add("endif");
             }
-            // One restore per register, and only where this section bound it at this draw. Post commands
-            // run in source order and the last one on a register wins, so a register two families bind is
-            // named once, from the save the first of them took.
+            // The game-wide retextures this mesh draws: each register one of their textures can be bound in
+            // is checked here, at every draw of the mesh, whichever registers the loader checks. After every
+            // probe above, which looks for the game's own texture: a rebind leaves a texture no probe knows
+            // in the register. A register checked twice is rebound once, since the second check finds the
+            // replacement there, and that answers to no section.
+            var checkedHere = checksAt.GetValueOrDefault(ibHash) ?? new SortedSet<int>();
+            body.AddRange(checkedHere.Select(TextureCheck));
+            // Where this section bound anything at this draw, it draws the game's draw itself with what it
+            // bound, in place of the game's own, and then puts back what it bound, all before the draw: a
+            // command after a draw makes the host check every draw's slots a second time. A draw this mod's
+            // own sections already skip (a hide, a replacement drawing in its place, a material that omits
+            // its draw) is not repeated. Where nothing was bound the game's draw runs untouched.
+            var boundTests = saves.Keys.Select(s => $"${BoundVar(s)} == 1")
+                .Concat(patchedHere.Select(group => $"${BoundCbVar(group.Gid)} == 1")).ToList();
+            if (boundTests.Count > 0)
+            {
+                body.Add($"if ${VarDrawSkipped} == 0 && ({string.Join(" || ", boundTests)})");
+                body.AddRange(RedrawTextureChecks.Where(s => !checkedHere.Contains(s)).Select(TextureCheck));
+                body.Add("handling = skip");
+                body.Add("draw = from_caller");
+                body.Add("endif");
+            }
+            // One restore per register, and only where this section bound it at this draw, so a register two
+            // families bind is put back once, from the save the first of them took.
             foreach (var (s, save) in saves)
             {
                 body.Add($"if ${BoundVar(s)} == 1");
-                body.Add($"post ps-t{s} = {save}");
+                body.Add($"ps-t{s} = {save}");
                 body.Add("endif");
             }
             foreach (var group in patchedHere)
             {
                 body.Add($"if ${BoundCbVar(group.Gid)} == 1");
-                body.Add($"post ps-cb{group.ConstantBufferSlot} = Resource_MaterialSource_{group.Gid}");
+                body.Add($"ps-cb{group.ConstantBufferSlot} = Resource_MaterialSource_{group.Gid}");
                 body.Add("endif");
             }
 
@@ -7031,8 +7352,8 @@ public sealed partial class MigotoEmitter
                 continue;
             }
             // A hidden mesh's section owns its hash the same way, and folds identically: the skip and the
-            // repaint are one section's business. While a hiding position stands the draw is skipped and
-            // nothing is left for the bind to repaint, so the two never contradict each other.
+            // repaint are one section's business. While a hiding position stands the hide's skip raises the
+            // skipped flag, so the bind draws nothing and the part stays hidden.
             if (hideScope is not null && hideScope.TryGetValue(ibHash, out var hidden))
             {
                 hidden.AddRange(body);
@@ -7042,7 +7363,10 @@ public sealed partial class MigotoEmitter
             // (one character's two outfits, same part token) gets disambiguated here
             string suffix = first;
             while (!usedSuffixes.Add(suffix)) suffix += "_";
-            OpenTextureOverride(P, $"RetexScope_{suffix}", ibHash);
+            // a section holding nothing but a game-wide retexture's register checks binds nothing itself and
+            // is named for what it does
+            bool binds = hasScoped || hasRamps || sitesHere.Count > 0;
+            OpenTextureOverride(P, $"{(binds ? "RetexScope" : "RetexCheck")}_{suffix}", ibHash);
             if (sightings.ByHash.TryGetValue(ibHash, out var seen))
                 foreach (var line in seen) P.Append(line).Append('\n');
             // A stock change under a twin guard acts on its own mesh's verdict. The probe that writes the
@@ -7053,6 +7377,7 @@ public sealed partial class MigotoEmitter
                 && ((rampsHere ?? new List<StockRampBind>()).Any(b => b.TwinVerdict is not null)
                     || sitesHere.Any(site => site.TwinVerdict is not null)))
                 AppendTwinProbe(P, stockGuard);
+            if (binds) P.Append(ClearDrawSkipped);
             foreach (var line in body) P.Append(line).Append('\n');
             P.Append("\n");
         }
@@ -7094,9 +7419,10 @@ public sealed partial class MigotoEmitter
 
     /// <summary>The material patches of one stock draw site, inside its draw-range test and exactly as the
     /// replacement route wraps a donor draw, except that the draw is the game's own: each group's gate is
-    /// its exact pixel program being bound; a group that omits the draw skips it; every other group runs its
-    /// pass over the live constant buffer, binds the patched copy and its neutral textures,
-    /// and raises the bound flags the section's restores read after the draw.</summary>
+    /// its exact pixel program being bound; a group that omits the draw skips it and says so, so the section
+    /// does not draw it again; every other group runs its pass over the live constant buffer, binds the
+    /// patched copy and its neutral textures, and raises the bound flags the section's own draw and restores
+    /// read.</summary>
     IEnumerable<string> StockSiteBody(StockDrawSite site, IReadOnlyList<MaterialPatchGroup> groups,
         string? modKey, IReadOnlyDictionary<string, TwinGuard> guards)
     {
@@ -7109,7 +7435,7 @@ public sealed partial class MigotoEmitter
         {
             yield return $"if $zz_material_ps_{group.Gid} == {group.FilterIndex}";
             var lines = new List<string>();
-            if (group.Patches.Any(patch => patch.SkipDraw)) lines.Add("handling = skip");
+            if (group.Patches.Any(patch => patch.SkipDraw)) lines.AddRange(SkipLines(flagged: true));
             else
             {
                 if (HasPatchShader(group))
@@ -7326,7 +7652,8 @@ public sealed partial class MigotoEmitter
         IReadOnlyList<KeyCycle>? keyCycles = null, IReadOnlyList<HiddenFlag>? hiddenFlags = null,
         IReadOnlyList<ShownFlag>? shownFlags = null, bool blendTexed = false,
         IReadOnlyList<StockPropertyTag>? propertyTags = null, bool persistModKey = false,
-        IReadOnlyList<string>? constantsRuns = null, IReadOnlyList<string>? presentRuns = null)
+        IReadOnlyList<string>? constantsRuns = null, IReadOnlyList<string>? presentRuns = null,
+        bool drawSkipped = false)
     {
         var hidden = hiddenFlags ?? Array.Empty<HiddenFlag>();
         var shown = shownFlags ?? Array.Empty<ShownFlag>();
@@ -7352,6 +7679,8 @@ public sealed partial class MigotoEmitter
         // selector, which every draw that reads it writes first
         foreach (var f in stickyFlags ?? Array.Empty<string>()) P.Append($"global ${f} = 0\n");
         if (scopedRetex) P.Append($"global ${VarRetexProbe} = 0\nglobal ${VarRetexSlot} = 0\n");
+        // declared only where a draw-scoped bind can draw the game's draw itself
+        if (drawSkipped) P.Append($"global ${VarDrawSkipped} = 0\n");
         // declared only where a ramp is picked on an unreplaced part
         if (stockRamped) P.Append($"global ${VarStockRampProbe} = 0\n");
         foreach (var l in latches ?? Array.Empty<WitnessLatch>())

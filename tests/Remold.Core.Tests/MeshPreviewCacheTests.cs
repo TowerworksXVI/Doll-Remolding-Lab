@@ -14,19 +14,19 @@ public class MeshPreviewCacheTests
     {
         using var temp = new TempDir();
         var cache = new ThumbnailCache(temp.Root);
-        var path = cache.MeshPathFor("bundle-a", "c_body_lod0", "24535");
-        Assert.Equal("meshes7", new FileInfo(path).Directory!.Parent!.Name);
+        var path = cache.MeshPathFor("bundle-a", "c_body_lod0", "24535", null);
+        Assert.Equal("meshes8", new FileInfo(path).Directory!.Parent!.Name);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, new byte[] { 1 });
-        Assert.Null(cache.TryGetCachedMesh("bundle-a", "c_body_lod0", "24535"));
+        Assert.Null(cache.TryGetCachedMesh("bundle-a", "c_body_lod0", "24535", null));
 
-        File.WriteAllText(Path.ChangeExtension(path, ".vertices"), "12480");
-        var hit = cache.TryGetCachedMesh("bundle-a", "c_body_lod0", "24535");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(path)!, "c_body_lod0.vertices"), "12480");
+        var hit = cache.TryGetCachedMesh("bundle-a", "c_body_lod0", "24535", null);
 
         Assert.NotNull(hit);
         Assert.Equal(path, hit.Value.Path);
         Assert.Equal(12_480, hit.Value.VertexCount);
-        Assert.Null(cache.TryGetCachedMesh("bundle-a", "c_body_lod0", "24536"));
+        Assert.Null(cache.TryGetCachedMesh("bundle-a", "c_body_lod0", "24536", null));
     }
 
     [Fact]
@@ -38,8 +38,8 @@ public class MeshPreviewCacheTests
         var result = cache.EnsureMeshThumb(new byte[] { 1, 2, 3 }, "bundle-a", "bad_mesh", "24535");
 
         Assert.Null(result);
-        Assert.Null(cache.TryGetCachedMesh("bundle-a", "bad_mesh", "24535"));
-        Assert.False(File.Exists(cache.MeshPathFor("bundle-a", "bad_mesh", "24535")));
+        Assert.Null(cache.TryGetCachedMesh("bundle-a", "bad_mesh", "24535", null));
+        Assert.False(File.Exists(cache.MeshPathFor("bundle-a", "bad_mesh", "24535", null)));
     }
 
     [Fact]
@@ -69,10 +69,10 @@ public class MeshPreviewCacheTests
         Assert.True(File.Exists(second.Value.Path));
     }
 
-    /// <summary>The persistence rule: the mesh key is catalog + bundle + mesh + path id and carries NO
-    /// texture identity, so a render that sampled the modder's own map may not be stored under it — the next
-    /// project asking for that game mesh would be served those pixels. Such a render comes through
-    /// <see cref="ThumbnailCache.RenderMeshThumb"/>, which leaves the cache untouched in both directions.</summary>
+    /// <summary>The persistence rule: the mesh cache is shared by every project, so a render that sampled
+    /// the modder's own map may not be stored in it — those pixels belong to one project. Such a render
+    /// comes through <see cref="ThumbnailCache.RenderMeshThumb"/>, which leaves the cache untouched in both
+    /// directions.</summary>
     [Fact]
     public void RenderMeshThumb_ProducesTheRender_ButWritesNoCacheEntry()
     {
@@ -89,14 +89,13 @@ public class MeshPreviewCacheTests
         Assert.Equal(3, render.Value.VertexCount);
         Assert.NotEmpty(render.Value.Png);
         // nothing persisted, under any key this cache would serve
-        Assert.Null(cache.TryGetCachedMesh("bundle-a", "edited_mesh", "24535"));
-        Assert.False(File.Exists(cache.MeshPathFor("bundle-a", "edited_mesh", "24535")));
+        Assert.Null(cache.TryGetCachedMesh("bundle-a", "edited_mesh", "24535", null));
+        Assert.False(File.Exists(cache.MeshPathFor("bundle-a", "edited_mesh", "24535", null)));
         Assert.False(Directory.Exists(Path.Combine(temp.Root, "cache")));
     }
 
-    /// <summary>The count-only read exists so the edit preview's original-count line never renders: a
-    /// render without samplers cached under the game-identity key was served to the bare part's preview
-    /// as its textured picture. Counting must leave the cache untouched in both directions.</summary>
+    /// <summary>The count-only read exists so the edit preview's original-count line never renders a
+    /// picture nobody shows. Counting must leave the cache untouched in both directions.</summary>
     [Fact]
     public void MeshVertexCount_ReturnsTheCount_AndWritesNoCacheEntry()
     {
@@ -111,7 +110,7 @@ public class MeshPreviewCacheTests
         Assert.Equal(3, ThumbnailCache.MeshVertexCount(File.ReadAllBytes(bundle), "counted_mesh"));
         Assert.Null(ThumbnailCache.MeshVertexCount(File.ReadAllBytes(bundle), "absent_mesh"));
         Assert.Null(ThumbnailCache.MeshVertexCount(new byte[] { 1, 2, 3 }, "counted_mesh"));
-        Assert.Null(cache.TryGetCachedMesh("bundle-a", "counted_mesh", "24535"));
+        Assert.Null(cache.TryGetCachedVertexCount("bundle-a", "counted_mesh", "24535"));
         Assert.False(Directory.Exists(cacheRoot));
     }
 

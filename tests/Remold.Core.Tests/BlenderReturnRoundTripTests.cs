@@ -11,6 +11,7 @@ using Remold.App.ViewModels;
 using Remold.Core.Blender;
 using Remold.Core.Mesh;
 using Remold.Core.Project;
+using Remold.Core.Tables;
 using Remold.Core.Tests.Support;
 using Remold.Core.Textures;
 using SixLabors.ImageSharp;
@@ -122,6 +123,39 @@ public class BlenderReturnRoundTripTests
         Assert.Contains(part.Children, node => node.EditDefinitionId == edit.Id);
     }
 
+    /// <summary>A part sent back with its first material slot emptied: the second slot's faces stay on the
+    /// second position, in the published geometry and in the places the edit holds, and the emptied
+    /// position holds no place at all.</summary>
+    [Fact]
+    public async Task A_return_with_its_first_slot_emptied_keeps_the_second_slot_on_its_own_position()
+    {
+        using var settings = new SettingsSnapshot();
+        using var temp = new TempGame();
+        using var ui = new PumpedUiThread();
+        var (vm, session) = await OpenProjectAsync(temp, ui);
+
+        SendBack(temp, session, twoParts: false, emptied: Array.Empty<string>(),
+            firstSlotEmptied: new[] { Cloth });
+
+        Assert.True(await Settled(vm, () => ContentEdit(session, ClothPart) is not null),
+            $"the return never finished applying — status: '{vm.EditPage.Status}'");
+        Assert.True(ui.Idle(Settle), "the window's thread never went idle after the return");
+
+        var edit = ContentEdit(session, ClothPart)!;
+        var geometry = GeometrySlot(session.Slots(edit.Id));
+        string published = Path.Combine(session.Snapshot().RootDir!, geometry.ProjectAsset!.File);
+        Assert.Equal(new[] { 0, 3 },
+            MeshGltf.ImportGlb(published).Submeshes.Select(indices => indices.Length).ToArray());
+
+        var outputs = session.Slots(edit.Id)
+            .Where(state => state.Slot.Domain == TargetSlotDomain.EditOutput).ToList();
+        Assert.NotEmpty(outputs);
+        Assert.All(outputs, state => Assert.Equal(1, state.Slot.SubmeshIndex));
+        // the second slot's own picture landed on the second position
+        var baseColor = Assert.Single(outputs, state => state.Slot.Input == TargetInputKind.BaseColor);
+        Assert.Equal(BindingKind.ProjectAsset, baseColor.Binding.Kind);
+    }
+
     /// <summary>A send-back through a session file that says hidden parts opened centred, and records the
     /// centre its part was moved by, marks the geometry it lands with both, read off that file: the build
     /// then takes the centre back off and carries the part where Blender showed it. A send-back through a
@@ -230,6 +264,69 @@ public class BlenderReturnRoundTripTests
         Assert.True(await Settled(vm, () => ContentEdit(session, ClothPart) is not null),
             $"the return never landed — status: '{vm.EditPage.Status}'");
         Assert.DoesNotContain("shrunk", ContentEdit(session, ClothPart)!.ReturnWarning ?? "");
+    }
+
+    /// <summary>A file sent back that did not pass the bridge's own-bone check — an older add-on, a hand
+    /// export — is held to the rule here: the cloth weights a bone outside the own bones its session entry
+    /// declares, so the whole return is refused, naming the part, the bone as Blender lists it and its
+    /// vertex count, and the body beside it in the same send does not land either.
+    ///
+    /// <para>Route: BlenderSendWatcher → MainWindowViewModel.QueueBlenderReturn → PrepareBlenderReturnAsync's
+    /// per-part read (BlenderOffTableRefusal, on SkinnedCompile.OffTable).</para></summary>
+    [Fact]
+    public async Task A_part_weighted_outside_its_own_bones_refuses_the_whole_return()
+    {
+        using var settings = new SettingsSnapshot();
+        using var temp = new TempGame();
+        using var ui = new PumpedUiThread();
+        var (vm, session) = await OpenProjectAsync(temp, ui);
+
+        string returned = SendBack(temp, session, twoParts: true, emptied: Array.Empty<string>(), run: "offtable",
+            moved: new[] { Cloth, Body }, secondBone: new[] { Cloth },
+            sessionEntry: entry => entry with
+            {
+                Label = entry.Name == Cloth ? "cloth" : "body",
+                OwnBones = new[] { RootBone.ToString("x8") },
+            });
+
+        string refusal = Strings.BlenderReturnOffTable(PartNames.Display("cloth"),
+            Strings.BlenderReturnOffTableBone_One("second", 1));
+        Assert.True(await Settled(vm, () => vm.EditPage.Status == Strings.BlenderReturnReadRefused(refusal)),
+            $"the refusal was not reported — status: '{vm.EditPage.Status}'");
+        Assert.Null(ContentEdit(session, ClothPart));
+        Assert.Null(ContentEdit(session, BodyPart));
+
+        // the rule itself: the same weights pass where the cloth owns the bone, and where the session file
+        // declares no own bones at all
+        var payload = MeshGltf.ImportPayload(MeshGltf.ParsedGlb.Open(returned), Cloth);
+        var entry = new SessionPart(Cloth, false, Label: "cloth", OwnBones: new[] { RootBone.ToString("x8") });
+        Assert.Equal(refusal, MainWindowViewModel.BlenderOffTableRefusal(payload, entry));
+        Assert.Null(MainWindowViewModel.BlenderOffTableRefusal(payload, entry with
+        {
+            OwnBones = new[] { RootBone.ToString("x8"), SecondBone.ToString("x8") },
+        }));
+        Assert.Null(MainWindowViewModel.BlenderOffTableRefusal(payload, entry with { OwnBones = null }));
+    }
+
+    /// <summary>A send whose only changed part is refused for its bones lands nothing, and says so as the
+    /// refusal it is.</summary>
+    [Fact]
+    public async Task A_send_whose_only_part_is_weighted_outside_its_own_bones_is_refused_whole()
+    {
+        using var settings = new SettingsSnapshot();
+        using var temp = new TempGame();
+        using var ui = new PumpedUiThread();
+        var (vm, session) = await OpenProjectAsync(temp, ui);
+
+        SendBack(temp, session, twoParts: false, emptied: Array.Empty<string>(), run: "offtable-lone",
+            moved: new[] { Cloth }, secondBone: new[] { Cloth },
+            sessionEntry: entry => entry with { Label = "cloth", OwnBones = new[] { RootBone.ToString("x8") } });
+
+        string refusal = Strings.BlenderReturnReadRefused(Strings.BlenderReturnOffTable(PartNames.Display("cloth"),
+            Strings.BlenderReturnOffTableBone_One("second", 1)));
+        Assert.True(await Settled(vm, () => vm.EditPage.Status == refusal),
+            $"the refusal was not reported — status: '{vm.EditPage.Status}'");
+        Assert.Null(ContentEdit(session, ClothPart));
     }
 
     [Fact]
@@ -1539,8 +1636,10 @@ public class BlenderReturnRoundTripTests
         bool corruptSession = false, bool corruptTarget = false, bool typedSession = true,
         Action? afterSessionWritten = null, bool writeSidecar = true, Action? beforeSidecar = null,
         IReadOnlyList<float>? preparedShift = null, bool preparedCentred = false,
-        IReadOnlyList<string>? secondBone = null, Func<SessionPart, SessionPart>? sessionEntry = null)
+        IReadOnlyList<string>? secondBone = null, Func<SessionPart, SessionPart>? sessionEntry = null,
+        IReadOnlyList<string>? firstSlotEmptied = null)
     {
+        var noFirstSlot = (firstSlotEmptied ?? Array.Empty<string>()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         string root = transportRoot ?? ProjectAssetIngress.RootFor(session.Snapshot());
         string runDir = Path.Combine(root, "blender", run);
         string partsDir = Path.Combine(runDir, "parts");
@@ -1600,7 +1699,8 @@ public class BlenderReturnRoundTripTests
                     .Select(name => Rigged(temp, name,
                         stock: untouched.Contains(name) || remolded.Contains(name),
                         submeshes, pixels, everyMap, moved: remolded.Contains(name) ? shift : 0f,
-                        uv1: extraUv.Contains(name), secondBone: twoBones.Contains(name))).ToList(),
+                        uv1: extraUv.Contains(name), secondBone: twoBones.Contains(name),
+                        firstSlotEmptied: noFirstSlot.Contains(name))).ToList(),
                 hash => BonePaths[hash], returned);
             File.Delete(PreviewMaps.SidecarPath(returned));
         }
@@ -1703,7 +1803,8 @@ public class BlenderReturnRoundTripTests
     /// <para><paramref name="secondBone"/> weights the part's first vertex to <see cref="SecondBone"/>
     /// instead of the root, so the part weights two bones.</para></summary>
     private static MeshGltf.RiggedPart Rigged(TempGame temp, string name, bool stock, int submeshes,
-        int pixels, bool everyMap, float moved = 0f, bool uv1 = false, bool secondBone = false)
+        int pixels, bool everyMap, float moved = 0f, bool uv1 = false, bool secondBone = false,
+        bool firstSlotEmptied = false)
     {
         string tag = stock ? "stock" : "sent";
         int count = name == Cloth ? submeshes : 1;
@@ -1716,6 +1817,8 @@ public class BlenderReturnRoundTripTests
         }).ToList();
         var mesh = Submeshes(name, count, moved, uv1);
         if (secondBone) mesh.Channels["BlendIndices"][0] = 1f;
+        // the first material slot left with no faces: its vertices stay, as a deleted face's do not have to
+        if (firstSlotEmptied) mesh.Submeshes[0] = Array.Empty<int>();
         return new MeshGltf.RiggedPart(mesh,
             new MeshSkin
             {

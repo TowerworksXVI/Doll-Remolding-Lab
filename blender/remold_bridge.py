@@ -317,15 +317,17 @@ def _gf2_read_texture_transport(path):
     return result
 
 
-def _gf2_append_texture_transport(path, rows, standard_channels=None):
+def _gf2_append_texture_transport(path, rows, standard_channels=None, sent_slots=None):
     """Append the exact property rows to a freshly exported GLB: a changed picture embeds once per
     distinct picture, an untouched one rides as its row with the app-stamped hash and no bytes, and an
     untagged standard-channel picture (a hand-built material, a legacy session) is appended with ordinary
-    glTF texture references so the app's channel read still finds it."""
+    glTF texture references so the app's channel read still finds it. The sent slots are named on their
+    primitives in the same write (see `_gf2_require_named_slots`)."""
     standard_channels = standard_channels or []
     if not rows and not standard_channels:
         return
     root, old_binary = _gf2_glb_read(path)
+    _gf2_require_named_slots(root, sent_slots)
     binary = bytearray(old_binary)
     images = root.setdefault("images", [])
     views = root.setdefault("bufferViews", [])
@@ -409,13 +411,109 @@ def _gf2_drop_empty_gltf_arrays(root):
         del root[key]
 
 
-def _gf2_strip_empty_gltf_arrays(path):
-    """The no-append sanitizer for an image-less export: a send with nothing to append still must not
-    ship an empty top-level array the exporter may have left."""
+def _gf2_strip_empty_gltf_arrays(path, sent_slots=None):
+    """The no-append finish for an image-less export: the sent slots are named on their primitives, and a
+    send with nothing to append still must not ship an empty top-level array the exporter may have left."""
     root, binary = _gf2_glb_read(path)
-    if any(isinstance(v, list) and not v for v in root.values()):
+    named = _gf2_require_named_slots(root, sent_slots)
+    if named or any(isinstance(v, list) and not v for v in root.values()):
         _gf2_drop_empty_gltf_arrays(root)
         _gf2_glb_write(path, root, binary)
+
+
+# A material slot's position is the material position its faces draw under in the game, and glTF has no
+# primitive for a slot with no faces: Blender's exporter leaves such a slot out, and the app leaves out a
+# submesh with no faces the same way. Each primitive therefore names the slot it is, in both directions,
+# so the slots after an empty one keep their positions instead of each moving onto the material before
+# its own.
+SUBMESH_EXTRA = "gf2_submesh"
+
+
+def gf2_slot_positions(root):
+    """The slot each primitive names, by mesh name, in primitive order: `{"part": [1, 2]}` for a part
+    whose first slot has no faces. A mesh is listed only when every one of its primitives names a slot
+    and no two name the same one; any other mesh keeps its primitives in file order."""
+    result = {}
+    for mesh in root.get("meshes", []):
+        name = mesh.get("name")
+        positions = []
+        for primitive in mesh.get("primitives", []):
+            extras = primitive.get("extras")
+            position = extras.get(SUBMESH_EXTRA) if isinstance(extras, dict) else None
+            if type(position) is not int or position < 0:
+                positions = []
+                break
+            positions.append(position)
+        if isinstance(name, str) and positions and len(set(positions)) == len(positions):
+            result[name] = positions
+    return result
+
+
+def _gf2_match_slots(names, used):
+    """The slot each exported primitive came from, or None where they cannot be paired. `names` are the
+    primitives' material names in file order and `used` the slots the faces use, ascending, as
+    (slot, material name). One primitive per slot in slot order is the exporter's ordinary answer. Failing
+    that, primitives that each wear a different material, between them exactly the materials in use, take
+    the first slot holding their material: that covers an exporter writing them in another order, or
+    writing one primitive for two slots that share a material."""
+    if names == [name for _, name in used]:
+        return [slot for slot, _ in used]
+    first = {}
+    for slot, name in used:
+        first.setdefault(name, slot)
+    if len(set(names)) == len(names) and set(names) == set(first):
+        return [first[name] for name in names]
+    return None
+
+
+def gf2_name_sent_slots(root, sent_slots):
+    """Name on every primitive of each sent mesh the material slot its faces came from, and return the
+    objects whose primitives could not be paired with their slots. `sent_slots` maps a mesh object's
+    name to the slots its faces use as sent, ascending: `[(slot, material name or None), ...]`. An
+    object with no faces sends no mesh and is not looked for."""
+    materials = root.get("materials", [])
+    meshes = root.get("meshes", [])
+    unmatched = []
+    found = set()
+    for node in root.get("nodes", []):
+        name = node.get("name")
+        used = sent_slots.get(name)
+        index = node.get("mesh")
+        if not used or type(index) is not int or not 0 <= index < len(meshes):
+            continue
+        found.add(name)
+        primitives = meshes[index].get("primitives", [])
+        names = []
+        for primitive in primitives:
+            material = primitive.get("material")
+            names.append(materials[material].get("name")
+                         if type(material) is int and 0 <= material < len(materials) else None)
+        slots = _gf2_match_slots(names, used)
+        if slots is None:
+            unmatched.append(name)
+            continue
+        for primitive, slot in zip(primitives, slots):
+            extras = primitive.get("extras")
+            if not isinstance(extras, dict):
+                extras = {}
+                primitive["extras"] = extras
+            extras[SUBMESH_EXTRA] = slot
+    unmatched.extend(name for name, used in sent_slots.items() if used and name not in found)
+    return unmatched
+
+
+def _gf2_require_named_slots(root, sent_slots):
+    """Name the sent slots on `root`, refusing the send where a mesh's primitives cannot be paired with
+    its slots: sent anyway, its faces would be placed by file order, which is the wrong material for
+    every slot after an empty one. Returns whether anything was named."""
+    if not sent_slots:
+        return False
+    unmatched = gf2_name_sent_slots(root, sent_slots)
+    if unmatched:
+        raise RuntimeError("GF2: " + _t("the export's materials do not match the material slots of {names}. "
+                                        "Sending would move faces onto other materials. Report the export "
+                                        "failure.", names=_t_names(sorted(unmatched))))
+    return True
 
 
 def _gf2_material_for_binding(mesh, row):
@@ -435,6 +533,37 @@ def _gf2_material_for_binding(mesh, row):
         mesh.data.materials[slot] = material
     material.use_nodes = True
     return material
+
+
+# Shader-editor columns for the nodes the open adds, as (distance left of the Principled node's left edge,
+# row pitch). Right to left the graph reads backwards from Principled: the converters that feed it, the
+# pictures, then the UV inputs that feed the pictures. Each pitch clears the tallest node of its column, and
+# each distance clears the node widths to its right. Blender sizes a node only once it is drawn, so these are
+# fixed rather than measured. Nothing reads a node's location back: placement is display only.
+_GF2_NODE_COLUMNS = {
+    "converter": (300.0, 300.0),
+    "image": (640.0, 320.0),
+    "uv": (900.0, 140.0),
+}
+
+
+def _gf2_place_added_node(tree, node, column, beside=None):
+    """Put a node the open just added in its column left of the Principled node, level with `beside` (the
+    node it hangs off) where the column has room there, and otherwise below the column's lowest node, so
+    two added nodes never share a place."""
+    nodes = list(tree.nodes)
+    anchor = next((n for n in nodes if getattr(n, "type", None) == "BSDF_PRINCIPLED"), None)
+    if anchor is None:
+        anchor = next((n for n in nodes if getattr(n, "type", None) == "OUTPUT_MATERIAL"), None)
+    left, pitch = _GF2_NODE_COLUMNS[column]
+    x = (anchor.location.x if anchor is not None else 0.0) - left
+    y = beside.location.y if beside is not None else (anchor.location.y if anchor is not None else 0.0)
+    taken = [n.location.y for n in nodes
+             if n != node and n != anchor and abs(n.location.x - x) < 1.0]
+    if taken:
+        y = min(y, min(taken) - pitch)
+    node.location.x = x
+    node.location.y = y
 
 
 def _gf2_replace_link(tree, output, input_socket):
@@ -457,6 +586,7 @@ def _gf2_connect_static_semantic(material, image_node, semantic):
     elif semantic == "normal" and principled.inputs.get("Normal"):
         normal = tree.nodes.new("ShaderNodeNormalMap")
         normal.name = "GF2 packed normal preview"
+        _gf2_place_added_node(tree, normal, "converter", beside=image_node)
         tree.links.new(image_node.outputs["Color"], normal.inputs["Color"])
         _gf2_replace_link(tree, normal.outputs["Normal"], principled.inputs["Normal"])
     elif semantic == "rmo":
@@ -467,6 +597,7 @@ def _gf2_connect_static_semantic(material, image_node, semantic):
             separate = tree.nodes.new("ShaderNodeSeparateRGB")
             red, green, blue = "R", "G", "B"
         separate.name = "GF2 ORM preview"
+        _gf2_place_added_node(tree, separate, "converter", beside=image_node)
         tree.links.new(image_node.outputs["Color"], separate.inputs[0])
         if principled.inputs.get("Roughness"):
             _gf2_replace_link(tree, separate.outputs[green], principled.inputs["Roughness"])
@@ -506,6 +637,7 @@ def _gf2_pin_texture_coordinate(mesh, material, image_node, tex_coord):
         uv_map.name = f"GF2 UV{tex_coord}"
         uv_map.label = f"GF2: TEXCOORD_{tex_coord}"
         uv_map[TEXTURE_TRANSPORT_UV_NODE] = tex_coord
+        _gf2_place_added_node(tree, uv_map, "uv", beside=image_node)
     uv_map.uv_map = layer_name
     uv = uv_map.outputs.get("UV")
     if uv is None:
@@ -575,6 +707,7 @@ def _gf2_install_texture_transport(glb_path, imported_meshes):
         node.name = "GF2 " + row.get("property", "texture")
         node.label = row.get("property", "texture")
         node[TEXTURE_TRANSPORT_NODE] = json.dumps(row, separators=(",", ":"))
+        _gf2_place_added_node(material.node_tree, node, "image")
         if "texCoord" in row:
             tex_coord = row.get("texCoord")
             if not _gf2_pin_texture_coordinate(mesh, material, node, tex_coord):
@@ -617,6 +750,63 @@ def _gf2_image_png(image):
             os.remove(temp_path)
         except OSError:
             pass
+
+
+def _gf2_used_slots(obj):
+    """The material slots the faces of `obj` use as sent, ascending: `[(slot, material name or None), ...]`.
+    Read off the evaluated mesh, which is the one the export writes: a modifier can add faces on a slot
+    the base mesh never uses, or leave one without any."""
+    evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    mesh = evaluated.to_mesh()
+    try:
+        indices = [0] * len(mesh.polygons)
+        mesh.polygons.foreach_get("material_index", indices)
+    finally:
+        evaluated.to_mesh_clear()
+    materials = _gf2_shipping_materials(obj)
+    used = []
+    for slot in sorted(set(indices)):
+        material = materials[slot] if slot < len(materials) else None
+        used.append((slot, material.name if material is not None else None))
+    return used
+
+
+def _gf2_restore_slot_positions(glb_path, imported_meshes):
+    """Put each imported part's material slots at the positions its primitives name. The importer makes
+    one slot per primitive, in file order, so a part whose earlier slot has no faces arrives with every
+    later slot one place too low; the missing slots are put back, with no faces, and the faces keep the
+    materials they came with. A part whose primitives are already in slot order is left alone."""
+    root, _ = _gf2_glb_read(glb_path)
+    for name, positions in gf2_slot_positions(root).items():
+        if positions == list(range(len(positions))):
+            continue
+        obj = _gf2_transport_mesh(imported_meshes, name)
+        if obj is None:
+            continue
+        mesh = obj.data
+        arrived = list(mesh.materials)
+        if len(arrived) != len(positions):
+            # the app gives every submesh its own material, so the importer makes a slot for each; a
+            # file that does not cannot be opened without putting faces under the wrong material
+            raise RuntimeError("GF2: " + _t(
+                "Could not open '{part}': its file lists {listed} material slots and Blender imported "
+                "{imported}. Report the open failure.",
+                part=name, listed=len(positions), imported=len(arrived)))
+        slots = [None] * (max(positions) + 1)
+        for slot, position in enumerate(positions):
+            slots[position] = arrived[slot]
+        for position, material in enumerate(slots):
+            if material is None:
+                material = bpy.data.materials.new(name=f"gf2_submesh{position}")
+                material.use_nodes = True
+                slots[position] = material
+        indices = [0] * len(mesh.polygons)
+        mesh.polygons.foreach_get("material_index", indices)
+        mesh.materials.clear()
+        for material in slots:
+            mesh.materials.append(material)
+        mesh.polygons.foreach_set("material_index", [positions[index] for index in indices])
+        mesh.update()
 
 
 def _gf2_shipping_materials(mesh):
@@ -1724,8 +1914,7 @@ def gf2_prepare_imported_alpha_materials(imported_objects, pre_existing_material
             remap = tree.nodes.new("ShaderNodeMapRange")
             remap.name = ALPHA_REMAP_NODE
             remap.label = "GF2: 0..254 -> 0..1"
-            remap.location = ((source.node.location.x + principled.location.x) / 2,
-                              (source.node.location.y + principled.location.y) / 2 - 180)
+            _gf2_place_added_node(tree, remap, "converter", beside=source.node)
         remap[ALPHA_REMAP_TAG] = True
         remap.clamp = True
         remap.inputs["From Min"].default_value = 0.0
@@ -1798,6 +1987,8 @@ def gf2_import(glb_path):
     # The glTF operator has finished and these are exactly its meshes. Apply Blender-only BLEND
     # mitigation now, before any layout work, excluding every material the user's scene already owned.
     imported_meshes = _gf2_new_objects(bpy.data.objects, "MESH", pre_existing_meshes)
+    # slots first: a texture row names its slot by position
+    _gf2_restore_slot_positions(glb_path, imported_meshes)
     _gf2_install_texture_transport(glb_path, imported_meshes)
     gf2_prepare_imported_alpha_materials(imported_meshes, pre_existing_materials)
 
@@ -1829,7 +2020,6 @@ def gf2_import(glb_path):
         a = arms[0]
         a.data.display_type = "STICK"   # thin bones, not giant octahedra
         a.show_in_front = True          # clickable through the mesh for weight painting
-        a.hide_set(True)                # hidden by default -> clean mesh view; deform still applies
         _demote_non_game_bones(a)
     session = read_session(glb_path)
     _store_session(session)
@@ -1994,6 +2184,102 @@ def gf2_off_skeleton_issues(mesh_objs, armature, unskinned=()):
     return lines
 
 
+def gf2_own_bones(session):
+    """``{part name: set of lower-case hex hashes}``: each part's own bones, for every part entry that
+    declares them. A build lets a part's replacement weight its own bones and no other, so these are the
+    bones a send of that part may weight. A part the session declares none for is not checked."""
+    own = {}
+    for p in (session or {}).get("parts") or []:
+        if not isinstance(p, dict) or not isinstance(p.get("name"), str):
+            continue
+        bones = p.get("ownBones")
+        if isinstance(bones, list):
+            own[p["name"]] = {b.lower() for b in bones if isinstance(b, str)}
+    return own
+
+
+def gf2_off_own_bones(own, weighted):
+    """The bones in `weighted` (``{vertex group name: vertices weighted to it}``) that carry a bone hash
+    outside `own`, as ``[(group name, vertices)]`` sorted by name. A group naming no bone the app knows is
+    the off-skeleton check's to name, so it is left out here."""
+    off = []
+    for name, vertices in weighted.items():
+        if vertices <= 0:
+            continue
+        hashes = gf2_bone_hashes([name])
+        if hashes and not hashes & own:
+            off.append((name, vertices))
+    return sorted(off)
+
+
+def gf2_off_own_line(label, bones):
+    """The blocking line for a part weighted to bones that are not its own: the part, each bone with the
+    vertices on it, and the fix. `bones` is ``[(bone name, vertices)]``."""
+    listed = _t_list(_t("'{bone}' ({count} vertex)" if count == 1 else "'{bone}' ({count} vertices)",
+                        bone=name, count=count) for name, count in bones)
+    return _t_sentences(
+        _t("'{part}' is weighted to bones the part does not have: {bones}.", part=label, bones=listed),
+        _t("Weight-paint those vertices to the part's own bones."))
+
+
+def _weighted_group_counts(obj):
+    """``{vertex group name: vertices with a nonzero weight in it}`` for one mesh object."""
+    names = {g.index: g.name for g in obj.vertex_groups}
+    counts = {}
+    for v in obj.data.vertices:
+        for g in v.groups:
+            if g.weight > 0 and g.group in names:
+                counts[names[g.group]] = counts.get(names[g.group], 0) + 1
+    return counts
+
+
+def gf2_off_own_issues(session, mesh_objs, armature, unskinned=()):
+    """(part name, blocking line) per part weighted to a bone outside the own bones its session entry
+    declares (`gf2_own_bones`) — another part's bone on a shared armature, or an ancestor that holds the
+    part's bones. A group the off-skeleton check names is that check's, so a weight is reported once.
+    Walks every vertex, so it runs in the full check and the send, never on a live refresh. With no
+    session armature the check that reports a missing armature speaks instead."""
+    own = gf2_own_bones(session)
+    if armature is None or not own:
+        return []
+    session_bones = [b.name for b in armature.data.bones]
+    other = [b.name for o in bpy.data.objects
+             if o.type == "ARMATURE" and o is not armature for b in o.data.bones]
+    by_part = {}
+    for obj in mesh_objs:
+        if _is_unskinned(obj, unskinned):
+            continue
+        part = _part_of(obj)
+        if part is None:
+            continue
+        name = part.get(PART_MARKER) or part.name
+        if name not in own:
+            continue
+        counts = by_part.setdefault(name, {})
+        skeleton_off = gf2_off_skeleton_groups([g.name for g in obj.vertex_groups], session_bones, other)
+        for group, vertices in _weighted_group_counts(obj).items():
+            if group not in skeleton_off:
+                counts[group] = counts.get(group, 0) + vertices
+    lines = []
+    for name in sorted(by_part):
+        off = gf2_off_own_bones(own[name], by_part[name])
+        if off:
+            label = _session_part_entry(session, name).get("label")
+            lines.append((name, gf2_off_own_line(label if isinstance(label, str) and label
+                                                 else gf2_label(name), off)))
+    return lines
+
+
+def _own_bones_of(obj, own):
+    """The own bones the session declares for the part `obj` ships as, or None where it declares none."""
+    if not own:
+        return None
+    part = _part_of(obj)
+    if part is None:
+        return None
+    return own.get(part.get(PART_MARKER) or part.name)
+
+
 def _activate_sidebar_category():
     """Open the sidebar, select the Lab category where supported, and tag the affected area."""
     screen = getattr(bpy.context, "screen", None)
@@ -2108,13 +2394,15 @@ def _weld_throwaway(obj):
     return [welded(i) for i in range(count)]
 
 
-def _solve_missing_weights(obj, armature):
+def _solve_missing_weights(obj, armature, allowed=None):
     """Bone-heat the unweighted vertices of ONE mesh on a throwaway DUPLICATE, welded across its seams
     (`_weld_throwaway`), and read back what the skeleton could solve — WITHOUT ever mutating obj. Every
     copy of a welded vertex reads the one solved vertex. Returns (missing, solved) where missing is the
     list of unweighted vertex indices and solved maps vi -> [(group_name, weight), ...] for those the
     skeleton gave positive weight. Shared by the auto-fill (which writes solved back) and the pre-send
-    check (which only counts), so both agree to the vertex on what is fillable."""
+    check (which only counts), so both agree to the vertex on what is fillable. `allowed` is the part's own
+    bones as hex hashes (`gf2_own_bones`); where given, a solved weight on any other bone is not taken, so
+    the fill never writes a weight the own-bone check would block."""
     missing = _missing_verts(obj, armature)
     solved = {}
     if not missing or armature is None:
@@ -2142,6 +2430,8 @@ def _solve_missing_weights(obj, armature):
         for vg_dup in dup.vertex_groups:
             if vg_dup.name not in game:
                 continue               # a bone the modder added: its weight would not reach the game
+            if allowed is not None and not gf2_bone_hashes([vg_dup.name]) & allowed:
+                continue               # another part's bone, or an ancestor: not this part's to weight
             for vi in missing:
                 try:
                     w = vg_dup.weight(welded[vi])
@@ -2156,7 +2446,7 @@ def _solve_missing_weights(obj, armature):
     return missing, solved
 
 
-def gf2_fill_missing_weights(mesh_objs, armature, unskinned=()):
+def gf2_fill_missing_weights(mesh_objs, armature, unskinned=(), own=None):
     """AUTO mode: give every vertex with (near-)zero total weight a skeleton-derived weight, WITHOUT
     touching the weights of vertices that are already skinned (preserve-then-fill). The bone-heat runs on
     a throwaway duplicate (see _solve_missing_weights) so a wild result can never overwrite good authored
@@ -2165,13 +2455,14 @@ def gf2_fill_missing_weights(mesh_objs, armature, unskinned=()):
     (filled, still_unweighted) vertex counts summed across parts.
 
     `unskinned` names the parts the app declared unskinned (see gf2_unskinned_parts); they ship without
-    weights, so there is nothing to fill and nothing to report."""
+    weights, so there is nothing to fill and nothing to report. `own` is each part's own bones
+    (`gf2_own_bones`); a part that declares them is filled from them alone."""
     mesh_objs = [o for o in mesh_objs if not _is_unskinned(o, unskinned)]
     if armature is None:
         return 0, sum(len(_missing_verts(o)) for o in mesh_objs)
     filled = still = 0
     for obj in mesh_objs:
-        missing, solved = _solve_missing_weights(obj, armature)
+        missing, solved = _solve_missing_weights(obj, armature, _own_bones_of(obj, own))
         if not missing:
             continue
         for vi, pairs in solved.items():
@@ -2188,13 +2479,14 @@ def gf2_fill_missing_weights(mesh_objs, armature, unskinned=()):
     return filled, still
 
 
-def _unsolvable_weights_by_object(mesh_objs, armature, unskinned=()):
+def _unsolvable_weights_by_object(mesh_objs, armature, unskinned=(), own=None):
     """Pre-send DRY count, PER MESH, of vertices that would remain unweighted even after bone-heat —
     i.e. exactly what gf2_fill_missing_weights would report as `still`, computed without mutating
     anything and attributed so the block can name what to fix. With no armature every unweighted
     vertex is unsolvable. A part the app declared unskinned (`unskinned`) is outside the question
-    entirely, exactly as it is for the fill. Returns [(object name, count), ...] for the meshes that
-    have any."""
+    entirely, exactly as it is for the fill, and a part declaring its own bones (`own`) is solved from
+    them alone, as the fill solves it. Returns [(object name, count), ...] for the meshes that have
+    any."""
     counts = []
     for obj in mesh_objs:
         if _is_unskinned(obj, unskinned):
@@ -2202,7 +2494,7 @@ def _unsolvable_weights_by_object(mesh_objs, armature, unskinned=()):
         if armature is None:
             n = len(_missing_verts(obj))
         else:
-            missing, solved = _solve_missing_weights(obj, armature)
+            missing, solved = _solve_missing_weights(obj, armature, _own_bones_of(obj, own))
             n = sum(1 for vi in missing if sum(w for _, w in solved.get(vi, ())) < 1e-4)
         if n:
             counts.append((obj.name, n))
@@ -2338,14 +2630,16 @@ def gf2_send(out_dir, glb_path, edit_targets=None, hidden_mix_lines=None):
         raise RuntimeError("GF2: " + _t("renamed or suffixed part collection(s): {names}. The mesh would "
                                         "ship as a part the app has no target for.",
                                         names=_t_list(renamed)))
-    # The skin checks HARD on the same two cases, refused here before the fill writes anything: the glTF
-    # export would drop the skin, or move a weight onto a bone the game does not have.
+    # The skin checks HARD on the same three cases, refused here before the fill writes anything: the glTF
+    # export would drop the skin, or move a weight onto a bone the game does not have, or a part weights a
+    # bone that is not its own, which the build refuses.
     unskinned = gf2_unskinned_parts(session)
     skin_refusals = (gf2_binding_issues(mesh_objs, session_arm, unskinned)
-                     + [line for _, line in gf2_off_skeleton_issues(mesh_objs, session_arm, unskinned)])
+                     + [line for _, line in gf2_off_skeleton_issues(mesh_objs, session_arm, unskinned)]
+                     + [line for _, line in gf2_off_own_issues(session, mesh_objs, session_arm, unskinned)])
     if skin_refusals:
         raise RuntimeError("GF2: " + _t_sentences(*skin_refusals))
-    filled, still = gf2_fill_missing_weights(mesh_objs, session_arm, unskinned)
+    filled, still = gf2_fill_missing_weights(mesh_objs, session_arm, unskinned, gf2_own_bones(session))
     if filled or still:
         print(f"GF2: auto-filled {filled} {'vertex' if filled == 1 else 'vertices'} from the skeleton"
               + (f"; {still} still have no weight (they will be flagged)" if still else ""))
@@ -2390,6 +2684,7 @@ def gf2_send(out_dir, glb_path, edit_targets=None, hidden_mix_lines=None):
     dropped = [k for k in want if k not in valid]
     hidden = []
     saved_names = None
+    sent_slots = {}
     hidden_root = _shrunk_parts_root()
     hidden_root_was = None
     # Everything from here on mutates the scene, so it all runs under the try: the finally is the only
@@ -2401,9 +2696,9 @@ def gf2_send(out_dir, glb_path, edit_targets=None, hidden_mix_lines=None):
         hidden_root_was = _set_collection_hidden(hidden_root, False)
         # An object that must ship is unhidden first and restored after — select_set on a hidden object
         # is silently ignored by Blender, so without this a hidden object would drop out of the
-        # deliverable, and hiding is transient working state that must not decide what ships. The
-        # armature in particular is hidden by default, and a use_selection export without it writes the
-        # meshes WITHOUT their skin — the weightless payload is refused.
+        # deliverable, and hiding is transient working state that must not decide what ships. A hidden
+        # armature is the costly case: a use_selection export without it writes the meshes WITHOUT
+        # their skin — the weightless payload is refused.
         hidden = [(o, _hide_state(o)) for o in shipping]
         for o, _ in hidden:
             _set_hidden(o, False)
@@ -2419,6 +2714,8 @@ def gf2_send(out_dir, glb_path, edit_targets=None, hidden_mix_lines=None):
                                             "Re-enable the named collections in the outliner.",
                                             names=_t_list(missed)))
         saved_names = _apply_export_names(mesh_objs)
+        # read while the scene is as the exporter is about to see it: the slots are of the faces as sent
+        sent_slots = {o.name: _gf2_used_slots(o) for o in mesh_objs}
         bpy.ops.export_scene.gltf(**opts)
     finally:
         # Everything the send borrowed goes back, on the failure path as much as the happy one: the
@@ -2433,9 +2730,9 @@ def gf2_send(out_dir, glb_path, edit_targets=None, hidden_mix_lines=None):
     # pixels, or a hash-only marker per untouched picture — after its geometry writer has produced the
     # valid GLB, together with any untagged standard-channel pictures the image-less export left behind.
     if texture_transport or standard_channels:
-        _gf2_append_texture_transport(out_glb, texture_transport, standard_channels)
+        _gf2_append_texture_transport(out_glb, texture_transport, standard_channels, sent_slots)
     else:
-        _gf2_strip_empty_gltf_arrays(out_glb)
+        _gf2_strip_empty_gltf_arrays(out_glb, sent_slots)
 
     # Tripwire: a skinned scene must never send a skinless glb — that failure is silent otherwise.
     # Structural check on the written bytes, so an export-option or Blender behavior drift is caught
@@ -2726,21 +3023,24 @@ def gf2_run_checks(mesh_objs, armature, hidden_mix=None):
     HARD is what will be REJECTED downstream (surfaced here first so the modder is not bounced after a
     round-trip); SOFT is a likely-mistake warning that still exports.
 
-    The full pass = the cheap checks (pure) plus the two vertex walks: weight on bones outside the
-    item's skeleton, and the unweighted-vertex count, which bone-heats a duplicate per mesh. Both run
-    only here, never on a live refresh. The solve leaves geometry and weights untouched but borrows the
-    selection and the active object without restoring them. A mesh blocked for off-skeleton weight is
-    left out of the count: its vertices carry weight, and saying they have none would misname the fix.
-    The blockers join the leading run of HARD entries, so a blocked send still reads its blockers
-    before its warnings."""
+    The full pass = the cheap checks (pure) plus the vertex walks: weight on bones outside the item's
+    skeleton, weight on bones outside a part's own, and the unweighted-vertex count, which bone-heats a
+    duplicate per mesh. They run only here, never on a live refresh. The solve leaves geometry and
+    weights untouched but borrows the selection and the active object without restoring them. A mesh
+    blocked for off-skeleton weight is left out of the count: its vertices carry weight, and saying they
+    have none would misname the fix. The blockers join the leading run of HARD entries, so a blocked send
+    still reads its blockers before its warnings."""
     issues = gf2_cheap_checks(mesh_objs, armature)
     shipping = gf2_shipping_meshes()
-    unskinned = gf2_unskinned_parts(load_session())
+    session = load_session()
+    unskinned = gf2_unskinned_parts(session)
+    own = gf2_own_bones(session)
     off_skeleton = gf2_off_skeleton_issues(shipping, armature, unskinned)
+    off_own = gf2_off_own_issues(session, shipping, armature, unskinned)
     off_names = {name for name, _ in off_skeleton}
     counted = [o for o in shipping if o.name not in off_names] if off_names else shipping
-    unsolvable = _unsolvable_weights_by_object(counted, armature, unskinned) if counted else []
-    blockers = [line for _, line in off_skeleton]
+    unsolvable = _unsolvable_weights_by_object(counted, armature, unskinned, own) if counted else []
+    blockers = [line for _, line in off_skeleton] + [line for _, line in off_own]
     if unsolvable:
         total = sum(n for _, n in unsolvable)
         named = _t_names([n for n, _ in unsolvable])
@@ -2852,12 +3152,6 @@ def gf2_scope_lines(n_objects, n_verts, bakes_modifiers):
 
 def _scene_meshes():
     return [o for o in bpy.data.objects if o.type == "MESH"]
-
-
-def _reference_meshes():
-    """The meshes in the `Reference` tree: what a Send holds back."""
-    ref = _reference_root()
-    return [] if ref is None else [o for o in ref.all_objects if o.type == "MESH"]
 
 
 def _bakes_modifiers(obj):
@@ -3196,7 +3490,6 @@ def _register_ui(glb_path, send_dir):
 
         def draw(self, ctx):
             col = self.layout.column()
-            has_reference_meshes = False
             wrap = gf2_panel_wrap_width(
                 getattr(getattr(ctx, "region", None), "width", 0),
                 getattr(getattr(bpy.context.preferences, "system", None), "ui_scale", 1.0))
@@ -3217,7 +3510,6 @@ def _register_ui(glb_path, send_dir):
                     row.prop(target, "target", text="")
                     if target.target == NEW_EDIT_TARGET:
                         target_box.prop(target, "new_name", text=_t("Name"))
-                has_reference_meshes = bool(_reference_meshes())
             except Exception as e:
                 print(f"GF2: panel state read failed: {e}")
                 col.label(text=_t(UNREADABLE))
@@ -3225,15 +3517,6 @@ def _register_ui(glb_path, send_dir):
             col.operator("gf2.send_to_lab", icon="EXPORT")
             for line in gf2_wrapped_lines(_LIVE["text"] or _t("Checking mesh…"), wrap):
                 col.label(text=line)
-            tips = col.box()
-            tip_lines = [_t("An unchanged part sends nothing."),
-                         _t("Deleting all of a part's geometry sends it as a hide.")]
-            if has_reference_meshes:
-                tip_lines.append(_t("Reference parts are shown for context and are not sent."))
-            tip_lines.append(_t("The skeleton is hidden by default — unhide it to weight paint."))
-            for tip in tip_lines:
-                for line in gf2_wrapped_lines(tip, wrap):
-                    tips.label(text=line)
 
     bpy.utils.register_class(GF2_OT_check)
     bpy.utils.register_class(GF2_OT_send)
@@ -3262,10 +3545,6 @@ _ZH_HANS = {
     "New Edit": "新修改",
     "⚠ Scene state unreadable": "⚠ 无法读取场景状态",
     "Checking mesh…": "正在检查网格…",
-    "An unchanged part sends nothing.": "未更改的部件不会发送任何内容。",
-    "Deleting all of a part's geometry sends it as a hide.": "删除部件的全部几何体会将其作为隐藏发送。",
-    "Reference parts are shown for context and are not sent.": "参考部件仅作为参照显示，不会发送。",
-    "The skeleton is hidden by default — unhide it to weight paint.": "骨架默认隐藏，取消隐藏后即可绘制权重。",
 
     # status line and scope
     "Ready to send": "可以发送",
@@ -3309,6 +3588,12 @@ _ZH_HANS = {
     "the export dropped the skin because JOINTS_0 is absent from the sent GLB. Sending would lose weights. "
     "Report the export failure.":
         "导出丢失了蒙皮，因为发送的GLB中没有JOINTS_0。发送会丢失权重。报告此导出失败。",
+    "the export's materials do not match the material slots of {names}. Sending would move faces onto "
+    "other materials. Report the export failure.":
+        "导出的材质与{names}的材质槽不一致。发送会把面移到其他材质上。报告此导出失败。",
+    "Could not open '{part}': its file lists {listed} material slots and Blender imported {imported}. "
+    "Report the open failure.":
+        "无法打开“{part}”：其文件列出了{listed}个材质槽，而Blender导入了{imported}个。报告此打开失败。",
     "renamed or suffixed part collection(s): {names}. The mesh would ship as a part the app has no target "
     "for.":
         "部件集合被重命名或添加了后缀：{names}。该网格会作为Doll Remolding Lab中没有对应目标的部件发送。",
@@ -3401,6 +3686,11 @@ _ZH_HANS = {
         "“{mesh}”中有{vertices}个顶点的权重位于此对象没有的{bones}根骨骼上，例如“{example}”。",
     "Weight-paint those vertices to the bones of the armature in {mod}.":
         "将这些顶点的权重绘制到{mod}中骨架的骨骼上。",
+    "'{part}' is weighted to bones the part does not have: {bones}.":
+        "“{part}”的权重位于该部件没有的骨骼上：{bones}。",
+    "'{bone}' ({count} vertex)": "“{bone}”（{count}个顶点）",
+    "'{bone}' ({count} vertices)": "“{bone}”（{count}个顶点）",
+    "Weight-paint those vertices to the part's own bones.": "将这些顶点的权重绘制到该部件自己的骨骼上。",
     "{count} vertex has no weight in {meshes} and cannot be filled from the skeleton, so Send is blocked. "
     "Weight-paint or delete the affected vertices.":
         "{meshes}中有{count}个顶点没有权重，且无法根据骨架填充，因此发送被阻止。为这些顶点绘制权重，或将其删除。",

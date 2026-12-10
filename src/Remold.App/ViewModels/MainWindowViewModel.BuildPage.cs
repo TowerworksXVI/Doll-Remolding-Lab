@@ -28,6 +28,10 @@ public partial class MainWindowViewModel : IBuildPageShell
 {
     public BuildPageVm BuildPage { get; private set; } = null!;
 
+    /// <summary>A recorded mesh, asked for where it sits: a scene keeps some of its meshes outside its bundle's
+    /// first file, and the same path id in the first file is another object.</summary>
+    private static Remold.Core.Bundles.MeshSelector MeshAt(GameAssetRef mesh) => new(mesh.PathId, null, mesh.File);
+
     [ObservableProperty] private bool _isModBuilding;
 
     partial void OnIsModBuildingChanged(bool value)
@@ -51,11 +55,15 @@ public partial class MainWindowViewModel : IBuildPageShell
         try
         {
             var env = NewBuildEnv(vfs);
-            var plan = PlanAuthoredBuild(project, env, MaterialEvidenceFor(vfs), MeshEditGateFor(vfs),
-                cancellationToken);
+            var meshGate = MeshEditGateFor(vfs);
+            var plan = PlanAuthoredBuild(project, env, MaterialEvidenceFor(vfs), meshGate, _replacementWeights,
+                GameModelPlanProblem, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             LogPlanDiagnostics(plan);
-            return new BuildPlanningResult(Plan: plan);
+            // the same memoized gate the plan's geometry verdict read, so each replaced mesh is read once
+            var modes = BuildModeFacts.Of(plan, meshGate);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new BuildPlanningResult(Plan: plan, Modes: modes);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -85,8 +93,13 @@ public partial class MainWindowViewModel : IBuildPageShell
                     AppLog.Write("Couldn't work out how to build part of this mod", diagnostic);
     }
 
+    /// <summary>Which bones each replacement mesh file weights outside its part's own, kept per file for
+    /// the plan that runs on every authored change.</summary>
+    private readonly ReplacementWeightGate _replacementWeights = new();
+
     private static AuthoredBuildPlan PlanAuthoredBuild(AuthoredProject project, BuildEnv env,
-        DerivedMaterialEvidence evidence, MeshEditGate meshGate, CancellationToken cancellationToken = default,
+        DerivedMaterialEvidence evidence, MeshEditGate meshGate, ReplacementWeightGate replacementWeights,
+        Func<TargetPart, string?> itemProblem, CancellationToken cancellationToken = default,
         Action<string>? note = null)
     {
         var resolver = new LegacyProjectResolver(env);
@@ -110,9 +123,29 @@ public partial class MainWindowViewModel : IBuildPageShell
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     return slot.Mesh is { } mesh
-                        && meshGate.Blocked(mesh.LogicalBundle, mesh.Name ?? "", mesh.PathId) is { } why
+                        && meshGate.Blocked(mesh.LogicalBundle, mesh.Name ?? "", MeshAt(mesh)) is { } why
                             ? PartSkinGate.PlanRefusal(why) : null;
-                }, effectEvidence: evidence.ResolveEffects), cancellationToken);
+                }, effectEvidence: evidence.ResolveEffects,
+                // a replaced face loses its expressions, which the plan says as a warning on the edit
+                meshLosesExpressions: slot =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return slot.Mesh is { } mesh
+                        && meshGate.Modes(mesh.LogicalBundle, mesh.Name ?? "", MeshAt(mesh))?.LosesExpressions == true;
+                },
+                // a replacement weighted outside its part's own bones is one the build refuses, so the plan
+                // says it on the edit before anyone builds
+                replacementBlock: (slot, replacement) =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (project.RootDir is null || slot.Mesh is not { } mesh
+                        || meshGate.OwnBones(mesh.LogicalBundle, mesh.Name ?? "", MeshAt(mesh)) is not { } ownBones)
+                        return null;
+                    return replacementWeights.OffTable(project.Resolve(replacement.File), ownBones) is { Count: > 0 } off
+                        ? PartSkinGate.PlanOffTableRefusal(SkinnedCompile.OffTableList(off)) : null;
+                },
+                // a part of a game model this install cannot find says why the whole model is not found
+                itemProblem: itemProblem), cancellationToken);
     }
 
     public BuildLoaderState LoaderState()
@@ -121,7 +154,7 @@ public partial class MainWindowViewModel : IBuildPageShell
         return new BuildLoaderState(_settings.MigotoLoaderExe, _loaderExeExists, _modsFolder, _loaderIni);
     }
 
-    public async Task<BuildRunResult> RunBuildAsync(IProgress<string> progress)
+    public async Task<BuildRunResult> RunBuildAsync(IProgress<string> progress, BuildMode mode)
     {
         if (_vfs is not { } vfs)
             return Failed(GameFilesGate.Unavailable, "", "", -1, "none");
@@ -157,15 +190,15 @@ public partial class MainWindowViewModel : IBuildPageShell
             var meshGate = MeshEditGateFor(vfs);
             var result = await Task.Run(() =>
             {
-                var plan = PlanAuthoredBuild(project, env, evidence, meshGate,
-                    note: note => { lock (logLines) logLines.Add(note); });
+                var plan = PlanAuthoredBuild(project, env, evidence, meshGate, _replacementWeights,
+                    GameModelPlanProblem, note: note => { lock (logLines) logLines.Add(note); });
                 lock (logLines) logLines.AddRange(plan.Diagnostics);
                 var execution = AuthoredBuildExecution.Create(project, plan);
                 return ModBuilder.Build(execution, env, outRoot, message =>
                 {
                     lock (logLines) logLines.Add(message);
                     progress.Report(message);
-                }, zip: true, BuildCaches.Default, _settings.EncoderCpuLimit);
+                }, zip: true, BuildCaches.Default, _settings.EncoderCpuLimit, mode);
             });
             package = Path.GetFileName(result.OutDir);
             logPath = BuildLogPath(outRoot, package);
@@ -185,11 +218,9 @@ public partial class MainWindowViewModel : IBuildPageShell
         {
             WriteBuildLog(logPath, logLines, Array.Empty<string>(), Array.Empty<string>(),
                 BuildLogDiagnostics.From(e), e.ToString());
-            // A refusal was written for the modder and is shown as it is. Everything else is a diagnosis of
-            // the build's own machinery — an emitted id, a palette row, an exception's own words — and the
-            // whole of it is already in the log this run just wrote.
-            return Failed(e is AuthoredRefusalException ? e.Message : Strings.BuildFailedPlainly,
-                logPath, package, revision, preview.Stamp);
+            // The exception's own words name emitted ids, palette rows and paths; the whole of it is already
+            // in the log this run just wrote, and the footer says what the modder can act on.
+            return Failed(BuildFailureReason.Of(e), logPath, package, revision, preview.Stamp);
         }
         finally
         {
@@ -425,7 +456,11 @@ public partial class MainWindowViewModel : IBuildPageShell
         bool readDegraded = false;
         var schemeLazy = new Lazy<Dictionary<string, IReadOnlyList<PartScheme.Slot>>?>(() =>
         {
-            try { return SchemesByStem(gameDir, note); }
+            try
+            {
+                var db = GameDatabase.FromGameDir(gameDir);
+                return PartScheme.Load(db, note).ByStem(db);
+            }
             catch (Exception ex)
             {
                 readDegraded = true;
@@ -471,7 +506,9 @@ public partial class MainWindowViewModel : IBuildPageShell
             CatalogIdentity: vfs.CatalogIdentity,
             ReadDegraded: () => readDegraded,
             DependenciesOf: vfs.Catalog.DepsForBundle,
-            LoadKeyOf: vfs.Catalog.LoadKeyForAddress);
+            LoadKeyOf: vfs.Catalog.LoadKeyForAddress,
+            SingleImageOf: (subject, outfit) => EditSession.SingleImageOf(subject, outfit) is { } record
+                ? ResolveSingleImage(record, vfs).Current : null);
     }
 
     private SubjectModel? ResolveSubjectForBuild(string character, string stem)
@@ -479,7 +516,7 @@ public partial class MainWindowViewModel : IBuildPageShell
         if (_subjectModels.TryGet(character, stem) is { } hit) return hit;
         var vfs = _vfs;
         if (vfs is null) return null;
-        var outfit = RosterLookup.FindOutfit(_roster, character, stem);
+        var outfit = PickOutfit(character, stem);
         if (outfit is null) return null;
         try
         {

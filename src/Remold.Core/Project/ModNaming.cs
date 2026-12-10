@@ -26,6 +26,12 @@ public static class ModNaming
     /// texture's filename.</summary>
     public static string SubjectSlug(string character, string stem) => $"{Slug(character)}_{stem}";
 
+    /// <summary><see cref="SubjectSlug(string, string)"/>, or the item's own name where
+    /// <paramref name="itemName"/> says the character key is an identity the mod minted for an item the game
+    /// search found, which no file name carries.</summary>
+    public static string SubjectSlug(string character, string stem, string? itemName) =>
+        itemName is null ? SubjectSlug(character, stem) : Slug(itemName);
+
     /// <summary>The published package's folder name, and the zip stem: <c>{name}_{author}_v{version}</c>,
     /// e.g. <c>vesna-newbody_anonymous_v1_0</c>. Name and author are slugs; the version keeps only
     /// letters, digits and dots, with dots written as underscores so the whole name stays one filesystem

@@ -20,7 +20,13 @@ public class RetexEmissionTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "gf2-retex-" + Guid.NewGuid().ToString("N"));
 
     public RetexEmissionTests() => Directory.CreateDirectory(_root);
-    public void Dispose() { try { Directory.Delete(_root, recursive: true); } catch { } }
+    /// <summary>Every build this test left behind is scanned for what would make the host check every draw
+    /// again after it, then removed.</summary>
+    public void Dispose()
+    {
+        try { PostCheckScan.AssertNoneUnder(_root); }
+        finally { try { Directory.Delete(_root, recursive: true); } catch { } }
+    }
 
     private string Dds(string name)
     {
@@ -295,7 +301,7 @@ public class RetexEmissionTests : IDisposable
         Assert.Contains("if $zz_gate_outfit_b == 1\nif $zz_rslot == 0\nps-t0 = Resource_Rtx1\n$zz_bt0 = 1\nendif\n", cap);
         Assert.True(cap.IndexOf("$zz_gate_outfit_a", StringComparison.Ordinal)
             < cap.IndexOf("$zz_gate_outfit_b", StringComparison.Ordinal), "images emit in the entry's order");
-        Assert.Contains("post ps-t0 = Resource_RtxSave0\n", cap);
+        Assert.Contains("\nps-t0 = Resource_RtxSave0\n", cap);
     }
 
     [Fact]
@@ -360,7 +366,7 @@ public class RetexEmissionTests : IDisposable
     /// anchors on needs both the skip and the repaint. The retexture hands its body to the hide's section
     /// rather than minting a second one the ini parse would drop — the same fold a capture unit's and a
     /// rigid replacement's sections already take. The two never contradict each other: while the skip
-    /// stands there is no draw left to repaint.</summary>
+    /// stands it says so, and the repaint does not draw the hidden mesh again.</summary>
     [Fact]
     public void A_hidden_mesh_claimed_as_a_scoped_anchor_carries_both_in_one_section()
     {
@@ -380,12 +386,16 @@ public class RetexEmissionTests : IDisposable
         Assert.Single(Regex.Matches(ini, Regex.Escape("hash = abcd1234")));
         Assert.DoesNotContain("[TextureOverride_RetexScope_", ini);
         string section = Section(ini, "[TextureOverride_Hide_0]");
-        Assert.Contains("handling = skip\n", section);
+        // the hide's skip says so, and the bind's own draw of the game's draw waits on it
+        Assert.Contains("handling = skip\n$zz_skip = 1\n", section);
         Assert.Contains("= Resource_Rtx0\n", section);
         // the saves come before the binds and the restores after, exactly as in a section of its own
         Assert.True(section.IndexOf("Resource_RtxSave", StringComparison.Ordinal)
             < section.IndexOf("= Resource_Rtx0", StringComparison.Ordinal));
-        Assert.Contains("post ps-t", section);
+        Assert.True(section.IndexOf("handling = skip\n$zz_skip = 1", StringComparison.Ordinal)
+            < section.IndexOf("if $zz_skip == 0 && (", StringComparison.Ordinal));
+        Assert.Contains("\nps-t0 = Resource_RtxSave0\n", section);
+        Assert.DoesNotContain("post ", section);
     }
 
     [Fact]
@@ -409,7 +419,7 @@ public class RetexEmissionTests : IDisposable
             Assert.Contains($"Resource_RtxSave{slot} = ref ps-t{slot}\n", section);
             Assert.Contains($"$zz_rt = ps-t{slot}\n", section);
             Assert.Contains($"ps-t{slot} = Resource_Rtx0\n", section);
-            Assert.Contains($"post ps-t{slot} = Resource_RtxSave{slot}\n", section);
+            Assert.Contains($"\nps-t{slot} = Resource_RtxSave{slot}\n", section);
         }
     }
 
@@ -451,8 +461,159 @@ public class RetexEmissionTests : IDisposable
         Assert.Single(Regex.Matches(ini, Regex.Escape("hash = abcd1234")));
         Assert.DoesNotContain("[TextureOverride_RetexScope_", ini);
         string section = Section(ini, "[TextureOverride_Hide_0]");
-        Assert.Contains("handling = skip\n", section);
+        // the hide's skip says so, and the bind's own draw of the game's draw waits on it
+        Assert.Contains("handling = skip\n$zz_skip = 1\n", section);
         Assert.Contains("= Resource_Rtx0\n", section);
+    }
+
+    // ---- the registers a game-wide retexture's own meshes check ------------------------------------------
+
+    private static string Checks(params int[] registers) =>
+        string.Concat(registers.Select(register => $"pre checktextureoverride = ps-t{register}\n"));
+
+    /// <summary>The rebind runs where something checks the register its texture is bound in. Each mesh the
+    /// entry names checks its registers at its own draws, so the rebind does not depend on which registers
+    /// the loader checks. A mesh two entries name checks the union once, and a mesh named with no registers
+    /// checks the stock picture-map range.</summary>
+    [Fact]
+    public void Each_mesh_of_a_game_wide_retexture_checks_its_registers_at_its_own_draws()
+    {
+        string outDir = Path.Combine(_root, "checks");
+        new MigotoEmitter().BuildOverlaysOnly(outDir, new[]
+        {
+            new RetexEntry("body_a", "aaaa0001", new[] { new RetexImage(Dds("a.dds")) }, new[]
+            {
+                new RetexMesh("abcd1234", "vesna_body_lod0", new[] { 0, 1, 2, 3, 4 }),
+                new RetexMesh("abcd5678", "vesna_body_lod1", new[] { 0, 1, 2, 3, 4 }),
+            }),
+            new RetexEntry("body_n", "aaaa0002", new[] { new RetexImage(Dds("n.dds")) }, new[]
+            {
+                new RetexMesh("abcd1234", "vesna_body_lod0", new[] { 2, 3, 4, 5, 6, 7 }),
+                new RetexMesh("abcd9abc", "vesna_arm_lod0"),
+            }),
+        }, hideHashes: null);
+
+        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        ModBuilderTests.AssertNoDuplicateSections(ini);
+        Assert.Equal("[TextureOverride_RetexCheck_vesna_body_lod0]\nhash = abcd1234\nmatch_priority = 0\n"
+            + Checks(0, 1, 2, 3, 4, 5, 6, 7), Section(ini, "[TextureOverride_RetexCheck_vesna_body_lod0]"));
+        Assert.Equal("[TextureOverride_RetexCheck_vesna_body_lod1]\nhash = abcd5678\nmatch_priority = 0\n"
+            + Checks(0, 1, 2, 3, 4), Section(ini, "[TextureOverride_RetexCheck_vesna_body_lod1]"));
+        Assert.Equal("[TextureOverride_RetexCheck_vesna_arm_lod0]\nhash = abcd9abc\nmatch_priority = 0\n"
+            + string.Concat(ShaderSlotPlan.Shipped.StockMaps.Select(register => Checks(register))),
+            Section(ini, "[TextureOverride_RetexCheck_vesna_arm_lod0]"));
+        // the rebind sections themselves are as they are without the meshes
+        Assert.Contains("[TextureOverride_Retex_body_a]\nhash = aaaa0001\nmatch_priority = 0\nthis = Resource_Rtx0\n", ini);
+        // nothing is bound at those draws: no variable, nothing drawn again, nothing saved or restored
+        Assert.DoesNotContain("[Constants]", ini);
+        Assert.DoesNotContain("$zz_skip", ini);
+        Assert.DoesNotContain("draw = from_caller", ini);
+        Assert.DoesNotContain("= ref ps-t", ini);
+    }
+
+    /// <summary>One hash owns one section. A mesh the mod also hides carries the checks in its hide section,
+    /// which neither clears nor raises the flag only a draw-scoped bind reads.</summary>
+    [Fact]
+    public void A_hidden_mesh_carries_the_checks_in_its_hide_section()
+    {
+        string outDir = Path.Combine(_root, "checkshide");
+        new MigotoEmitter().BuildOverlaysOnly(outDir, new[]
+        {
+            new RetexEntry("body_a", "aaaa0001", new[] { new RetexImage(Dds("a.dds")) }, new[]
+            {
+                new RetexMesh("abcd1234", "vesna_body_lod0", new[] { 0, 3 }),
+            }),
+        }, hideHashes: new[] { "abcd1234" });
+
+        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        Assert.Single(Regex.Matches(ini, Regex.Escape("hash = abcd1234")));
+        Assert.DoesNotContain("[TextureOverride_RetexCheck_", ini);
+        Assert.Equal("[TextureOverride_Hide_0]\nhash = abcd1234\nmatch_priority = 0\nhandling = skip\n"
+            + Checks(0, 3), Section(ini, "[TextureOverride_Hide_0]"));
+        Assert.DoesNotContain("$zz_skip", ini);
+    }
+
+    /// <summary>A mesh carrying a draw-scoped bind as well: the checks follow every probe and bind, since a
+    /// probe looks for the game's own texture, and they come ahead of the section's own draw of the game's
+    /// draw, which then checks only the registers not already checked.</summary>
+    [Fact]
+    public void A_mesh_with_a_scoped_bind_checks_after_its_probes_and_before_its_own_draw()
+    {
+        string outDir = Path.Combine(_root, "checksscoped");
+        new MigotoEmitter().BuildOverlaysOnly(outDir, new[]
+        {
+            new RetexEntry("body_n", "aaaa0002", new[] { new RetexImage(Dds("n.dds")) }, new[]
+            {
+                new RetexMesh("abcd1234", "vesna_body_lod0", new[] { 5, 7 }),
+            }),
+        }, hideHashes: null, scopedEntries: new[]
+        {
+            new ScopedRetexEntry("skin_d", "f0f0f0f0", new[]
+            {
+                new ScopedRetexImage(Dds("s.dds"), new[] { new ScopedAnchor("abcd1234", "vesna_body_lod0") }),
+            }),
+        });
+
+        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        Assert.Single(Regex.Matches(ini, Regex.Escape("hash = abcd1234")));
+        Assert.DoesNotContain("[TextureOverride_RetexCheck_", ini);
+        string section = Section(ini, "[TextureOverride_RetexScope_vesna_body_lod0]");
+        int lastProbe = section.LastIndexOf("$zz_rt = ps-t", StringComparison.Ordinal);
+        // the scoped image is declared second, after the game-wide one
+        int lastBind = section.LastIndexOf("= Resource_Rtx1\n", StringComparison.Ordinal);
+        int checks = section.IndexOf(Checks(5, 7) + "if $zz_skip == 0 && (", StringComparison.Ordinal);
+        Assert.True(lastProbe >= 0 && lastBind > lastProbe && checks > lastBind,
+            $"last probe {lastProbe}, last bind {lastBind}, checks {checks}");
+        // the section's own draw checks every other stock picture-map register, each once
+        var own = ShaderSlotPlan.Shipped.StockMaps.Where(register => register is not (5 or 7)).ToArray();
+        Assert.Contains(")\n" + Checks(own) + "handling = skip\ndraw = from_caller\nendif\n", section);
+        Assert.Equal(ShaderSlotPlan.Shipped.StockMaps.Count,
+            Regex.Matches(section, "pre checktextureoverride = ").Count);
+    }
+
+    /// <summary>A mesh a pooled replacement captures owns its section the same way: the checks run there,
+    /// after the capture, and the section raises no flag for them.</summary>
+    [Fact]
+    public void A_captured_mesh_carries_the_checks_in_its_capture_section()
+    {
+        string dumps = Path.Combine(_root, "checkdumps");
+        SyntheticPool.WritePartDump(Path.Combine(dumps, "alpha"), seed: 10, verts: 64, boneHashes: new uint[] { 101, 102 });
+        string donor = Path.Combine(_root, "checkdonor");
+        SyntheticPool.WriteDonor(donor, verts: 6, unionBones: 2);
+        string outDir = Path.Combine(_root, "checkpool");
+
+        new MigotoEmitter().Build(new PoolBuildRequest
+        {
+            OutDir = outDir,
+            Pipelines = new[]
+            {
+                new ReplacePipeline
+                {
+                    Suffix = "swap",
+                    Parts = new[] { new PoolPart("alpha", Path.Combine(dumps, "alpha")) },
+                    DonorDir = donor,
+                    CaptureHashes = new Dictionary<string, string> { ["alpha"] = "aaaa1111" },
+                },
+            },
+            Retextures = new[]
+            {
+                new RetexEntry("face_a", "ffff0000", new[] { new RetexImage(Dds("face_a.dds")) }, new[]
+                {
+                    new RetexMesh("aaaa1111", "alpha", new[] { 3, 4 }),
+                    new RetexMesh("bbbb2222", "vesna_face_lod0", new[] { 3, 4 }),
+                }),
+            },
+        });
+
+        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        ModBuilderTests.AssertNoDuplicateSections(ini);
+        Assert.Single(Regex.Matches(ini, Regex.Escape("hash = aaaa1111")));
+        string capture = Section(ini, "[TextureOverride_Cap_alpha]");
+        Assert.EndsWith(Checks(3, 4), capture);
+        Assert.DoesNotContain("$zz_skip", ini);
+        // a mesh nothing else owns gets a section of its own
+        Assert.Equal("[TextureOverride_RetexCheck_vesna_face_lod0]\nhash = bbbb2222\nmatch_priority = 0\n"
+            + Checks(3, 4), Section(ini, "[TextureOverride_RetexCheck_vesna_face_lod0]"));
     }
 
     /// <summary>A section body, up to the blank line that ends it.</summary>

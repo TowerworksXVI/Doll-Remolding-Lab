@@ -30,6 +30,47 @@ public static class MeshGltf
 
     internal const int MaxTexCoordSets = 8;
 
+    /// <summary>The primitive extra naming the submesh a primitive is. glTF cannot hold a primitive with
+    /// no indices, so a submesh with no faces is left out of the file, and this number is what keeps the
+    /// submeshes after it at their own positions: a submesh's position is the material position it draws
+    /// under, so a file that closed the gap would move every later submesh onto the material before its
+    /// own. Blender's exporter leaves out a material slot with no faces in the same way, and the add-on
+    /// writes the slot's number here on each primitive it sends. A mesh whose primitives carry no number
+    /// reads them in file order.</summary>
+    internal const string SubmeshExtra = "gf2_submesh";
+
+    /// <summary>The highest submesh position a file may name: Blender's own limit on material slots.</summary>
+    private const int MaxSubmeshPosition = 32767;
+
+    /// <summary>The submesh each primitive of <paramref name="glMesh"/> is, in primitive order (see
+    /// <see cref="SubmeshExtra"/>). Either every primitive names its position or none does; a file that
+    /// names some, repeats one or names one out of range was not written by anything that speaks this
+    /// contract, and placing its primitives by guess would put faces under the wrong material.</summary>
+    internal static int[] SubmeshPositions(SharpGLTF.Schema2.Mesh glMesh)
+    {
+        var prims = glMesh.Primitives;
+        var named = new int?[prims.Count];
+        for (int i = 0; i < prims.Count; i++)
+            if (prims[i].Extras is System.Text.Json.Nodes.JsonObject extras
+                && extras.TryGetPropertyValue(SubmeshExtra, out var value)
+                && value is System.Text.Json.Nodes.JsonValue number && number.TryGetValue(out int position))
+                named[i] = position;
+        if (named.All(position => position is null)) return Enumerable.Range(0, prims.Count).ToArray();
+        var positions = named.Select(position => position ?? -1).ToArray();
+        if (positions.Any(position => position < 0 || position > MaxSubmeshPosition)
+            || positions.Distinct().Count() != positions.Length)
+            throw new InvalidOperationException(
+                $"mesh '{glMesh.Name}' names its material slots inconsistently "
+                + $"({string.Join(", ", named.Select(position => position?.ToString() ?? "none"))}), so its "
+                + "faces cannot be placed on their materials. Send it again from the Blender session.");
+        return positions;
+    }
+
+    /// <summary>Mark <paramref name="primitive"/> as submesh <paramref name="submesh"/> (see
+    /// <see cref="SubmeshExtra"/>).</summary>
+    private static void NameSubmesh(MeshPrimitive primitive, int submesh) =>
+        primitive.Extras = new System.Text.Json.Nodes.JsonObject { [SubmeshExtra] = submesh };
+
     /// <summary>How many UV sets can ride Blender transport without renumbering: the consecutive prefix
     /// beginning at UV0 whose game channels each carry at least the two components glTF transports.</summary>
     internal static int TransportedTexCoordCount(UnityMesh mesh)
@@ -161,7 +202,10 @@ public static class MeshGltf
         MeshPrimitive? shared = null;
         for (int s = 0; s < mesh.Submeshes.Count; s++)
         {
+            // a submesh with no faces has no primitive; the ones after it keep their positions by name
+            if (mesh.Submeshes[s].Length == 0) continue;
             var prim = glMesh.CreatePrimitive();
+            NameSubmesh(prim, s);
             if (shared is null)
             {
                 prim.WithVertexAccessor("POSITION", positions);
@@ -186,8 +230,10 @@ public static class MeshGltf
         scene.CreateNode(mesh.Name).WithMesh(glMesh);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
         model.SaveGLB(outPath);
-        var transport = GltfTextureTransport.Write(outPath, textureTransport, onUnreadableMap, previewMemo);
-        PreviewMaps.WriteSidecar(outPath, imgCache.Entries, imgCache.Submeshes, imgCache.Slots, transport);
+        var unsent = new List<PreviewMaps.TransportBinding>();
+        var transport = GltfTextureTransport.Write(outPath, textureTransport, onUnreadableMap, previewMemo, unsent);
+        PreviewMaps.WriteSidecar(outPath, imgCache.Entries, imgCache.Submeshes, imgCache.Slots, transport,
+            unsent: unsent);
     }
 
     /// <summary>Re-point every face Blender's mesh model cannot hold at fresh copies of its own vertices.
@@ -304,14 +350,17 @@ public static class MeshGltf
     /// at the origin at full size. It is recorded beside the file and undone at package build, before the
     /// rest.</para>
     /// </summary>
-    /// <param name="extraBones">Bones of the SUBJECT this geometry does not pose, so the armature a modder
-    /// sees covers the whole outfit rather than the one part they opened (see <see cref="ExtraBone"/>).</param>
+    /// <param name="extraBones">Bones of the SUBJECT the skin does not list, appended to the armature (see
+    /// <see cref="ExtraBone"/>): for a part's own export, the ancestors that hold its bone table.</param>
     /// <param name="log">where an extra bone this export had to refuse is named (see
     /// <see cref="AddExtraBones"/>); null drops those lines.</param>
     /// <param name="onUnreadableMap">handed the path of every map that would not decode (see
     /// <see cref="PreviewImageSet"/>).</param>
     /// <param name="hidden">what the export read about the subject's hidden parts, recorded beside the
     /// file for the Blender session (<see cref="PreviewMaps.HiddenFacts"/>).</param>
+    /// <param name="ownBones">the part's own full-detail bone table, the only bones a build lets its
+    /// replacement weight, recorded beside the file for the Blender session's send check
+    /// (<see cref="PreviewMaps.ReadOwnBones"/>); null records nothing.</param>
     public static void ExportRiggedGlb(UnityMesh mesh, MeshSkin skin, Func<uint, string?> resolveBone,
         string outPath, string? baseColorPng = null, string? normalPng = null,
         IReadOnlyList<(string? Base, string? Normal, string? Rmo)>? perSubmesh = null,
@@ -319,7 +368,8 @@ public static class MeshGltf
         IReadOnlyDictionary<string, Matrix4x4>? connectorRests = null,
         IReadOnlyList<ExtraBone>? extraBones = null, Action<string>? log = null,
         Action<string>? onUnreadableMap = null, IReadOnlyList<TextureTransportSource>? textureTransport = null,
-        PreviewBlobMemo? previewMemo = null, Vector3? shift = null, PreviewMaps.HiddenFacts? hidden = null)
+        PreviewBlobMemo? previewMemo = null, Vector3? shift = null, PreviewMaps.HiddenFacts? hidden = null,
+        IReadOnlyList<uint>? ownBones = null)
     {
         previewMemo ??= new PreviewBlobMemo();
         // Uprighting, and for a part the game starts hidden the centring after it, are the ONLY placement
@@ -347,12 +397,14 @@ public static class MeshGltf
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
         model.SaveGLB(outPath);
-        var transport = GltfTextureTransport.Write(outPath, textureTransport, onUnreadableMap, previewMemo);
+        var unsent = new List<PreviewMaps.TransportBinding>();
+        var transport = GltfTextureTransport.Write(outPath, textureTransport, onUnreadableMap, previewMemo, unsent);
         // The record says which space the file is in, so a prepared copy, a cache restore and the return
         // that comes back through it all read the bake and the shift this export applied.
         PreviewMaps.WriteSidecar(outPath, imgCache.Entries, imgCache.Submeshes, imgCache.Slots, transport,
             uprighting is { } baked ? RestBake.ToList(baked) : null,
-            shift is { } moved ? Workbench.HiddenPart.ToList(moved) : null, hidden);
+            shift is { } moved ? Workbench.HiddenPart.ToList(moved) : null, hidden,
+            ownBones: ownBones?.Select(b => b.ToString("x8")).ToList(), unsent: unsent);
     }
 
     /// <summary>What a joint's rest world composes with where geometry takes <paramref name="uprighting"/>
@@ -387,16 +439,16 @@ public static class MeshGltf
         IReadOnlyList<TextureTransportSource>? TextureTransport = null,
         Vector3? Shift = null);
 
-    /// <summary>One bone of the SUBJECT that the exported geometry does not pose: its bone-name hash, the
-    /// '/'-joined path it hangs on, and its rest world in Unity space — already composed with whatever
-    /// uprighting the export bakes, so this codec only reflects it (see
+    /// <summary>One bone of the SUBJECT that the exported skin does not list — an ancestor that holds the
+    /// part's bones in their hierarchy, or, in a combined session, a bone another included part owns: its
+    /// bone-name hash, the '/'-joined path it hangs on, and its rest world in Unity space — already composed
+    /// with whatever uprighting the export bakes, so this codec only reflects it (see
     /// <see cref="AxisConvention.Reflect"/>).
     ///
     /// <para>These join the skin as JOINTS, appended after every joint the geometry poses and referenced by
     /// no vertex — a zero-weighted TAIL on the joint list. Joints is what they have to be: Blender's glTF
     /// importer turns into armature bones only the skin's joints and their node ancestors, so an extra
-    /// carried as a plain node lands in the scene as a loose empty, outside the armature and impossible to
-    /// weight-paint against (a vertex group binds to a bone, never to an empty). Appending at the TAIL is
+    /// carried as a plain node lands in the scene as a loose empty, outside the armature. Appending at the TAIL is
     /// what keeps the invariant the node representation was protecting: every joint the geometry poses holds
     /// the index and the position it would have held with no extras at all, so a send that touched nothing
     /// re-splits onto the same bones and JOINTS_0/WEIGHTS_0 are byte-identical either way. Each is
@@ -424,18 +476,21 @@ public static class MeshGltf
     /// JOINTS remapped from its own bone order into the union order. <c>ImportGlb(path, meshName)</c> reads
     /// any one part back by name, so the round-trip and package payload stay per-part.
     /// </summary>
-    /// <param name="extraBones">Bones of the SUBJECT that none of <paramref name="parts"/> poses — the rest
-    /// of the outfit's skeleton (see <see cref="ExtraBone"/>).</param>
+    /// <param name="extraBones">Bones of the SUBJECT that none of <paramref name="parts"/> lists — the
+    /// included parts' own bones their skins do not carry, and the ancestors that hold them (see
+    /// <see cref="ExtraBone"/>).</param>
     /// <param name="log">where an extra bone this export had to refuse is named (see
     /// <see cref="AddExtraBones"/>); null drops those lines.</param>
     /// <param name="onUnreadableMap">handed the path of every map that would not decode (see
     /// <see cref="PreviewImageSet"/>).</param>
     /// <param name="lead">The part whose placement a bone two parts place differently takes: its bones are
     /// collected first.</param>
-    /// <param name="leadRests">Where the lead part's build rule stands each bone it covers (rest worlds, under
-    /// the lead's uprighting): a joint the session's parts list stands there, whichever part lists it first,
-    /// unless that part's bones come posed from a context. Null stands every joint at the first lister's own
-    /// bind.</param>
+    /// <param name="leadRests">Where each bone of the included parts' own tables stands (rest worlds, already
+    /// composed with the placement of the part whose bind they take; <c>AssetExporter.TableRests</c>): a joint
+    /// the session's parts list stands there, whichever part lists it first, unless that part's bones come
+    /// posed from a context. A joint it does not name — a bone an edit weights outside every included table —
+    /// stands at the first lister's own bind, which for an edit is where its file stood it. Null stands every
+    /// joint at the first lister's own bind.</param>
     public static void ExportCombinedRiggedGlb(IReadOnlyList<RiggedPart> parts, Func<uint, string?> resolveBone,
         string outPath, IReadOnlyList<ExtraBone>? extraBones = null, Action<string>? log = null,
         Action<string>? onUnreadableMap = null, PreviewBlobMemo? previewMemo = null, int lead = 0,
@@ -534,7 +589,9 @@ public static class MeshGltf
     /// armature its last send carried — a stale tail, or a whole outfit's union armature if that send came
     /// from a combined session — and the file the modder opens has to offer THIS run's bones instead. The
     /// modder's own paint is what survives the reduction, so a bone they genuinely weight rides through even
-    /// when no part of the offer names it. Null leaves the source's joint list exactly as it stands, which is
+    /// when no part of the offer names it. A surviving joint of the part's own table (as the offer's record
+    /// lists it) that the part's stock geometry does not weight stands where the offer stands it, at the
+    /// part's own bind. Null leaves the source's joint list exactly as it stands, which is
     /// what every send-back re-split wants. A refit file carrying no skin is a rigid part with no armature to
     /// offer and refits nothing; a refit file that DOES pose, against a source that carries no skin at all,
     /// is refused — the part is posed and what came back is not.</para>
@@ -632,6 +689,7 @@ public static class MeshGltf
                 JointIndices = payload.JointIndices,
                 JointWeights = payload.JointWeights,
                 SkinJointHashes = payload.SkinJointHashes,
+                SkinJointNames = payload.SkinJointNames,
             };
         if (shift is { } centre)
             payload = new MeshApply.Payload
@@ -640,6 +698,7 @@ public static class MeshGltf
                 JointIndices = payload.JointIndices,
                 JointWeights = payload.JointWeights,
                 SkinJointHashes = payload.SkinJointHashes,
+                SkinJointNames = payload.SkinJointNames,
             };
         var glMesh = meshName is null
             ? model.LogicalMeshes.First()
@@ -720,23 +779,53 @@ public static class MeshGltf
             var reflected = AxisConvention.Reflect(lift);
             foreach (var key in worldOf.Keys.ToList()) worldOf[key] = worldOf[key] * reflected;
         }
+        // Where this run's build stands each joint it offers, by hash, and the bones the part's stock geometry
+        // weights: what the joints below are measured against.
+        HashSet<uint>? own = null;
+        Dictionary<uint, Matrix4x4>? offeredWorld = null;
+        if (offered is not null)
+        {
+            own = PosedHashes(ImportCorePayload(refitTo!.Model, meshName));
+            offeredWorld = new Dictionary<uint, Matrix4x4>();
+            foreach (var (path, hash) in offered.Joints)
+                if (offered.Worlds.TryGetValue(path, out var w)) offeredWorld.TryAdd(hash, w);
+        }
         // …and a hidden part's uncentred source moves by its centre the same way, after the stand: its
         // geometry and its own joints. A bone of another part the geometry rides is not the part's to move:
-        // it stands where this run's build stands it, beside the part it belongs to.
+        // it stands where this run's build stands it where the offer carries it, and otherwise where the
+        // source stood it, beside the part it belongs to.
         if (shift is { } moveBy)
         {
+            var unshifted = new Dictionary<string, Matrix4x4>(worldOf, StringComparer.Ordinal);
             var reflected = AxisConvention.Reflect(Matrix4x4.CreateTranslation(-moveBy));
             foreach (var key in worldOf.Keys.ToList()) worldOf[key] = worldOf[key] * reflected;
-            if (offered is not null)
-            {
-                var own = PosedHashes(ImportCorePayload(refitTo!.Model, meshName));
-                var offeredWorld = new Dictionary<uint, Matrix4x4>();
-                foreach (var (path, hash) in offered.Joints)
-                    if (offered.Worlds.TryGetValue(path, out var w)) offeredWorld.TryAdd(hash, w);
+            if (own is not null && offeredWorld is not null)
                 for (int ki = 0; ki < keep.Count; ki++)
-                    if (!own.Contains(srcHashes[keep[ki]])
-                        && offeredWorld.TryGetValue(srcHashes[keep[ki]], out var standing))
+                {
+                    if (own.Contains(srcHashes[keep[ki]])) continue;
+                    if (offeredWorld.TryGetValue(srcHashes[keep[ki]], out var standing))
                         worldOf[paths[ki]] = standing;
+                    else if (unshifted.TryGetValue(paths[ki], out var stood))
+                        worldOf[paths[ki]] = stood;
+                }
+        }
+        // A joint of the part's own table that its stock geometry does not weight stands where this run's
+        // build stands it, at the part's own bind, whatever the source stood it at: the game poses every bone
+        // of the table by the part's own bind. The joints the stock geometry weights stand with the source's
+        // geometry as it stands, and a bone outside the table where the source stood it.
+        if (own is not null && offeredWorld is not null
+            && PreviewMaps.ReadOwnBones(refitTo!.Path) is { } recordedTable)
+        {
+            var table = new HashSet<uint>();
+            foreach (var hex in recordedTable)
+                if (uint.TryParse(hex, System.Globalization.NumberStyles.HexNumber,
+                        System.Globalization.CultureInfo.InvariantCulture, out var hash))
+                    table.Add(hash);
+            for (int ki = 0; ki < keep.Count; ki++)
+            {
+                uint hash = srcHashes[keep[ki]];
+                if (table.Contains(hash) && !own.Contains(hash) && offeredWorld.TryGetValue(hash, out var standing))
+                    worldOf[paths[ki]] = standing;
             }
         }
         // The offer, appended AFTER every joint the geometry rides, so those joints keep their indices and
@@ -796,9 +885,14 @@ public static class MeshGltf
         beforeWrite?.Invoke(outPath);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
         outModel.SaveGLB(outPath);
-        var transport = GltfTextureTransport.Write(outPath, textureTransport, previewMemo: previewMemo);
+        // A picture that will not read here — the game's, which the record already names as not sent, or
+        // the modder's own, missing or damaged — leaves its slot named as not sent in this file's record
+        // too, so a send back through this file keeps whatever that slot is bound to.
+        var unsent = new List<PreviewMaps.TransportBinding>();
+        var transport = GltfTextureTransport.Write(outPath, textureTransport, previewMemo: previewMemo,
+            unsent: unsent);
         PreviewMaps.WriteSidecar(outPath, imgCache.Entries, imgCache.Submeshes, imgCache.Slots, transport,
-            bakedRest, shiftRecord, hiddenCentred: hiddenCentred);
+            bakedRest, shiftRecord, hiddenCentred: hiddenCentred, unsent: unsent);
         return payload;
     }
 
@@ -824,7 +918,10 @@ public static class MeshGltf
         // Folded onto the primitives the re-split WRITES: what came back may carry more submeshes than the
         // record was projected over, and each extra one takes the last drawable material's rows exactly as
         // the build draws it and the edit's cards slot it (see MaterialFold).
+        // The slots the record names as not sent ride along: the modder's own picture can still go over one
+        // whose original would not read, and one that still cannot be read is named as not sent again.
         var rows = MaterialFold.FoldOntoPrimitives(PreviewMaps.ReadTransportBindings(recordGlb)
+            .Concat(PreviewMaps.ReadUnsentBindings(recordGlb))
             .Where(binding => meshName is null || string.Equals(binding.Mesh, meshName, StringComparison.Ordinal))
             .ToList(), primitiveCount);
         if (rows.Count == 0) return Array.Empty<TextureTransportSource>();
@@ -979,7 +1076,10 @@ public static class MeshGltf
         MeshPrimitive? shared = null;
         for (int s = 0; s < mesh.Submeshes.Count; s++)
         {
+            // as the plain Write path does: no primitive for a submesh with no faces
+            if (mesh.Submeshes[s].Length == 0) continue;
             var prim = glMesh.CreatePrimitive();
+            NameSubmesh(prim, s);
             if (shared is null)
             {
                 prim.WithVertexAccessor("POSITION", positions);
@@ -1797,9 +1897,25 @@ public static class MeshGltf
         // The part's rows, folded onto the primitives that CAME BACK: a replacement with more submeshes than
         // the record was projected over draws its extra ranges at the last drawable material, and its
         // pictures for them join that material's rows here exactly as the edit's cards slot them.
-        var outbound = MaterialFold.FoldOntoPrimitives(sessionOutbound
-            .Where(binding => string.Equals(binding.Mesh, owner, StringComparison.Ordinal)).ToList(),
-            glMesh.Primitives.Count);
+        // A returned primitive is read at the submesh it names, as the geometry read places it; a submesh
+        // that came back with no faces has no primitive, and keeps its rows.
+        var positions = SubmeshPositions(glMesh);
+        var primitiveAt = new MeshPrimitive?[positions.Length == 0 ? 0 : positions.Max() + 1];
+        for (int i = 0; i < positions.Length; i++) primitiveAt[positions[i]] = glMesh.Primitives[i];
+        // The slots the session could not send a picture ride the same fold, so the material count is the
+        // part's own whichever of its pictures could be read, and are then set apart: nothing that comes
+        // back speaks for one, and it answers as not sent.
+        var sessionUnsent = PreviewMaps.ReadUnsentBindings(recordGlb)
+            .Where(binding => string.Equals(binding.Mesh, owner, StringComparison.Ordinal)).ToList();
+        var unsentSlots = sessionUnsent.Select(binding => (binding.MaterialIndex, binding.ShaderProperty)).ToHashSet();
+        var folded = MaterialFold.FoldOntoPrimitives(sessionOutbound
+            .Where(binding => string.Equals(binding.Mesh, owner, StringComparison.Ordinal))
+            .Concat(sessionUnsent).ToList(),
+            primitiveAt.Length);
+        var outbound = folded
+            .Where(binding => !unsentSlots.Contains((binding.MaterialIndex, binding.ShaderProperty))).ToList();
+        var unsent = folded
+            .Where(binding => unsentSlots.Contains((binding.MaterialIndex, binding.ShaderProperty))).ToList();
         var returned = new Dictionary<(int Material, int? Primitive, string Property), TextureTransportImage>();
         if (transport is not null)
         {
@@ -1832,7 +1948,7 @@ public static class MeshGltf
         // no tagged node at all, and its picture on the base colour, normal or ORM channel is the modder's
         // work for that slot unless it reproduces what the session sent there (see ReadStandardChannels).
         // Legacy glbs have no outbound bindings and continue through the fixed-channel path below.
-        bool keyed = sessionOutbound.Count > 0;
+        bool keyed = sessionOutbound.Count > 0 || sessionUnsent.Count > 0;
         // Whether the send-back carries carrier rows for THIS part at all. The add-on writes one per tagged
         // node it finds, bytes or marker, so a sent slot with no row under a part that has rows is a
         // picture the modder took off; a part with no rows cannot say (an older add-on, a hand-written
@@ -1868,13 +1984,29 @@ public static class MeshGltf
                             Textures.TextureMap.DisplayPropertyLabel(binding.ShaderProperty), binding.MaterialIndex + 1));
                     continue;
                 }
+                // A slot that came back with no faces draws nothing, so a picture painted on it has nowhere
+                // to go: it is named the way a picture on a material with no submesh is, and not taken.
+                if (primitiveAt[primitive] is null && resolved.Answer == MapAnswer.Authored)
+                {
+                    report?.Invoke(CoreStrings.BlenderIgnoredNoSubmesh(
+                        Textures.TextureMap.DisplayPropertyLabel(binding.ShaderProperty), binding.MaterialIndex + 1));
+                    resolved = new ResolvedMap(MapAnswer.None);
+                }
                 if (!resolvedByPrimitive.TryGetValue(primitive, out var list))
                     resolvedByPrimitive[primitive] = list = new List<IncomingTexture>();
                 list.Add(new IncomingTexture(binding.MaterialIndex, binding.PrimitiveIndex,
                     binding.ShaderProperty, binding.Kind, resolved, image.ImageName));
             }
-            for (int p = 0; p < glMesh.Primitives.Count; p++)
-                ReadStandardChannels(p, glMesh.Primitives[p].Material);
+            foreach (var binding in unsent)
+            {
+                if (binding.PrimitiveIndex is not { } primitive) continue;
+                if (!resolvedByPrimitive.TryGetValue(primitive, out var list))
+                    resolvedByPrimitive[primitive] = list = new List<IncomingTexture>();
+                list.Add(new IncomingTexture(binding.MaterialIndex, binding.PrimitiveIndex,
+                    binding.ShaderProperty, binding.Kind, new ResolvedMap(MapAnswer.Unsent), null));
+            }
+            for (int p = 0; p < primitiveAt.Length; p++)
+                if (primitiveAt[p] is { } returnedPrimitive) ReadStandardChannels(p, returnedPrimitive.Material);
             // A picture of the modder's own that came back with nothing in its place — the node unlinked, or
             // the material rebuilt without it — is the one loss on this route nothing else reports: the slot
             // goes flat or back to the original map, so the modder is told which picture stopped being used.
@@ -1890,26 +2022,26 @@ public static class MeshGltf
             }
         }
 
-        var maps = new List<IncomingMaps>(glMesh.Primitives.Count);
-        for (int p = 0; p < glMesh.Primitives.Count; p++)
+        var maps = new List<IncomingMaps>(primitiveAt.Length);
+        for (int p = 0; p < primitiveAt.Length; p++)
         {
-            var prim = glMesh.Primitives[p];
+            var material = primitiveAt[p]?.Material;
             resolvedByPrimitive.TryGetValue(p, out var exact);
             maps.Add(keyed
                 ? new IncomingMaps(Exact(MapKind.BaseColor), Exact(MapKind.Normal), Exact(MapKind.Rmo),
-                    prim.Material?.Name ?? "", exact, ExactName(MapKind.BaseColor), ExactName(MapKind.Normal),
+                    material?.Name ?? "", exact, ExactName(MapKind.BaseColor), ExactName(MapKind.Normal),
                     ExactName(MapKind.Rmo),
                     RmoSentSource: outbound.FirstOrDefault(binding => binding.PrimitiveIndex == p
                         && binding.Kind == MapKind.Rmo).Source)
                 : new IncomingMaps(
-                    PreviewMaps.Resolve(ChannelImage(prim.Material, "BaseColor"), MapKind.BaseColor, sidecar, owner,
+                    PreviewMaps.Resolve(ChannelImage(material, "BaseColor"), MapKind.BaseColor, sidecar, owner,
                         stock, Expected(p, MapKind.BaseColor)),
-                    PreviewMaps.Resolve(ChannelImage(prim.Material, "Normal"), MapKind.Normal, sidecar, owner,
+                    PreviewMaps.Resolve(ChannelImage(material, "Normal"), MapKind.Normal, sidecar, owner,
                         stock, Expected(p, MapKind.Normal)),
-                    PreviewMaps.Resolve(OrmImage(prim.Material), MapKind.Rmo, sidecar, owner, stock,
+                    PreviewMaps.Resolve(OrmImage(material), MapKind.Rmo, sidecar, owner, stock,
                         Expected(p, MapKind.Rmo)),
-                    prim.Material?.Name ?? "", BaseColorName: ChannelImageName(prim.Material, "BaseColor"),
-                    NormalName: ChannelImageName(prim.Material, "Normal"), RmoName: OrmImageName(prim.Material)));
+                    material?.Name ?? "", BaseColorName: ChannelImageName(material, "BaseColor"),
+                    NormalName: ChannelImageName(material, "Normal"), RmoName: OrmImageName(material)));
 
             ResolvedMap Exact(MapKind kind) => exact?.FirstOrDefault(item => item.Kind == kind).Map ?? default;
             string? ExactName(MapKind kind) => exact?.FirstOrDefault(item => item.Kind == kind).ImageName;
@@ -2070,8 +2202,14 @@ public static class MeshGltf
 
     private static MeshApply.Payload ImportCorePayload(ModelRoot model, string? meshName)
     {
-        var (mesh, ji, jw, hashes, _) = ImportCore(model, meshName, readSkin: true);
-        return new MeshApply.Payload { Mesh = mesh, JointIndices = ji, JointWeights = jw, SkinJointHashes = hashes };
+        var (mesh, ji, jw, hashes, skin) = ImportCore(model, meshName, readSkin: true);
+        // each joint's node name, which is the bone's name as Blender lists it
+        var names = hashes is null || skin is null ? null
+            : Enumerable.Range(0, skin.JointsCount).Select(i => skin.Joints[i].Name ?? "").ToArray();
+        return new MeshApply.Payload
+        {
+            Mesh = mesh, JointIndices = ji, JointWeights = jw, SkinJointHashes = hashes, SkinJointNames = names,
+        };
     }
 
     /// <summary>
@@ -2208,6 +2346,9 @@ public static class MeshGltf
                   $"{string.Join(", ", model.LogicalMeshes.Select(m => $"'{m.Name}'"))}). " +
                   "Was the object renamed in Blender?");
         var prims = glMesh.Primitives.ToList();
+        // Each primitive lands at the submesh it names, and a position no primitive names is a submesh
+        // with no faces (see SubmeshExtra).
+        var positions = SubmeshPositions(glMesh);
 
         // Joints (in skin-joint order) carry their bone hash in the node name; read once for the mesh.
         var skin = readSkin ? FindSkin(model, glMesh) : null;
@@ -2216,15 +2357,17 @@ public static class MeshGltf
         bool shared = prims.Select(p => p.GetVertexAccessor("POSITION").LogicalIndex).Distinct().Count() == 1;
 
         Dictionary<string, float[]> channels;
-        var submeshes = new List<int[]>();
+        var submeshes = Enumerable.Range(0, positions.Length == 0 ? 0 : positions.Max() + 1)
+            .Select(_ => Array.Empty<int>()).ToList();
         int[]? jointIdx = null;
         float[]? jointW = null;
 
         if (shared)
         {
             channels = ReadPrimChannels(prims[0]);
-            foreach (var p in prims)
-                submeshes.Add(AxisConvention.ReverseWinding(p.GetIndices().Select(i => (int)i).ToArray()));
+            for (int i = 0; i < prims.Count; i++)
+                submeshes[positions[i]] =
+                    AxisConvention.ReverseWinding(prims[i].GetIndices().Select(x => (int)x).ToArray());
             // A skin can be bound at the model level while THIS primitive carries no per-vertex skin (a
             // multi-mesh glb where another mesh is skinned); ReadSkin would NRE on the missing accessor.
             if (skin is not null
@@ -2247,7 +2390,7 @@ public static class MeshGltf
             {
                 var idx = AxisConvention.ReverseWinding(prims[i].GetIndices().Select(x => (int)x).ToArray());
                 int off = offset;
-                submeshes.Add(idx.Select(x => x + off).ToArray());
+                submeshes[positions[i]] = idx.Select(x => x + off).ToArray();
                 if (haveSkin) { var (pj, pw) = ReadSkin(prims[i]); ji.AddRange(pj); jw.AddRange(pw); }
                 offset += pools[i]["Vertex"].Length / 3;
             }

@@ -31,6 +31,33 @@ public class PrefabReaderTests
     }
 
     [Fact]
+    public void Two_roots_of_one_name_in_a_bundle_are_each_read_by_their_own_path_id()
+    {
+        using var g = new TempGame();
+        var path = g.At("doors.bundle");
+        WorkbenchPrefab.Build(path, "doors.bundle", rootName: "Door",
+            slots: new[] { new WorkbenchPrefab.SlotSpec("Door_wood", new[] { (0, 11L) }, Mesh: (0, 901L)) },
+            recipe: null, externalCabs: Array.Empty<string>(),
+            siblingRoot: ("Door", new[] { new WorkbenchPrefab.SlotSpec("Door_glass", new[] { (0, 12L) }, Mesh: (0, 902L)) }));
+        var raw = File.ReadAllBytes(path);
+        var dec = BundleSegments.ExtractPlain(raw, BundleSegments.Walk(raw).Segments[0]);
+        var roots = new BundleReader().ListAssets(dec, 1).Where(entry => entry.Name == "Door")
+            .Select(entry => entry.PathId).ToList();
+        Assert.Equal(2, roots.Count);
+
+        // each root's path id reads that root, whose own renderers are the ones under it; the name alone
+        // reads only the first of them
+        var read = roots.Select(id => string.Join(",", PrefabReader.Read(dec, "Door", id, out _)!.Slots
+            .Where(slot => slot.InRoot).Select(slot => slot.Name))).ToList();
+        Assert.Equal(new[] { "Door_glass", "Door_wood" }, read.OrderBy(name => name, StringComparer.Ordinal));
+        string byName = string.Join(",", PrefabReader.Read(dec, "Door")!.Slots
+            .Where(slot => slot.InRoot).Select(slot => slot.Name));
+        Assert.Contains(byName, read);
+        // a path id no root of the name has reads nothing
+        Assert.Null(PrefabReader.Read(dec, "Door", 123456789, out _));
+    }
+
+    [Fact]
     public void Read_ParsesRecipeSlotsAndMaterialRefs()
     {
         using var g = new TempGame();

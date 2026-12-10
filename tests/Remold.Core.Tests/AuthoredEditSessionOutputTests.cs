@@ -118,6 +118,53 @@ public sealed class AuthoredEditSessionOutputTests : IDisposable
         Assert.Contains(after.ProjectAssets, asset => asset.Id == gone);
     }
 
+    /// <summary>A submesh with no faces keeps its position and holds no places: nothing draws there, so
+    /// there is nothing to answer for. The submesh after it keeps its own index.</summary>
+    [Fact]
+    public void A_submesh_with_no_faces_holds_no_places_and_the_next_keeps_its_index()
+    {
+        var session = SessionWithInventory();
+
+        session.RecordReplacementOutputs("edit-long", 2, emptySubmeshes: new[] { 0 });
+
+        var outputs = Outputs(session, "edit-long");
+        Assert.Equal(6, outputs.Count);
+        Assert.All(outputs, slot => Assert.Equal(1, slot.SubmeshIndex));
+    }
+
+    /// <summary>A submesh that loses its faces on a later send gives up its places, bindings included,
+    /// exactly as one past the end of a shrunk layout does; one that gains faces gets places.</summary>
+    [Fact]
+    public void A_submesh_gives_up_its_places_when_its_faces_go_and_gets_them_when_faces_come()
+    {
+        var session = SessionWithInventory();
+        session.SetRootDir(_root);
+        session.SetTransportRoot(Path.Combine(_root, "round-trips"));
+        session.RecordReplacementOutputs("edit-long", 2);
+        var outputs = Outputs(session, "edit-long");
+        string kept = outputs.First(slot => slot.SubmeshIndex == 1 && slot.Input == TargetInputKind.Rmo).Id;
+        string dropped = outputs.First(slot => slot.SubmeshIndex == 0
+            && slot.Input == TargetInputKind.BaseColor).Id;
+        PublishPicture(session, kept, "Rough", 20);
+        string gone = PublishPicture(session, dropped, "Skin", 30);
+
+        session.RecordReplacementOutputs("edit-long", 2, emptySubmeshes: new[] { 0 });
+
+        var after = session.Snapshot();
+        Assert.All(Outputs(session, "edit-long"), slot => Assert.Equal(1, slot.SubmeshIndex));
+        Assert.DoesNotContain(after.EditDefinitions.SelectMany(edit => edit.Bindings),
+            binding => binding.SlotId == dropped);
+        Assert.Equal(BindingKind.ProjectAsset, session.Slots("edit-long")
+            .Single(state => state.Slot.Id == kept).Binding.Kind);
+        Assert.Contains(after.ProjectAssets, asset => asset.Id == gone);
+
+        session.RecordReplacementOutputs("edit-long", 2);
+
+        Assert.Equal(12, Outputs(session, "edit-long").Count);
+        Assert.Equal(BindingKind.ProjectAsset, session.Slots("edit-long")
+            .Single(state => state.Slot.Id == kept).Binding.Kind);
+    }
+
     /// <summary>Another edit taking a value from a place this one is about to drop refuses the whole
     /// command by name, the way deleting the edit that owns it does. Nothing of the shrink survives the
     /// refusal.</summary>

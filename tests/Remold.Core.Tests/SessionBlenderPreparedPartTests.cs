@@ -211,53 +211,53 @@ public class SessionBlenderPreparedPartTests
 
     /// <summary>An edit is opened on the bones THIS run offers, not the ones its workspace glb froze.
     ///
-    /// <para>A workspace glb carries whatever armature its last send left in it — a tail built when the
-    /// subject's siblings were different, or (from a combined session) the whole outfit's union armature
-    /// dragged into a one-part open. Re-exported as it stands, the modder would be shown a bone this build
-    /// would refuse paint on, and would not be shown one it accepts.</para>
+    /// <para>A workspace glb carries whatever armature its last send left in it — another part's bones, or
+    /// (from a combined session) the whole outfit's union armature dragged into a one-part open. Re-exported
+    /// as it stands, the modder would be shown a bone the part does not own and the build refuses.</para>
     ///
-    /// <para>Route: OpenSessionBlenderAsync → AssetExporter.BuildRiggedGlbs (this run's rigged build, tail
-    /// and all) → MainWindowViewModel.PrepareSessionPartGlb → MeshGltf.ReexportPartGlb's refit.</para>
+    /// <para>Route: OpenSessionBlenderAsync → AssetExporter.BuildRiggedGlbs (this run's rigged build: the
+    /// part's own bones) → MainWindowViewModel.PrepareSessionPartGlb → MeshGltf.ReexportPartGlb's refit.</para>
     /// </summary>
     [Fact]
     public void ALoneOpenOfAnEditedPart_OffersThisRunsBones_NotTheOnesTheEditFroze()
     {
         using var g = new TempGame();
         var vfs = ThreePartInstall(g);
-        // two rigged builds of the SAME part, differing only in which sibling's bone joins its tail
-        string before = RiggedBodyBeside(g, vfs, "body.before.rigged.glb", ClothLogical, Cloth);
-        string after = RiggedBodyBeside(g, vfs, "body.after.rigged.glb", HairLogical, Hair);
-        Assert.Equal(new[] { BodyBoneA, BodyBoneB, ClothBone }, JointHashes(before, Body));
-        Assert.Equal(new[] { BodyBoneA, BodyBoneB, HairBone }, JointHashes(after, Body));
+        // this run's rigged build of the body: its own bones, whichever sibling is read beside it
+        string rigged = RiggedBodyBeside(g, vfs, "body.rigged.glb", ClothLogical, Cloth);
+        Assert.Equal(new[] { BodyBoneA, BodyBoneB }, JointHashes(rigged, Body));
 
-        // the edit as the modder last sent it: the old session's armature, ridden by its own bones alone
-        string edited = AuthoredEdit(before, Body, g.At("edit-body.glb"));
+        // the edit as the modder last sent it: an armature carrying the cloth's bone, ridden by none of it
+        string frozen = WithFrozenBone(rigged, g.At("body.frozen.glb"), ClothBone);
+        string edited = AuthoredEdit(frozen, Body, g.At("edit-body.glb"));
+        Assert.Equal(new[] { BodyBoneA, BodyBoneB, ClothBone }, JointHashes(edited, Body));
         string prepared = g.At(Path.Combine("parts", Body + ".glb"));
 
-        Assert.True(MainWindowViewModel.PrepareSessionPartGlb(after, edited, Body, prepared, null));
+        Assert.True(MainWindowViewModel.PrepareSessionPartGlb(rigged, edited, Body, prepared, null));
 
-        // this run's tail is offered, the previous run's is gone, and the geometry is still the modder's
-        Assert.Equal(new[] { BodyBoneA, BodyBoneB, HairBone }, JointHashes(prepared, Body));
+        // this run's bones are offered, the frozen one is gone, and the geometry is still the modder's
+        Assert.Equal(new[] { BodyBoneA, BodyBoneB }, JointHashes(prepared, Body));
         Assert.Equal(Ys(edited, Body), Ys(prepared, Body));
-        Assert.NotEqual(Ys(after, Body), Ys(prepared, Body));
+        Assert.NotEqual(Ys(rigged, Body), Ys(prepared, Body));
     }
 
     /// <summary>The other half of the same rule: the reduction keeps what the modder PAINTED. A bone they
-    /// weighted rides through even when this run's build offers nothing like it — that paint is work the
-    /// send would carry, and dropping it silently is the one thing worse than a stale armature.
+    /// weighted rides through even though it is not the part's own and this run's build offers nothing like
+    /// it — an older edit opens with those weights in place, so they can be moved, and the send check names
+    /// them; dropping them silently is the one thing worse than a stale armature.
     ///
-    /// <para>Route: as above, with a vertex weighted onto the tail joint the old session offered.</para>
+    /// <para>Route: as above, with a vertex weighted onto the bone the old armature carried.</para>
     /// </summary>
     [Fact]
     public void ALoneOpenOfAnEditedPart_KeepsABoneTheModderPainted_ThisRunOffersNoneOf()
     {
         using var g = new TempGame();
         var vfs = ThreePartInstall(g);
-        string before = RiggedBodyBeside(g, vfs, "body.before.rigged.glb", ClothLogical, Cloth);
-        string after = RiggedBodyBeside(g, vfs, "body.after.rigged.glb", HairLogical, Hair);
+        string rigged = RiggedBodyBeside(g, vfs, "body.rigged.glb", ClothLogical, Cloth);
+        string frozen = WithFrozenBone(rigged, g.At("body.frozen.glb"), ClothBone);
 
-        // vertex 2 half on its own bone, half on the cloth bone standing in the OLD tail at joint 2
-        string edited = AuthoredEdit(before, Body, g.At("edit-body.glb"), mesh =>
+        // vertex 2 half on its own bone, half on the cloth bone standing in the old armature at joint 2
+        string edited = AuthoredEdit(frozen, Body, g.At("edit-body.glb"), mesh =>
         {
             mesh.Channels["BlendWeight"][2 * 4] = 0.5f;
             mesh.Channels["BlendIndices"][2 * 4 + 1] = 2f;
@@ -265,10 +265,9 @@ public class SessionBlenderPreparedPartTests
         });
         string prepared = g.At(Path.Combine("parts", Body + ".glb"));
 
-        Assert.True(MainWindowViewModel.PrepareSessionPartGlb(after, edited, Body, prepared, null));
+        Assert.True(MainWindowViewModel.PrepareSessionPartGlb(rigged, edited, Body, prepared, null));
 
-        Assert.Contains(ClothBone, JointHashes(prepared, Body));
-        Assert.Equal(new[] { BodyBoneA, BodyBoneB, ClothBone, HairBone }, JointHashes(prepared, Body));
+        Assert.Equal(new[] { BodyBoneA, BodyBoneB, ClothBone }, JointHashes(prepared, Body));
         // …and the paint still names it
         var payload = MeshGltf.ImportPayload(prepared, Body, lenient: true);
         int joint = Array.IndexOf(payload.SkinJointHashes!, ClothBone);
@@ -458,12 +457,12 @@ public class SessionBlenderPreparedPartTests
             MainWindowViewModel.PartsMissingFromComposition(plans, new[] { "body" }).ToArray());
         Assert.Empty(MainWindowViewModel.PartsMissingFromComposition(plans, new[] { "body", "cloth" }));
 
-        Assert.Empty(MainWindowViewModel.BlenderOpenNotices(Array.Empty<string>(), false,
-            Array.Empty<string>()));
+        var noneUnread = Array.Empty<MainWindowViewModel.UnreadMaterial>();
+        Assert.Empty(MainWindowViewModel.BlenderOpenNotices(Array.Empty<string>(), noneUnread));
         Assert.Contains("cloth", Assert.Single(MainWindowViewModel.BlenderOpenNotices(
-            new[] { "cloth" }, false, Array.Empty<string>())));
+            new[] { "cloth" }, noneUnread)));
         Assert.Contains("body and cloth", Assert.Single(MainWindowViewModel.BlenderOpenNotices(
-            new[] { "body", "cloth" }, false, Array.Empty<string>())));
+            new[] { "body", "cloth" }, noneUnread)));
     }
 
     /// <summary>…and the signal that comparison is wired off is the build's own. A part whose mesh the
@@ -546,8 +545,7 @@ public class SessionBlenderPreparedPartTests
         return fixture;
     }
 
-    /// <summary>A three-part synthetic install, each part on a bone of its own — so which SIBLINGS a rigged
-    /// build is given decides which bones join the part's appended tail.</summary>
+    /// <summary>A three-part synthetic install, each part on a bone of its own.</summary>
     private static GameVfs ThreePartInstall(TempGame g)
     {
         var abw = g.At("AssetBundles_Windows");
@@ -562,9 +560,8 @@ public class SessionBlenderPreparedPartTests
             (BodyLogical, BodyPhys), (ClothLogical, ClothPhys), (HairLogical, HairPhys));
     }
 
-    /// <summary>One rigged build of the BODY beside a single sibling. The sibling is read for its share of
-    /// the subject's skeleton and nothing else, and its bone is what lands in the body's tail — so two calls
-    /// naming different siblings write two rigged glbs offering different bones.</summary>
+    /// <summary>One rigged build of the BODY beside a single sibling, which is read for its share of the
+    /// subject's skeleton and nothing else. The body's armature carries its own bones.</summary>
     private static string RiggedBodyBeside(TempGame g, GameVfs vfs, string outName,
         string siblingBundle, string siblingMesh)
     {
@@ -574,6 +571,17 @@ public class SessionBlenderPreparedPartTests
             Spec("body", BodyLogical, Body, outPath, null),
             Spec("sibling", siblingBundle, siblingMesh, null, null),
         }, g.At("textures"));
+        return outPath;
+    }
+
+    /// <summary>A copy of a part's rigged glb whose armature also carries <paramref name="bone"/> as a
+    /// zero-weight joint, standing at the origin under a flat name — the armature a send from an older
+    /// session can leave in a workspace file.</summary>
+    private static string WithFrozenBone(string riggedGlb, string outPath, uint bone)
+    {
+        var (mesh, skin) = MeshGltf.ReadRiggedGlb(riggedGlb, Body)!.Value;
+        MeshGltf.ExportRiggedGlb(mesh, skin, _ => null, outPath,
+            extraBones: new[] { new MeshGltf.ExtraBone(bone, $"bone_{bone:x8}", System.Numerics.Matrix4x4.Identity) });
         return outPath;
     }
 

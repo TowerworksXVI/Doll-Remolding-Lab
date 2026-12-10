@@ -10,8 +10,10 @@ using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Remold.App.ViewModels.EditPage;
+using Remold.Core.Migoto;
 using Remold.Core.Project;
 using Remold.Core.Tables;
+using Remold.Core.Workbench;
 
 namespace Remold.App.ViewModels.BuildPage;
 
@@ -91,7 +93,14 @@ public sealed partial class BuildPageVm : ObservableObject
     public bool HasGroups => Groups.Count > 0;
     public bool HasWarnings => Warnings.Count > 0;
     public bool HasBlocked => BlockedRows.Count > 0;
-    public int BlockedCount => BlockedRows.Count;
+    /// <summary>Why the last build stopped, in full, for the list the counts open: the footer shows the same
+    /// reason on one trimmed line. It stands exactly as long as the footer's own line does, and it is one
+    /// more blocking problem in the count, though not one the live plan found, so it gates nothing.</summary>
+    public string StoppedLine => Footer.State == BuildFooterState.Failed
+        ? $"{Footer.Lead} {Footer.Text}".Trim() : "";
+    public bool HasStopped => StoppedLine.Length > 0;
+    public int BlockedCount => BlockedRows.Count + (HasStopped ? 1 : 0);
+    public bool HasBlockingDiagnostics => BlockedCount > 0;
     public int WarningCount => WarningRows.Count(row => !row.IsHeading);
     public int InfoCount => Infos.Count;
     public bool HasDiagnostics => BlockedCount + WarningCount + InfoCount > 0;
@@ -136,7 +145,28 @@ public sealed partial class BuildPageVm : ObservableObject
     /// lands mid-run shows a state the mod does not have — the change itself is refused — so the surfaces
     /// that author one are shut instead.</summary>
     public bool BoardEnabled => !IsWorkInFlight;
-    public string BuildButtonTip => IsWorkInFlight ? Strings.BuildRunning : BuildDisabledReason ?? Strings.BuildReady;
+    /// <summary>Build's own tooltip. A mod holding a part the game skins needs the game's GPU skinning, and
+    /// the ready tooltip says so.</summary>
+    public string BuildButtonTip => IsWorkInFlight ? Strings.BuildRunning : BuildDisabledReason
+        ?? (_planning.Modes?.HoldsGameSkinnedReplace == true
+            ? Strings.BuildReadyNeedsGpuSkinning : Strings.BuildReady);
+
+    /// <summary>Why <c>Build in compatibility mode</c> is off when <c>Build</c> is not: the mod replaces a
+    /// part compatibility mode cannot build, named with the reason, or the mod replaces no part the game
+    /// skins and so builds the same either way. Null while the plan has not said, which leaves the button to
+    /// the gates the two share; the build itself still refuses what it cannot build.</summary>
+    public string? CompatibilityDisabledReason => _planning.Modes switch
+    {
+        { CompatibilityBlocked: { } blocked } => Strings.BuildCompatibilityCantReplace(PartName(blocked.Part),
+            PartSkinGate.CompatibilityReason(blocked.Reason)),
+        { BuildsTheSameInBothModes: true } => Strings.BuildCompatibilitySame,
+        _ => null,
+    };
+
+    public bool CanBuildCompatibility => CanBuild && CompatibilityDisabledReason is null;
+
+    public string CompatibilityButtonTip => IsWorkInFlight ? Strings.BuildRunning
+        : BuildDisabledReason ?? CompatibilityDisabledReason ?? Strings.BuildCompatibilityReady;
     public string InstallButtonTip => IsWorkInFlight ? Strings.BuildRunning
         : InstallDisabledReason ?? Strings.InstallReady;
     public bool LoaderNeedsAttention => InstallGate.Reason(hasBuild: true, _loader) is not null;
@@ -495,7 +525,9 @@ public sealed partial class BuildPageVm : ObservableObject
     private string PartName(TargetPart target)
     {
         string token = _shell.PartToken(target);
-        return token.Length == 0 ? target.RendererSlot : PartNames.Display(token);
+        // a part that names no renderer is its item's one image, called by the item's name
+        return token.Length > 0 ? PartNames.Display(token)
+            : target.RendererSlot.Length > 0 ? target.RendererSlot : _shell.SubjectLabel(target.Subject, target.Outfit);
     }
 
     private IReadOnlyList<BuildPlacementChoiceVm> PlacementChoices(AuthoredEditOutlineEntry edit,
@@ -734,6 +766,7 @@ public sealed partial class BuildPageVm : ObservableObject
     private void RaiseDiagnosticProperties()
     {
         OnPropertyChanged(nameof(BlockedCount));
+        OnPropertyChanged(nameof(HasBlockingDiagnostics));
         OnPropertyChanged(nameof(WarningCount));
         OnPropertyChanged(nameof(InfoCount));
         OnPropertyChanged(nameof(HasDiagnostics));
@@ -797,6 +830,9 @@ public sealed partial class BuildPageVm : ObservableObject
         OnPropertyChanged(nameof(CanBuild));
         OnPropertyChanged(nameof(CanInstall));
         OnPropertyChanged(nameof(BuildButtonTip));
+        OnPropertyChanged(nameof(CompatibilityDisabledReason));
+        OnPropertyChanged(nameof(CanBuildCompatibility));
+        OnPropertyChanged(nameof(CompatibilityButtonTip));
         OnPropertyChanged(nameof(InstallButtonTip));
         OnPropertyChanged(nameof(LoaderNeedsAttention));
         OnPropertyChanged(nameof(LoaderButtonLabel));
@@ -1145,16 +1181,28 @@ public sealed partial class BuildPageVm : ObservableObject
     }
 
     [RelayCommand]
-    private async Task Build()
+    private Task Build() => RunBuild(BuildMode.GpuSkinning);
+
+    /// <summary>The same project built through release 0.5's route. It shares every gate of
+    /// <see cref="Build"/> and adds its own (<see cref="CompatibilityDisabledReason"/>).</summary>
+    [RelayCommand]
+    private Task BuildCompatibility() => RunBuild(BuildMode.Compatibility);
+
+    private async Task RunBuild(BuildMode mode)
     {
-        if (!CanBuild) { Status = BuildButtonTip; return; }
+        bool can = mode == BuildMode.Compatibility ? CanBuildCompatibility : CanBuild;
+        if (!can)
+        {
+            Status = mode == BuildMode.Compatibility ? CompatibilityButtonTip : BuildButtonTip;
+            return;
+        }
         _runSurfaceCleared = false;
         IsWorkInFlight = true;
         _footerHeld = true;
         Footer = BuildFooter.Running(Strings.BuildSaving);
         RefreshGates();
         BuildRunResult result;
-        try { result = await _shell.RunBuildAsync(_progress); }
+        try { result = await _shell.RunBuildAsync(_progress, mode); }
         catch (Exception e)
         {
             result = new BuildRunResult(false, AuthoredRefusal.ForScreen(e, Strings.Action_BuildThisMod), "", null,
@@ -1326,6 +1374,8 @@ public sealed partial class BuildPageVm : ObservableObject
         OnPropertyChanged(nameof(CanBuild));
         OnPropertyChanged(nameof(CanInstall));
         OnPropertyChanged(nameof(BuildButtonTip));
+        OnPropertyChanged(nameof(CanBuildCompatibility));
+        OnPropertyChanged(nameof(CompatibilityButtonTip));
         OnPropertyChanged(nameof(InstallButtonTip));
         OnPropertyChanged(nameof(PreviewEnabled));
         OnPropertyChanged(nameof(PreviewPickTip));
@@ -1334,8 +1384,9 @@ public sealed partial class BuildPageVm : ObservableObject
 
     partial void OnFooterChanged(BuildFooter value)
     {
-        OnPropertyChanged(nameof(ShowBlockedVerdict));
-        OnPropertyChanged(nameof(ShowFooterVerdict));
+        OnPropertyChanged(nameof(StoppedLine));
+        OnPropertyChanged(nameof(HasStopped));
+        RaiseDiagnosticProperties();
     }
 
     partial void OnStatusChanged(string value) => OnPropertyChanged(nameof(StatusTip));

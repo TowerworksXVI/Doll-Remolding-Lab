@@ -178,11 +178,10 @@ public class MeshApplyTests
     }
 
     [Fact]
-    public void OffSkeletonRefusal_NamesTheEditAndTheCounts()
+    public void OffSkeletonRefusal_NamesTheCounts()
     {
         var ex = new MeshApply.OffSkeletonWeightException(12, 3);
 
-        Assert.Equal(CoreStrings.OffSkeletonEditVerticesBones("c_Body", 12, 3), ex.For("c_Body"));
         Assert.Equal(CoreStrings.OffSkeletonNewMeshVerticesBones(12, 3), ex.Message);
         Assert.Equal(CoreStrings.OffSkeletonNewMeshVertexBone(1, 1),
             new MeshApply.OffSkeletonWeightException(1, 1).Message);

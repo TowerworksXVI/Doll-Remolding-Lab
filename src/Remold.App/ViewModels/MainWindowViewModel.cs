@@ -18,6 +18,7 @@ using Remold.Core.Mesh;
 using Remold.Core.Migoto;
 using Remold.Core.Model;
 using Remold.Core.Project;
+using Remold.Core.Search;
 using Remold.Core.Tables;
 using Remold.Core.Textures;
 using Remold.Core.Workbench;
@@ -359,6 +360,7 @@ public partial class MainWindowViewModel : ObservableObject
         EditPage = new EditPage.EditPageVm(this, _pageDispatch,
             coalesceResolvedRebuilds: coalesceResolvedRebuilds);
         BuildPage = new BuildPage.BuildPageVm(this, _pageDispatch);
+        GameSearch = new GameSearchVm(this);
         PackageAuthor = _settings.Author;   // remembered across sessions
         PackageIncludesRepairData = _settings.IncludeRepairData;   // the same, for the untitled first project
         RefreshRecent();
@@ -759,7 +761,54 @@ public partial class MainWindowViewModel : ObservableObject
             string dest = UniqueDir(_settings.ResolvedLibraryRoot, ModNaming.Slug(mod.ModName));
             var install = vfs!;   // the refusal above is the gate: an install is in hand here
             var contentHash = BundleReads.BundleContentHashLookup(install.Catalog, install.Manifest);
-            var resolver = new LegacyProjectResolver(NewResolverEnvironment(install));
+            // a game model the mod changes is found in this install before anything is written, and the
+            // import says plainly where one cannot be
+            var gameModels = new List<GameModelItem>();
+            foreach (var record in mod.Payload.GameModels ?? Array.Empty<GameModelItem>())
+            {
+                var found = await Task.Run(() => ResolveGameModel(record, install));
+                if (found.Current is not { } current)
+                {
+                    await NoticeAsync(Strings.ImportFailedTitle, ModImport.ImportFailedMessage(mod.ModName, found.ImportProblem));
+                    return false;
+                }
+                gameModels.Add(current);
+            }
+            var singleImages = new List<SingleImageItem>();
+            foreach (var record in mod.Payload.SingleImages ?? Array.Empty<SingleImageItem>())
+            {
+                var found = await Task.Run(() => ResolveSingleImage(record, install));
+                if (found.Current is not { } current)
+                {
+                    await NoticeAsync(Strings.ImportFailedTitle, ModImport.ImportFailedMessage(mod.ModName, found.ImportProblem));
+                    return false;
+                }
+                singleImages.Add(current);
+            }
+            var scenes = new List<SceneItem>();
+            foreach (var record in mod.Payload.Scenes ?? Array.Empty<SceneItem>())
+            {
+                var found = await Task.Run(() => ResolveScene(record, install));
+                if (found.Current is not { } current)
+                {
+                    await NoticeAsync(Strings.ImportFailedTitle, ModImport.ImportFailedMessage(mod.ModName, found.ImportProblem));
+                    return false;
+                }
+                scenes.Add(current);
+            }
+            var meshes = new List<SingleMeshItem>();
+            foreach (var record in mod.Payload.SingleMeshes ?? Array.Empty<SingleMeshItem>())
+            {
+                var found = await Task.Run(() => ResolveSingleMesh(record, install));
+                if (found.Current is not { } current)
+                {
+                    await NoticeAsync(Strings.ImportFailedTitle, ModImport.ImportFailedMessage(mod.ModName, found.ImportProblem));
+                    return false;
+                }
+                meshes.Add(current);
+            }
+            var resolver = new LegacyProjectResolver(NewResolverEnvironment(install, gameModels, singleImages,
+                scenes, meshes));
             var roster = _roster;   // the roster the resolver's subjects come from, read on this thread
             bool shipsRepairData = _settings.IncludeRepairData;
             ImportResult result;
@@ -819,10 +868,14 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>Show a one-button notice, or say nothing when there is no window to parent it to.</summary>
-    private static async Task NoticeAsync(string title, string body)
+    private async Task NoticeAsync(string title, string body)
     {
+        if (NoticeForTests is { } notice) { notice(title, body); return; }
         if (MainWindow is { } owner) await ConfirmWindow.Notice(owner, title, body);
     }
+
+    /// <summary>Takes every notice in place of the window. Tests only.</summary>
+    internal Action<string, string>? NoticeForTests { get; set; }
 
     /// <summary>Close the current mod and return home, staging a fresh in-memory project.</summary>
     [RelayCommand]
@@ -1024,6 +1077,8 @@ public partial class MainWindowViewModel : ObservableObject
     {
         var project = _projectDocument.Session.Snapshot();
         if (ApplySubjectLedger(project, AllPickRows)) RefreshTabHeaders();
+        GameSearch.ModChanged();
+        OnPropertyChanged(nameof(GameSearchTabHeader));
     }
 
     private sealed class SubjectIdentityComparer : IEqualityComparer<(string Character, string Outfit)>
@@ -1103,7 +1158,7 @@ public partial class MainWindowViewModel : ObservableObject
 
     private void AddCharacter(CharacterVm character)
     {
-        var uncheckedOutfits = character.Outfits.Where(outfit => !outfit.IsInMod).ToList();
+        var uncheckedOutfits = character.ShownOutfits.Where(outfit => !outfit.IsInMod).ToList();
         if (uncheckedOutfits.Count == 0) { character.RefreshSubjectState(); return; }
 
         var session = _projectDocument.Session;
@@ -1134,7 +1189,7 @@ public partial class MainWindowViewModel : ObservableObject
     private async Task RemoveCharacterAsync(CharacterVm character)
     {
         var session = _projectDocument.Session;
-        var inMod = character.Outfits.Where(outfit => outfit.IsInMod).ToList();
+        var inMod = character.ShownOutfits.Where(outfit => outfit.IsInMod).ToList();
         if (inMod.Count == 0) { character.RefreshSubjectState(); return; }
 
         var snapshot = session.Snapshot();
@@ -2780,10 +2835,12 @@ public partial class MainWindowViewModel : ObservableObject
         // internal-name-ordered, which would file "Mirel" under V (Vesna). Sorted here so the backing
         // lists keep their own order for keyed lookups.
         var order = PickNameOrder();
+        // Characters and Weapons search at row level: a group kept by its own name lists every row, a group
+        // kept by its rows lists only the rows that match.
         var q = SearchText?.Trim() ?? "";
         Characters.Clear();
         foreach (var c in _allCharacters.OrderBy(c => c.DisplayName, order))
-            if (q.Length == 0 || MatchesCharacter(c, q))
+            if (c.ApplyRowSearch(q))
                 Characters.Add(c);
 
         var eq = EnemySearchText?.Trim() ?? "";
@@ -2793,18 +2850,16 @@ public partial class MainWindowViewModel : ObservableObject
                 Enemies.Add(c);
 
         // Weapon groups by owner first, then the per-type skin groups, then the per-slot attachment
-        // groups — three branches of one tab, so none interleaves another's names. The search also
-        // reads the SUBJECT rows: a weapon's own name lives on the row, not the group ("Basic Muzzle
-        // Brake" sits under "Parts · Silencers"), so a group-only match would find nothing.
+        // groups — three branches of one tab, so none interleaves another's names. The search reads the
+        // SUBJECT rows too: a weapon's own name lives on the row, not the group ("Basic Muzzle Brake" sits
+        // under "Parts · Silencers"), so a group-only match would find nothing.
         var wq = WeaponSearchText?.Trim() ?? "";
         Weapons.Clear();
         foreach (var c in _allWeapons
                      .OrderBy(c => c.Name.StartsWith(WeaponRoster.PartGroupPrefix, StringComparison.Ordinal) ? 2
                                  : c.Name.StartsWith(WeaponRoster.SkinGroupPrefix, StringComparison.Ordinal) ? 1 : 0)
                      .ThenBy(c => c.DisplayName, order))
-            if (wq.Length == 0 || MatchesCharacter(c, wq)
-                || c.Outfits.Any(o => o.Label.Contains(wq, StringComparison.OrdinalIgnoreCase)
-                                   || o.Stem.Contains(wq, StringComparison.OrdinalIgnoreCase)))
+            if (c.ApplyRowSearch(wq))
                 Weapons.Add(c);
 
         // Support teams by team name and stem only. The member rows carry nothing a search wants: their
@@ -2827,9 +2882,17 @@ public partial class MainWindowViewModel : ObservableObject
 
     /// <summary>Filter match: the query hits the localized label OR the internal roster name, so "Mirel"
     /// and "Vesna" both find her.</summary>
-    private static bool MatchesCharacter(CharacterVm c, string q) =>
-        c.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-        c.Name.Contains(q, StringComparison.OrdinalIgnoreCase);
+    private static bool MatchesCharacter(CharacterVm c, string q) => c.NameMatches(q);
+
+    /// <summary>Roster seam for tests that drive the Pick search over hand-built rows. Production fills the
+    /// same two lists in the roster load.</summary>
+    internal void SetPickRostersForTest(IEnumerable<CharacterVm> characters, IEnumerable<CharacterVm> weapons)
+    {
+        _allCharacters = characters.ToList();
+        _allWeapons = weapons.ToList();
+        ApplyFilter();
+        RefreshTabHeaders();
+    }
 
     /// <summary>One character's confirmed outfits, split into what the app can RESOLVE and what the
     /// Enemies tab LISTS. The two differ by one thing: an enemy duplicate door — a row whose mesh set is
@@ -3085,9 +3148,18 @@ public partial class MainWindowViewModel : ObservableObject
     /// there is no game.</summary>
     private byte[]? TryDeobfuscateBundle(string logical)
     {
+        try { return ReadGameBundle(logical); }
+        catch { return null; }
+    }
+
+    /// <summary><see cref="TryDeobfuscateBundle"/> for a verb the modder ran, whose failure line can say why:
+    /// a file the running game holds throws <see cref="GameFileHeldException"/> rather than reading as
+    /// absent.</summary>
+    private byte[]? ReadGameBundle(string logical)
+    {
         if (_vfs is null) return null;
         try { return _vfs.TryDeobfuscateLogical(logical); }
-        catch { return null; }
+        catch (Exception e) when (e is not GameFileHeldException) { return null; }
     }
 
     // ---- session Edit shell helpers -----------------------------------------------------------------
@@ -3228,13 +3300,30 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>The current-install reads needed to adapt schema-1 routes and resolve session slots.</summary>
-    private BuildEnv NewResolverEnvironment(GameVfs vfs)
+    /// <param name="importedGameModels">The game models of a mod being imported, each as the loaded install
+    /// names it: the open mod's own are not that mod's.</param>
+    /// <param name="importedSingleImages">The single images of a mod being imported, the same way.</param>
+    /// <param name="importedScenes">The scenes of a mod being imported, the same way.</param>
+    /// <param name="importedMeshes">The single meshes of a mod being imported, the same way.</param>
+    private BuildEnv NewResolverEnvironment(GameVfs vfs, IReadOnlyList<GameModelItem>? importedGameModels = null,
+        IReadOnlyList<SingleImageItem>? importedSingleImages = null,
+        IReadOnlyList<SceneItem>? importedScenes = null, IReadOnlyList<SingleMeshItem>? importedMeshes = null)
     {
         SubjectModel? ResolveSubject(string character, string outfit)
         {
             if (!ReferenceEquals(vfs, _vfs)) return null;
             if (_subjectModels.TryGet(character, outfit) is { } hit) return hit;
-            if (PickOutfit(character, outfit) is not { } model) return null;
+            var model = PickOutfit(character, outfit)
+                ?? importedGameModels?.Where(record => string.Equals(record.Id, character, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(record.Name, outfit, StringComparison.OrdinalIgnoreCase))
+                    .Select(GameModelRules.OutfitOf).FirstOrDefault()
+                ?? importedScenes?.Where(record => string.Equals(record.Id, character, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(record.Name, outfit, StringComparison.Ordinal))
+                    .Select(SceneRules.OutfitOf).FirstOrDefault()
+                ?? importedMeshes?.Where(record => string.Equals(record.Id, character, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(record.Name, outfit, StringComparison.Ordinal))
+                    .Select(SingleMeshRules.OutfitOf).FirstOrDefault();
+            if (model is null) return null;
             var warmed = _subjectModels.GetOrBuild(character, outfit, () =>
                 PrepareCurrentSubject(vfs, SubjectModelBuilder.Build(vfs.Catalog,
                     logical => ReadSubjectBundle(vfs, logical), model, character)));
@@ -3245,15 +3334,21 @@ public partial class MainWindowViewModel : ObservableObject
         return new BuildEnv(
             ResolveSubject,
             vfs.Catalog.ResolveAddress,
+            // A held file is not an absent one: it propagates, so no resolver keeps it as an answer.
             logical =>
             {
                 try { return vfs.TryDeobfuscateLogical(logical); }
-                catch { return null; }
+                catch (Exception e) when (e is not GameFileHeldException) { return null; }
             },
             vfs.CatalogVersion,
             System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(),
             DependenciesOf: vfs.Catalog.DepsForBundle,
-            LoadKeyOf: vfs.Catalog.LoadKeyForAddress);
+            LoadKeyOf: vfs.Catalog.LoadKeyForAddress,
+            SingleImageOf: importedSingleImages is null
+                ? CurrentSingleImage
+                : (subject, outfit) => importedSingleImages.FirstOrDefault(image =>
+                    string.Equals(image.Id, subject, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(image.Name, outfit, StringComparison.Ordinal)));
     }
 
     private void RefreshBackgroundStatus() =>
@@ -3263,7 +3358,8 @@ public partial class MainWindowViewModel : ObservableObject
     partial void OnIsImportingChanged(bool value) => RefreshBackgroundStatus();
 
     private Outfit? PickOutfit(string character, string stem) =>
-        RosterLookup.FindOutfit(_roster, character, stem);
+        RosterLookup.FindOutfit(_roster, character, stem) ?? GameModelOutfit(character, stem)
+            ?? SceneOrMeshOutfit(character, stem);
 
     private bool LaunchInImageEditor(string png, string ok, string failure, IProgress<string> status)
     {

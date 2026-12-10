@@ -251,6 +251,7 @@ def test_import_builds_the_collection_layout():
     assert arm_coll is not None and arm_coll.objects.get(arms[0].name) is arms[0], \
         "armature is not in Mod/Armature"
     assert rb._in_tree(arms[0], rb._mod_root()), "armature is outside the Mod tree"
+    assert not arms[0].hide_get(), "the skeleton imported hidden"
     assert _check() == [], f"a fresh import is not clean: {_check()}"
 
 
@@ -1038,6 +1039,175 @@ def test_a_slot_appended_after_the_imported_ones_is_not_warned():
     assert _check() == [], _check()
 
 
+# ---------------------------------------------------------------- a slot's position survives the trip
+
+def _slotted_mesh(name, coll, materials, face_slots):
+    """A part mesh of one triangle per entry of `face_slots`, each on that material slot, over the slots
+    `materials` names. A name repeated in `materials` is one material in two slots."""
+    verts, faces = [], []
+    for i in range(len(face_slots)):
+        verts += [(i, 0, 0), (i + 0.9, 0, 0), (i, 0.9, 0)]
+        faces.append((3 * i, 3 * i + 1, 3 * i + 2))
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    me.update()
+    for material in materials:
+        me.materials.append(bpy.data.materials.get(material) or bpy.data.materials.new(material))
+    for poly, slot in zip(me.polygons, face_slots):
+        poly.material_index = slot
+    ob = bpy.data.objects.new(name, me)
+    coll.objects.link(ob)
+    _weight_all(ob)
+    arm = rb._session_armature()
+    return _bind(ob, arm) if arm is not None else ob
+
+
+def _sent_slots(out_dir, stem="part"):
+    """What each primitive of the sent glb's one mesh says: (material name, the slot it names)."""
+    doc = _sent_doc(out_dir, stem)
+    materials = doc.get("materials", [])
+    return [(materials[p["material"]]["name"] if "material" in p else None,
+             (p.get("extras") or {}).get(rb.SUBMESH_EXTRA))
+            for p in doc["meshes"][0]["primitives"]]
+
+
+def _face_slots(mo):
+    return [poly.material_index for poly in mo.data.polygons]
+
+
+def test_send_names_the_slot_of_each_primitive():
+    _reset()
+    _mod, _ref, parts, _arm = _layout([PART_A], armature=True)
+    _slotted_mesh(PART_A, parts[PART_A], ["first", "second", "third"], [0, 1, 2])
+    out, _sent = _send()
+    assert _sent_slots(out) == [("first", 0), ("second", 1), ("third", 2)], _sent_slots(out)
+
+
+def test_a_slot_with_no_faces_keeps_the_later_slots_in_place():
+    """The exporter writes nothing for a slot with no faces. The slots after it still say which they
+    are, so their faces do not come back one material lower."""
+    _reset()
+    _mod, _ref, parts, _arm = _layout([PART_A], armature=True)
+    _slotted_mesh(PART_A, parts[PART_A], ["first", "second", "third"], [1, 2, 2])
+    out, _sent = _send()
+    assert _sent_slots(out) == [("second", 1), ("third", 2)], _sent_slots(out)
+
+
+def test_a_slot_emptied_in_the_middle_is_skipped_the_same_way():
+    _reset()
+    _mod, _ref, parts, _arm = _layout([PART_A], armature=True)
+    _slotted_mesh(PART_A, parts[PART_A], ["first", "second", "third"], [0, 2])
+    out, _sent = _send()
+    assert _sent_slots(out) == [("first", 0), ("third", 2)], _sent_slots(out)
+
+
+def test_faces_a_modifier_leaves_on_their_slot_are_named_as_sent():
+    """The slots are read off the mesh the export writes, modifiers applied."""
+    _reset()
+    _mod, _ref, parts, _arm = _layout([PART_A], armature=True)
+    mo = _slotted_mesh(PART_A, parts[PART_A], ["first", "second", "third"], [1, 2])
+    mirror = mo.modifiers.new(name="Mirror", type="MIRROR")
+    mirror.use_axis[0] = True
+    out, _sent = _send()
+    assert _sent_slots(out) == [("second", 1), ("third", 2)], _sent_slots(out)
+
+
+def test_two_slots_sharing_a_material_each_keep_a_named_slot():
+    """One material in two slots: whatever the exporter writes for it, every primitive names a slot
+    that holds its material, and no two name the same one."""
+    _reset()
+    _mod, _ref, parts, _arm = _layout([PART_A], armature=True)
+    _slotted_mesh(PART_A, parts[PART_A], ["shared", "other", "shared"], [0, 1, 2])
+    out, _sent = _send()
+    sent = _sent_slots(out)
+    slots = [slot for _material, slot in sent]
+    assert len(set(slots)) == len(slots) and None not in slots, sent
+    for material, slot in sent:
+        assert ["shared", "other", "shared"][slot] == material, sent
+
+
+def _named_source_glb(path, materials, face_slots, positions):
+    """A rigged one-part glb as the app writes one: a primitive per slot in use, each naming its position."""
+    _reset()
+    arm = _armature()
+    ob = _slotted_mesh(PART_A, bpy.context.scene.collection, materials, face_slots)
+    ob.parent = arm
+    ob.modifiers.new(name="Armature", type="ARMATURE").object = arm
+    for o in bpy.data.objects:
+        o.select_set(True)
+    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_skins=True, use_selection=True)
+    root, binary = rb._gf2_glb_read(path)
+    primitives = root["meshes"][0]["primitives"]
+    assert len(primitives) == len(positions), (len(primitives), positions)
+    for primitive, position in zip(primitives, positions):
+        primitive["extras"] = {rb.SUBMESH_EXTRA: position}
+    rb._gf2_glb_write(path, root, binary)
+    return path
+
+
+def test_import_puts_a_slot_with_no_faces_back_in_its_place():
+    """A part whose first slot has no faces arrives as two primitives naming slots 1 and 2. It opens with
+    three slots, the first holding no faces, and each face on the material it came with."""
+    with tempfile.TemporaryDirectory() as d:
+        src = _named_source_glb(os.path.join(d, "one.glb"), ["second", "third"], [0, 1, 1], [1, 2])
+        _reset()
+        meshes, _arms = rb.gf2_import(src)
+    mo = meshes[0]
+    names = [slot.material.name for slot in mo.material_slots]
+    assert len(names) == 3 and names[1:] == ["second", "third"], names
+    assert names[0].startswith("gf2_submesh0"), names
+    assert _face_slots(mo) == [1, 2, 2], _face_slots(mo)
+    assert _check() == [], f"a fresh import is not clean: {_check()}"
+
+
+def test_import_leaves_a_part_whose_slots_are_in_order_alone():
+    with tempfile.TemporaryDirectory() as d:
+        src = _named_source_glb(os.path.join(d, "one.glb"), ["first", "second"], [0, 1], [0, 1])
+        _reset()
+        meshes, _arms = rb.gf2_import(src)
+    mo = meshes[0]
+    assert [slot.material.name for slot in mo.material_slots] == ["first", "second"]
+    assert _face_slots(mo) == [0, 1], _face_slots(mo)
+
+
+def test_import_refuses_a_file_whose_slots_cannot_be_put_in_order():
+    """Two primitives naming slots 1 and 2 over ONE material import as one slot, so nothing says which
+    faces belong on which. The open stops and names the part."""
+    with tempfile.TemporaryDirectory() as d:
+        src = _named_source_glb(os.path.join(d, "one.glb"), ["same", "same"], [0, 1], [1, 2])
+        _reset()
+        try:
+            rb.gf2_import(src)
+        except RuntimeError as e:
+            assert PART_A in str(e) and "material slots" in str(e), str(e)
+        else:
+            raise AssertionError("the open went ahead with its slots out of order")
+
+
+def test_a_part_with_an_empty_slot_goes_out_as_it_came_in():
+    """Opened and sent back untouched, the part names the same slots it arrived naming."""
+    with tempfile.TemporaryDirectory() as d:
+        src = _named_source_glb(os.path.join(d, "part.glb"), ["second", "third"], [0, 1], [1, 2])
+        _reset()
+        rb.gf2_import(src)
+        out = tempfile.mkdtemp(prefix="gf2send_")
+        rb.gf2_send(out, "part.glb")
+    assert _sent_slots(out) == [("second", 1), ("third", 2)], _sent_slots(out)
+
+
+def test_faces_moved_onto_the_restored_slot_send_on_it():
+    """The slot put back with no faces is an ordinary slot: faces assigned to it send as that slot."""
+    with tempfile.TemporaryDirectory() as d:
+        src = _named_source_glb(os.path.join(d, "part.glb"), ["second", "third"], [0, 1], [1, 2])
+        _reset()
+        meshes, _arms = rb.gf2_import(src)
+        meshes[0].data.polygons[0].material_index = 0
+        out = tempfile.mkdtemp(prefix="gf2send_")
+        rb.gf2_send(out, "part.glb")
+    sent = _sent_slots(out)
+    assert [slot for _material, slot in sent] == [0, 2], sent
+
+
 # ---------------------------------------------------------------- checks scope to what ships
 
 def test_reference_object_gets_no_transform_warning():
@@ -1309,7 +1479,7 @@ def test_a_failed_send_restores_the_armature_hide_state():
     _mod, _ref, parts, _arm = _layout([PART_A, PART_B], armature=True)
     _mesh(PART_A, parts[PART_A])
     _mesh(PART_B, parts[PART_B])
-    _arm.hide_set(True)                       # the armature is hidden by default after an import
+    _arm.hide_set(True)                       # an armature the modder hid
     rb._layer_collection_for(parts[PART_B]).exclude = True
     try:
         _send()
@@ -1500,6 +1670,79 @@ def test_a_vertex_weighted_only_to_a_mask_group_is_filled_from_the_skeleton():
     skin = {g.index for g in mo.vertex_groups if g.name in GAME_BONES}
     assert sum(g.weight for g in mo.data.vertices[0].groups if g.group in skin) > 0, \
         "the mask-only vertex was not filled from the skeleton"
+
+
+# ---------------------------------------------------------------- a part's own bones
+
+# A shared armature: the hip is PART_A's own, the spine another part's, the root an ancestor of both. The
+# root comes first, so it is the bone nearest a fixture mesh and the one bone heat reaches.
+OWN_BONES = ("root_00000001", "hip_11112222", "spine_33334444")
+
+
+def _own_session(own=("11112222",)):
+    rb._store_session({"part": None, "parts": [
+        {"name": PART_A, "label": "body1", "writable": True, "ownBones": list(own)}]})
+
+
+def test_weight_on_another_parts_bone_blocks_and_send_refuses_naming_the_part_and_the_bones():
+    """On a shared armature a part can be painted onto a bone another part owns, or onto an ancestor that
+    holds its own. The build refuses both, so Check Mesh blocks and Send refuses, naming the part by its
+    label, each bone as Blender lists it and the vertices on it."""
+    _reset()
+    _mod, _ref, parts, arm = _layout([PART_A], armature=True, bones=OWN_BONES)
+    mo = _bind(_mesh(PART_A, parts[PART_A]), arm)
+    mo.vertex_groups.new(name="hip_11112222").add([0, 1, 2], 0.5, "REPLACE")
+    mo.vertex_groups.new(name="spine_33334444").add([1, 2], 0.5, "REPLACE")
+    mo.vertex_groups.new(name="root_00000001").add([0], 0.5, "REPLACE")
+    _own_session()
+
+    line = rb.gf2_off_own_line("body1", [("root_00000001", 1), ("spine_33334444", 2)])
+    assert _severities(_check(), "HARD") == [line], _check()
+    msg, written = _refusal()
+    assert line in msg and written == [], (msg, written)
+
+
+def test_weight_on_the_parts_own_bones_alone_sends():
+    _reset()
+    _mod, _ref, parts, arm = _layout([PART_A], armature=True, bones=OWN_BONES)
+    _bind(_weight_all(_mesh(PART_A, parts[PART_A]), group="hip_11112222"), arm)
+    _own_session()
+
+    assert _check() == [], _check()
+    _out, sent = _send()
+    assert sent == [PART_A], sent
+
+
+def test_a_session_declaring_no_own_bones_does_not_check_them():
+    """A session file the app wrote before it named a part's own bones says nothing, so nothing is
+    blocked for it; the app's own read of the file sent back and the build still check."""
+    _reset()
+    _mod, _ref, parts, arm = _layout([PART_A], armature=True, bones=OWN_BONES)
+    _bind(_weight_all(_mesh(PART_A, parts[PART_A]), group="spine_33334444"), arm)
+    rb._store_session({"part": None, "parts": [{"name": PART_A, "label": "body1", "writable": True}]})
+    assert _check() == [], _check()
+
+
+def test_the_fill_takes_no_weight_on_a_bone_the_part_does_not_own():
+    """The send fills an unweighted vertex from the session armature. On a shared armature bone heat can
+    reach a bone that is not the part's own, so a part declaring its own bones is filled from them alone:
+    here the only bone heat reaches is the root, so nothing is filled, and Check Mesh says the vertices
+    cannot be filled rather than letting the send write weight the build refuses."""
+    _reset()
+    _mod, _ref, parts, arm = _layout([PART_A], armature=True, bones=OWN_BONES)
+    control = _bind(_mesh("control", parts[PART_A]), arm)
+    # the control: with no own bones declared, bone heat fills from the root
+    assert rb.gf2_fill_missing_weights([control], arm) == (3, 0)
+    assert "root_00000001" in {vg.name for vg in control.vertex_groups}
+    bpy.data.objects.remove(control, do_unlink=True)
+
+    mo = _bind(_mesh(PART_A, parts[PART_A]), arm)       # unweighted: the fill has work to do
+    _own_session()
+    filled, still = rb.gf2_fill_missing_weights([mo], arm, own=rb.gf2_own_bones(rb.load_session()))
+    assert (filled, still) == (0, 3), f"the fill solved {filled} and left {still}"
+    assert not mo.vertex_groups, f"the fill wrote {[vg.name for vg in mo.vertex_groups]}"
+    hard = _severities(_check(), "HARD")
+    assert len(hard) == 1 and "cannot be filled from the skeleton" in hard[0], hard
 
 
 # ---------------------------------------------------------------- the operators themselves
@@ -1785,12 +2028,11 @@ def test_the_unweighted_block_names_the_mesh_it_found():
     assert "3 vertices have" in named[0], named[0]
 
 
-def test_the_panel_draws_edit_rows_notices_and_the_reference_tip():
+def test_the_panel_draws_edit_rows_and_notices():
     _reset()
-    _mod, ref, parts, arm = _layout([PART_A, PART_B], armature=True)
+    _mod, _ref, parts, arm = _layout([PART_A, PART_B], armature=True)
     _bind(_part_mesh(PART_A, parts[PART_A]), arm)
     _bind(_part_mesh(PART_B, parts[PART_B]), arm)
-    _mesh("donor_body", ref)
     rb._store_session({"part": None, "notices": ["Texture table was unreadable."], "parts": [
         {"name": PART_A, "defaultEditName": "Body Edit 1", "edits": []},
         {"name": PART_B, "defaultEditName": "Cloth Edit 1", "edits": []}]})
@@ -1801,9 +2043,6 @@ def test_the_panel_draws_edit_rows_notices_and_the_reference_tip():
     lines = panel.layout.lines
     assert rb.gf2_label(PART_A) in lines and rb.gf2_label(PART_B) in lines, lines
     assert "⚠ Texture table was unreadable." in lines, lines
-    # The tip wraps at a width the running Blender decides, so the sentence is asserted across the
-    # joined lines rather than as one exact row — the wrap point is presentation, not contract.
-    assert "Reference parts are shown for context and are not sent." in " ".join(lines), lines
 
 
 def test_the_panel_calls_parts_by_the_apps_session_label():
@@ -2241,6 +2480,69 @@ def test_explicit_texture_coordinates_pin_images_without_wiring_effect_shading()
         returned = rb._gf2_read_texture_transport(os.path.join(out, "coordinate-return.glb"))
         assert [(row["property"], row.get("texCoord")) for row in returned] == [
             ("_BaseMap", 0), ("_BlendTex", 1), ("_TurbulenceTex", None)], returned
+
+
+def test_nodes_the_open_adds_never_share_a_place_and_feed_rightward():
+    """Every shader node the open adds to a material (pictures, their UV inputs, the normal and channel
+    converters, the alpha remap) sits at its own location, each link between them runs left to right into
+    the Principled node, and the placement leaves an untouched part's pictures classified unchanged."""
+    with tempfile.TemporaryDirectory() as d:
+        src = _build_source_glb([PART_A], os.path.join(d, "layout.glb"), uv_sets=2)
+        image = bpy.data.images.new("layout fixture", width=2, height=2, alpha=True)
+        image.pixels = [0.2, 0.4, 0.6, 1.0] * 4
+        png = rb._gf2_image_png(image)
+        bpy.data.images.remove(image)
+        stock = {"name": "shared", "bundle": "bundle", "path_id": 71}
+        rows = []
+        for prop, semantic, tex_coord in (
+                ("_BaseMap", "baseColor", 0), ("_NormalMap", "normal", 0), ("_RMOMap", "rmo", 1),
+                ("_BlendTex", "blend", 1), ("_TurbulenceTex", "texture", None)):
+            row = {
+                "owner": {"mesh": PART_A, "material": 0, "primitive": 0},
+                "property": prop,
+                "semantic": semantic,
+                "stock": stock,
+                "srgb": semantic == "baseColor",
+                "origin": "vanilla",
+                "png": png,
+                "image_name": prop,
+            }
+            if tex_coord is not None:
+                row["texCoord"] = tex_coord
+            rows.append(row)
+        rb._gf2_append_texture_transport(src, rows)
+
+        _reset()
+        imported, _arms = rb.gf2_import(src)
+        material = imported[0].data.materials[0]
+        material.surface_render_method = "BLENDED"
+        got = rb.gf2_prepare_imported_alpha_materials(imported)
+        assert got["remapped"] == 1, got
+
+        tree = material.node_tree
+        added = [node for node in tree.nodes if node.name.startswith("GF2 ")]
+        kinds = sorted(node.bl_idname for node in added)
+        assert kinds == sorted(["ShaderNodeTexImage"] * 5 + ["ShaderNodeUVMap"] * 2 + [
+            "ShaderNodeNormalMap", "ShaderNodeMapRange",
+            "ShaderNodeSeparateColor" if bpy.app.version >= (3, 3, 0) else "ShaderNodeSeparateRGB"]), kinds
+        places = [(round(node.location.x, 3), round(node.location.y, 3)) for node in added]
+        shared = sorted({place for place in places if places.count(place) > 1})
+        assert not shared, f"added nodes share a location: {shared}\n" + "\n".join(
+            f"  {node.name} {tuple(node.location)}" for node in added)
+
+        principled = next(node for node in tree.nodes if node.type == "BSDF_PRINCIPLED")
+        readers = added + [principled]
+        for link in tree.links:
+            if link.from_node in added and link.to_node in readers:
+                assert link.from_node.location.x < link.to_node.location.x, (
+                    f"{link.from_node.name} at {tuple(link.from_node.location)} feeds "
+                    f"{link.to_node.name} at {tuple(link.to_node.location)} from its right")
+
+        out, _sent = _send("layout-return")
+        returned = rb._gf2_read_texture_transport(os.path.join(out, "layout-return.glb"))
+        assert [row["property"] for row in returned] == [row["property"] for row in rows], returned
+        assert all("png" not in row for row in returned), \
+            "an untouched picture was sent as changed after the open placed its nodes"
 
 
 def test_missing_explicit_texture_coordinate_keeps_transport_without_active_uv_preview():

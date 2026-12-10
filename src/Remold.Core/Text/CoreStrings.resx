@@ -86,11 +86,11 @@
   </data>
   <data name="BuildAnchorMapUnreadable" xml:space="preserve">
     <value>Couldn't read the original {0} map '{1}' for '{2}'. The edited {0} may show with the wrong colours.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=kind of map; {1}=texture name; {2}=mesh name · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=kind of map; {1}=texture name; {2}=part name · budget: paragraph</comment>
   </data>
   <data name="BuildAnchorMapsDisagree" xml:space="preserve">
     <value>The original {0} maps for '{1}' disagree. '{2}' is {3} and '{4}' is {5}, so the edited {0} is written as {3} and shows with the wrong colours wherever it replaces '{4}'.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=kind of map; {1}=mesh name; {2}=first texture name; {3}=first texture's colour encoding; {4}=second texture name; {5}=second texture's colour encoding · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=kind of map; {1}=part name; {2}=first texture name; {3}=first texture's colour encoding; {4}=second texture name; {5}=second texture's colour encoding · budget: paragraph</comment>
   </data>
   <data name="BuildAssembling" xml:space="preserve">
     <value>Assembling the mod files…</value>
@@ -102,7 +102,11 @@
   </data>
   <data name="BuildCantBeReplaced" xml:space="preserve">
     <value>'{0}' can't be replaced: {1}. Remove this mesh edit</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=mesh name; {1}=the reason, a clause · budget: sentence</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name; {1}=the reason, a clause · budget: sentence</comment>
+  </data>
+  <data name="BuildClaimant" xml:space="preserve">
+    <value>'{0}' on {1}</value>
+    <comment>surface: label · where: ③ Build, Build stopped: line, one change named inside a sentence by its part and its outfit · params: {0}=part name; {1}=outfit · budget: short</comment>
   </data>
   <data name="BuildClaimantsNotTellableApart" xml:space="preserve">
     <value>'{0}' and '{1}' can't be told apart in game, so this mesh edit can't be built</value>
@@ -138,51 +142,55 @@
   </data>
   <data name="BuildDrawnAsOtherPart" xml:space="preserve">
     <value>The new mesh for '{0}' uses no bone that part moves, so it is drawn as part of '{1}' and shows that part's original material. To use the edited part's own material, weight the new mesh to bones that '{0}' moves.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=mesh name; {1}=part it is drawn as · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=part name; {1}=part it is drawn as · budget: paragraph</comment>
   </data>
   <data name="BuildEditTwinOfMesh" xml:space="preserve">
     <value>'{0}' and '{1}' can't be told apart in game, so changing one would change the other. This mesh edit can't be built</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=edited mesh; {1}=the mesh it is drawn like · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=edited part; {1}=the part it is drawn like · budget: paragraph</comment>
   </data>
   <data name="BuildEditedMapUnappliedBaseColor" xml:space="preserve">
     <value>Couldn't apply the edited base color map on '{0}'. No usable original base color map was found to replace.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=mesh name · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=part name · budget: paragraph</comment>
   </data>
   <data name="BuildEditedMapUnappliedEffect" xml:space="preserve">
     <value>Couldn't apply the edited effect map on '{0}'. No usable original effect map was found to replace.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=mesh name · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=part name · budget: paragraph</comment>
   </data>
   <data name="BuildEditedMapUnappliedNormal" xml:space="preserve">
     <value>Couldn't apply the edited normal map on '{0}'. No usable original normal map was found to replace.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=mesh name · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=part name · budget: paragraph</comment>
   </data>
   <data name="BuildEditedMapUnappliedRamp" xml:space="preserve">
     <value>Couldn't apply the edited toon ramp on '{0}'. No usable original toon ramp was found to replace.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=mesh name · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=part name · budget: paragraph</comment>
   </data>
   <data name="BuildEditedMapUnappliedRmo" xml:space="preserve">
     <value>Couldn't apply the edited RMO map on '{0}'. No usable original RMO map was found to replace.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=mesh name · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=part name · budget: paragraph</comment>
   </data>
   <data name="BuildEncodingTexture" xml:space="preserve">
     <value>Encoding {0} ({1}×{2})…</value>
     <comment>surface: status · where: ③ Build status line while a build runs, and the build log, while a texture is encoded · params: {0}=file name; {1}=width in pixels; {2}=height in pixels · budget: sentence</comment>
   </data>
+  <data name="BuildExpressionsUnreplaceable" xml:space="preserve">
+    <value>'{0}' can only be replaced with GPU skinning: it uses expressions</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line, after Build in compatibility mode · params: {0}=part name · budget: sentence</comment>
+  </data>
   <data name="BuildFileOfMesh" xml:space="preserve">
     <value>{0}: {1}</value>
-    <comment>surface: other · where: ③ Build, Build stopped: line, one missing file in a list · params: {0}=mesh name; {1}=file path · budget: short</comment>
+    <comment>surface: other · where: ③ Build, Build stopped: line, one missing or changed file in a list · params: {0}=part name; {1}=file path · budget: short</comment>
   </data>
   <data name="BuildFilesMissing" xml:space="preserve">
     <value>these files are missing from the mod folder: {0}</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=files, each after its mesh name, joined · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=files, each after its part name, joined · budget: paragraph</comment>
   </data>
   <data name="BuildFittingLayout" xml:space="preserve">
     <value>Fitting {0} to the game's mesh layout…</value>
-    <comment>surface: status · where: ③ Build status line while a build runs, and the build log · params: {0}=mesh name · budget: sentence</comment>
+    <comment>surface: status · where: ③ Build status line while a build runs, and the build log · params: {0}=part name · budget: sentence</comment>
   </data>
   <data name="BuildFittingShared" xml:space="preserve">
     <value>Fitting {0} to the shared skeleton…</value>
-    <comment>surface: status · where: ③ Build status line while a build runs, and the build log · params: {0}=mesh name · budget: sentence</comment>
+    <comment>surface: status · where: ③ Build status line while a build runs, and the build log · params: {0}=part name · budget: sentence</comment>
   </data>
   <data name="BuildGameFilesNoLongerHoldMesh" xml:space="preserve">
     <value>the game files no longer hold the mesh '{0}'. Rescan, then build again</value>
@@ -190,31 +198,39 @@
   </data>
   <data name="BuildHideAlsoHides" xml:space="preserve">
     <value>Hiding '{0}' also hides '{1}' because their draws cannot be told apart.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=hidden mesh; {1}=the other mesh · budget: sentence</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=hidden part; {1}=the other part · budget: sentence</comment>
   </data>
   <data name="BuildHideAndCapture" xml:space="preserve">
     <value>'{0}' is hidden by a key group and is also captured by a replacement on this outfit. One draw takes one override section, so the build can't emit both. Drop one of the two</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=mesh name · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name · budget: paragraph</comment>
   </data>
   <data name="BuildHideNothingCarries" xml:space="preserve">
     <value>'{0}' is hidden by a key group, and nothing in this build carries that hide: no replacement pools the part, and this install renders no tier of it to put the gate on. Replace the part, or drop the hide</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=mesh name · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name · budget: paragraph</comment>
   </data>
   <data name="BuildHideOnSiblings" xml:space="preserve">
     <value>'{0}' is also drawn by {1}, on screen together with {2}. The hide applies to them too.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=mesh name; {1}=other outfits, joined; {2}=outfit · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=part name; {1}=other outfits, joined; {2}=outfit · budget: paragraph</comment>
   </data>
   <data name="BuildHideSharedDrawn" xml:space="preserve">
     <value>'{0}' is also drawn by {1}. The hide applies while {2} is on screen.</value>
-    <comment>surface: note · where: ③ Build issue list, a build notice · params: {0}=mesh name; {1}=other outfits, joined; {2}=outfit · budget: paragraph</comment>
+    <comment>surface: note · where: ③ Build issue list, a build notice · params: {0}=part name; {1}=other outfits, joined; {2}=outfit · budget: paragraph</comment>
   </data>
   <data name="BuildHideTextureOnlyNoTier" xml:space="preserve">
     <value>'{0}' is hidden by a key group, and its only change is a texture edit. That leaves the part's own draw to gate, and this install renders no tier of it to put the gate on. Replace the part, or drop the hide</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=mesh name · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name · budget: paragraph</comment>
+  </data>
+  <data name="BuildImageNotInstalled" xml:space="preserve">
+    <value>The image '{0}' isn't in the current game install. Rescan, then build again</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line, when an edit's single image is not in the install the build reads · params: {0}=image name · budget: sentence</comment>
   </data>
   <data name="BuildKeepsOriginalMap" xml:space="preserve">
     <value>'{0}' keeps an original map that this mod also edits elsewhere. Submeshes with no edited map keep the original image.</value>
-    <comment>surface: note · where: ③ Build issue list, a build notice · params: {0}=mesh name · budget: paragraph</comment>
+    <comment>surface: note · where: ③ Build issue list, a build notice · params: {0}=part name · budget: paragraph</comment>
+  </data>
+  <data name="BuildLeftOutPart" xml:space="preserve">
+    <value>'{0}' · {1}</value>
+    <comment>surface: label · where: ③ Build, Build stopped: line, one part the build left out, inside the list of BuildUnposedBonesLeftOut_One and BuildUnposedBonesLeftOut_Other · params: {0}=part name; {1}=why it was left out · budget: short</comment>
   </data>
   <data name="BuildMapKindBaseColor" xml:space="preserve">
     <value>base color</value>
@@ -236,9 +252,13 @@
     <value>RMO</value>
     <comment>surface: label · where: ③ Build warnings, the kind of map a sentence is about · budget: short</comment>
   </data>
+  <data name="BuildMapSharesTexture" xml:space="preserve">
+    <value>{0} on '{1}' can't take a picture of its own: {2} uses the same original texture, '{3}'. Leave this picture out</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=map name; {1}=part name; {2}=the other map name; {3}=texture name · budget: paragraph</comment>
+  </data>
   <data name="BuildMaterialLacksMap" xml:space="preserve">
     <value>Material '{0}' on submesh {1} of '{2}' has no {3} map, so the edited one has nothing to replace. It is skipped.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=material name; {1}=submesh number; {2}=mesh name; {3}=kind of map · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=material name; {1}=submesh number; {2}=part name; {3}=kind of map · budget: paragraph</comment>
   </data>
   <data name="BuildMaterialNamed" xml:space="preserve">
     <value>'{0}'</value>
@@ -252,6 +272,10 @@
     <value>key '{0}' switches the whole mod and also cycles {1} states of a key group. The whole-mod key toggles the mod on and off; a key cycling N states needs its own key</value>
     <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=key; {1}=count of states, three or more · budget: paragraph</comment>
   </data>
+  <data name="BuildNeverShows" xml:space="preserve">
+    <value>'{0}' never shows: it is only used in states where key '{1}' turns the whole mod off. Use it in a state where the mod is on, or give the key group its own key</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name; {1}=key · budget: paragraph</comment>
+  </data>
   <data name="BuildNoOwnMesh" xml:space="preserve">
     <value>{0} has no mesh of its own, so the mod cannot tell when it is on screen. Edits on its shared meshes apply wherever those meshes draw.</value>
     <comment>surface: note · where: ③ Build issue list, a build notice · params: {0}=outfit · budget: paragraph</comment>
@@ -264,9 +288,13 @@
     <value>this mod hasn't been saved yet. Save it, then build</value>
     <comment>surface: error · where: ③ Build, Build stopped: line · budget: sentence</comment>
   </data>
+  <data name="BuildNoteOfEdit" xml:space="preserve">
+    <value>{0}: {1}</value>
+    <comment>surface: error · where: ③ Build issue list, a build warning or notice about one of several replacements of one part · params: {0}=edit name; {1}=the warning or notice · budget: paragraph</comment>
+  </data>
   <data name="BuildNothingSentBack" xml:space="preserve">
     <value>the mesh edit on '{0}' has nothing sent back from Blender yet</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=mesh name · budget: sentence</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name · budget: sentence</comment>
   </data>
   <data name="BuildNothingSurvived" xml:space="preserve">
     <value>nothing survived to build: every change in this mod was held back on this install. The warnings above say which, and why</value>
@@ -285,8 +313,8 @@
     <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=part name · budget: paragraph</comment>
   </data>
   <data name="BuildOutfitNotInstalled" xml:space="preserve">
-    <value>'{0} · {1}' isn't in the current game install. Rescan, then build again</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=character; {1}=outfit · budget: sentence</comment>
+    <value>'{0}' isn't in the current game install. Rescan, then build again</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=item as shown · budget: sentence</comment>
   </data>
   <data name="BuildPartNameTwoMeshes" xml:space="preserve">
     <value>two mesh edits use the part name '{0}' for different meshes ('{1}' and '{2}'), so they can't be in one mod. Remove one of the two mesh edits</value>
@@ -297,12 +325,16 @@
     <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name; {1}=the part it is drawn like · budget: paragraph</comment>
   </data>
   <data name="BuildPartNotInInstall" xml:space="preserve">
-    <value>'{0}' isn't part of '{1} · {2}' in the current game install. Rescan, then build again</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name; {1}=character; {2}=outfit · budget: paragraph</comment>
+    <value>'{0}' isn't part of '{1}' in the current game install. Rescan, then build again</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name; {1}=item as shown · budget: paragraph</comment>
   </data>
   <data name="BuildPartNotInOutfit" xml:space="preserve">
-    <value>'{0}' is no longer a part of {1} · {2}. The game may have changed since this edit was made</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name; {1}=character; {2}=outfit · budget: paragraph</comment>
+    <value>'{0}' is no longer a part of {1}. The game may have changed since this edit was made</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name; {1}=item as shown · budget: paragraph</comment>
+  </data>
+  <data name="BuildPictureAlreadyEverywhere" xml:space="preserve">
+    <value>{1} can't change the original texture '{2}' for its own outfit only: {0} already changes it for every outfit. Remove one of the two changes</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=first change, from BuildClaimant; {1}=second change, from BuildClaimant; {2}=texture name · budget: paragraph</comment>
   </data>
   <data name="BuildPictureFileNameShared" xml:space="preserve">
     <value>two pictures in this mod share the file name '{0}'. Rename one, then build again</value>
@@ -310,27 +342,43 @@
   </data>
   <data name="BuildPictureNoMaterial" xml:space="preserve">
     <value>{0} on '{1}' cannot be applied. The installed mesh has no material for this picture. Refresh the part, or leave it out.</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=map name; {1}=mesh name · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=map name; {1}=part name · budget: paragraph</comment>
   </data>
   <data name="BuildPictureNoRegisters" xml:space="preserve">
     <value>{0} on '{1}' cannot be applied. No measured texture-register coverage exists for {2}. Update the app's game data, or leave this picture out.</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=map name; {1}=mesh name; {2}=shader property · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=map name; {1}=part name; {2}=shader property · budget: paragraph</comment>
   </data>
   <data name="BuildPictureSlotGone" xml:space="preserve">
     <value>{0} on '{1}' cannot be applied. The installed material no longer binds {2}. Refresh the part, or leave this picture out.</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=map name; {1}=mesh name; {2}=shader property · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=map name; {1}=part name; {2}=shader property · budget: paragraph</comment>
   </data>
   <data name="BuildPictureUnmatched" xml:space="preserve">
     <value>Couldn't match {0} on '{1}' to a texture slot, so that picture may not show in game.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=map name; {1}=mesh name · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=map name; {1}=part name · budget: paragraph</comment>
   </data>
   <data name="BuildPictureUnsafe" xml:space="preserve">
     <value>{0} on '{1}' cannot be changed safely. No measured texture-register coverage exists for {2}. Update the app's game data, or leave this picture out.</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=map name; {1}=mesh name; {2}=shader property · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=map name; {1}=part name; {2}=shader property · budget: paragraph</comment>
+  </data>
+  <data name="BuildPicturesChanged" xml:space="preserve">
+    <value>these pictures were changed outside Doll Remolding Lab: {0}. Put the original files back, or drop each changed picture on its map in ② Edit</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=files, each after its part name, joined · budget: paragraph</comment>
+  </data>
+  <data name="BuildPicturesCollide" xml:space="preserve">
+    <value>{0} and {1} can't give the original texture '{2}' two different pictures: only one can show. Give both the same picture</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=first change, from BuildClaimant; {1}=second change, from BuildClaimant; {2}=texture name · budget: paragraph</comment>
+  </data>
+  <data name="BuildPicturesCollideOnPart" xml:space="preserve">
+    <value>'{0}' on {1} can't take two different pictures for the original texture '{2}': '{3}' and '{4}'. Give both changes the same picture</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name; {1}=outfit; {2}=texture name; {3}=first picture file; {4}=second picture file · budget: paragraph</comment>
+  </data>
+  <data name="BuildPicturesCollideOnSharedPart" xml:space="preserve">
+    <value>{0} and {1} both draw '{2}', so they can't give its original texture '{3}' two different pictures. Give both changes the same picture</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=first outfit; {1}=second outfit; {2}=part name; {3}=texture name · budget: paragraph</comment>
   </data>
   <data name="BuildPositionUnreadable" xml:space="preserve">
     <value>Couldn't read the position '{0}' was moved to so it opened centred in Blender. The new mesh is built where Blender showed it.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=mesh name · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=part name · budget: paragraph</comment>
   </data>
   <data name="BuildRampCantBeBuilt" xml:space="preserve">
     <value>the toon ramp picked on '{0}' · {1} can't be built: {2}</value>
@@ -366,7 +414,7 @@
   </data>
   <data name="BuildReadingMesh" xml:space="preserve">
     <value>Reading the mesh for {0}…</value>
-    <comment>surface: status · where: ③ Build status line while a build runs, and the build log · params: {0}=mesh name · budget: sentence</comment>
+    <comment>surface: status · where: ③ Build status line while a build runs, and the build log · params: {0}=part name · budget: sentence</comment>
   </data>
   <data name="BuildReasonNoDraw" xml:space="preserve">
     <value>'{0}' doesn't draw that material at any detail level. Remove the change</value>
@@ -380,13 +428,17 @@
     <value>'{0}' and '{1}' can't be told apart in game, so changing one would change the other</value>
     <comment>surface: error · where: ③ Build, Build stopped: line, the reason after can't be built: · params: {0}=part name; {1}=the part it is drawn like · budget: sentence</comment>
   </data>
+  <data name="BuildReplacementOnOtherPart" xml:space="preserve">
+    <value>'{0}' and '{1}' draw the same mesh, so a replacement of '{0}' would show on '{1}' too. Remove the mesh edit on '{0}'</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=outfit and part whose mesh edit is refused; {1}=outfit and part that draws the same mesh · budget: paragraph</comment>
+  </data>
   <data name="BuildReplacementOnSiblings" xml:space="preserve">
     <value>'{0}' is also worn by {1}, on screen together with {2}. The replacement shows on them too.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=mesh name; {1}=other outfits, joined; {2}=outfit · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=part name; {1}=other outfits, joined; {2}=outfit · budget: paragraph</comment>
   </data>
   <data name="BuildReplacementSharesMeshes" xml:space="preserve">
     <value>'{0}' shares meshes with {1}. The replacement applies while {2} is on screen.</value>
-    <comment>surface: note · where: ③ Build issue list, a build notice · params: {0}=mesh name; {1}=other outfits, joined; {2}=outfit · budget: paragraph</comment>
+    <comment>surface: note · where: ③ Build issue list, a build notice · params: {0}=part name; {1}=other outfits, joined; {2}=outfit · budget: paragraph</comment>
   </data>
   <data name="BuildReplacementsShareMesh" xml:space="preserve">
     <value>'{0}' and '{1}' replace one mesh they share, and only one replacement could show. Remove one of the two mesh edits, or switch them with one key</value>
@@ -394,7 +446,7 @@
   </data>
   <data name="BuildRestPoseUnapplied" xml:space="preserve">
     <value>The rest pose recorded for '{0}' can't be applied, so the new mesh is built without it.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=mesh name · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=part name · budget: paragraph</comment>
   </data>
   <data name="BuildShadingCantBeBuilt" xml:space="preserve">
     <value>the shading change on '{0}' · {1} can't be built: {2}</value>
@@ -416,6 +468,70 @@
     <value>Shared meshes and textures haven't been measured for {0}. Its edits apply wherever those meshes and textures draw in game.</value>
     <comment>surface: note · where: ③ Build issue list, a build notice · params: {0}=outfit · budget: paragraph</comment>
   </data>
+  <data name="BuildSkinnedBoneNamed" xml:space="preserve">
+    <value>'{0}'</value>
+    <comment>surface: label · where: ③ Build, Build stopped: line, a named bone inside the bone list of BuildSkinnedRestateUnsolvable · params: {0}=bone name · budget: short</comment>
+  </data>
+  <data name="BuildSkinnedFold_One" xml:space="preserve">
+    <value>At {0}, '{1}' doesn't have the bone '{2}', so {3} vertex of the new mesh follows '{4}' there.</value>
+    <comment>surface: error · where: ③ Build issue list, a build warning, one vertex moved to a parent bone · params: {0}=level of detail; {1}=part name; {2}=bone the new mesh is weighted to; {3}=count of vertices, 1; {4}=the parent bone it follows instead · budget: paragraph</comment>
+  </data>
+  <data name="BuildSkinnedFold_Other" xml:space="preserve">
+    <value>At {0}, '{1}' doesn't have the bone '{2}', so {3} vertices of the new mesh follow '{4}' there.</value>
+    <comment>surface: error · where: ③ Build issue list, a build warning, several vertices moved to a parent bone · params: {0}=level of detail; {1}=part name; {2}=bone the new mesh is weighted to; {3}=count of vertices; {4}=the parent bone they follow instead · budget: paragraph</comment>
+  </data>
+  <data name="BuildSkinnedNoAncestor" xml:space="preserve">
+    <value>the new mesh on '{0}' is weighted to the bone '{1}'. At {2} the part has neither that bone nor any of its parents. Weight those vertices to another bone in Blender, then send the mesh back</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line, a detail level with no bone to move a weight to · params: {0}=part name; {1}=bone name; {2}=level of detail · budget: paragraph</comment>
+  </data>
+  <data name="BuildSkinnedOffTable" xml:space="preserve">
+    <value>the new mesh on '{0}' is weighted to bones the part doesn't have: {1}. Weight those vertices to the part's own bones in Blender, then send the mesh back</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name; {1}=the bones, each with its vertex count, as a list · budget: paragraph</comment>
+  </data>
+  <data name="BuildSkinnedOffTableBone_One" xml:space="preserve">
+    <value>'{0}' ({1} vertex)</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line, one entry of the bone list inside BuildSkinnedOffTable, one vertex · params: {0}=bone name; {1}=count of vertices, 1 · budget: short</comment>
+  </data>
+  <data name="BuildSkinnedOffTableBone_Other" xml:space="preserve">
+    <value>'{0}' ({1} vertices)</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line, one entry of the bone list inside BuildSkinnedOffTable, several vertices · params: {0}=bone name; {1}=count of vertices · budget: short</comment>
+  </data>
+  <data name="BuildSkinnedReduced_One" xml:space="preserve">
+    <value>At {0}, '{1}' uses {2} per vertex, so {3} vertex of the new mesh keeps only its strongest weights there.</value>
+    <comment>surface: error · where: ③ Build issue list, a build warning, one vertex over a detail level's weight limit · params: {0}=level of detail; {1}=part name; {2}=weights per vertex, from BuildSkinnedWeights_One or BuildSkinnedWeights_Other; {3}=count of vertices, 1 · budget: paragraph</comment>
+  </data>
+  <data name="BuildSkinnedReduced_Other" xml:space="preserve">
+    <value>At {0}, '{1}' uses {2} per vertex, so {3} vertices of the new mesh keep only their strongest weights there.</value>
+    <comment>surface: error · where: ③ Build issue list, a build warning, several vertices over a detail level's weight limit · params: {0}=level of detail; {1}=part name; {2}=weights per vertex, from BuildSkinnedWeights_One or BuildSkinnedWeights_Other; {3}=count of vertices · budget: paragraph</comment>
+  </data>
+  <data name="BuildSkinnedRestateUnsolvable" xml:space="preserve">
+    <value>the new mesh on '{0}' can't be drawn at {1}: the part places the bones {2} so differently there that vertices weighted to all of them can't be moved to match. Weight those vertices to fewer of these bones in Blender, then send the mesh back</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line, a detail level whose bones the new mesh can't be moved to match · params: {0}=part name; {1}=level of detail; {2}=the bones, each from BuildSkinnedBoneNamed, joined as a list · budget: paragraph</comment>
+  </data>
+  <data name="BuildSkinnedRestatedBlended_One" xml:space="preserve">
+    <value> {0} of them is weighted to bones that moved by different amounts and may sit slightly off while the character moves.</value>
+    <comment>surface: error · where: ③ Build issue list, the second sentence of BuildSkinnedRestated_One or BuildSkinnedRestated_Other, starting with the space that separates it from the first · params: {0}=count of those vertices, 1 · budget: sentence</comment>
+  </data>
+  <data name="BuildSkinnedRestatedBlended_Other" xml:space="preserve">
+    <value> {0} of them are weighted to bones that moved by different amounts and may sit slightly off while the character moves.</value>
+    <comment>surface: error · where: ③ Build issue list, the second sentence of BuildSkinnedRestated_One or BuildSkinnedRestated_Other, starting with the space that separates it from the first · params: {0}=count of those vertices · budget: sentence</comment>
+  </data>
+  <data name="BuildSkinnedRestated_One" xml:space="preserve">
+    <value>At {0}, '{1}' places some bones differently from the closest detail level, so {2} vertex of the new mesh was moved there to match.{3}</value>
+    <comment>surface: error · where: ③ Build issue list, a build warning, one vertex moved to match a detail level · params: {0}=level of detail; {1}=part name; {2}=count of vertices moved, 1; {3}=empty, or the sentence BuildSkinnedRestatedBlended_One or BuildSkinnedRestatedBlended_Other · budget: paragraph</comment>
+  </data>
+  <data name="BuildSkinnedRestated_Other" xml:space="preserve">
+    <value>At {0}, '{1}' places some bones differently from the closest detail level, so {2} vertices of the new mesh were moved there to match.{3}</value>
+    <comment>surface: error · where: ③ Build issue list, a build warning, several vertices moved to match a detail level · params: {0}=level of detail; {1}=part name; {2}=count of vertices moved; {3}=empty, or the sentence BuildSkinnedRestatedBlended_One or BuildSkinnedRestatedBlended_Other · budget: paragraph</comment>
+  </data>
+  <data name="BuildSkinnedWeights_One" xml:space="preserve">
+    <value>{0} bone weight</value>
+    <comment>surface: error · where: ③ Build issue list, the weights per vertex inside BuildSkinnedReduced_One and BuildSkinnedReduced_Other, one weight · params: {0}=count of weights, 1 · budget: short</comment>
+  </data>
+  <data name="BuildSkinnedWeights_Other" xml:space="preserve">
+    <value>{0} bone weights</value>
+    <comment>surface: error · where: ③ Build issue list, the weights per vertex inside BuildSkinnedReduced_One and BuildSkinnedReduced_Other, several weights · params: {0}=count of weights · budget: short</comment>
+  </data>
   <data name="BuildSlotDataNoRamp" xml:space="preserve">
     <value>the toon ramp on '{0}' can't be built: this app's texture slot data names no toon ramp slot. Reinstall the app to restore it</value>
     <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name · budget: paragraph</comment>
@@ -425,8 +541,8 @@
     <comment>surface: error · where: ③ Build issue list, a build warning · budget: paragraph</comment>
   </data>
   <data name="BuildSpringBonesUnreplaceable" xml:space="preserve">
-    <value>'{0}' can't be replaced: it moves on the game's own spring bones. Remove this mesh edit</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=mesh name · budget: sentence</comment>
+    <value>'{0}' can only be replaced with GPU skinning: it moves on the game's spring bones</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line, after Build in compatibility mode · params: {0}=part name · budget: sentence</comment>
   </data>
   <data name="BuildStockMaterialUnused" xml:space="preserve">
     <value>'{0}' doesn't use {1} at {2}. The change to {1} doesn't show there.</value>
@@ -442,15 +558,15 @@
   </data>
   <data name="BuildTextureEditBadSubmesh" xml:space="preserve">
     <value>the texture edit on '{0}' names submesh {1}, which does not exist</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=mesh name; {1}=submesh number · budget: sentence</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name; {1}=submesh number · budget: sentence</comment>
   </data>
   <data name="BuildTextureEditNoMaterial" xml:space="preserve">
     <value>the texture edit on '{0}' has no material to work on, so there is no original texture to replace</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=mesh name · budget: sentence</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name · budget: sentence</comment>
   </data>
   <data name="BuildTextureEditNoPictures" xml:space="preserve">
     <value>the texture edit on '{0}' has no pictures yet</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=mesh name · budget: sentence</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name · budget: sentence</comment>
   </data>
   <data name="BuildTextureOnSiblings" xml:space="preserve">
     <value>'{0}' is on a mesh also drawn by {1}, on screen together with {2}. This edit shows on them too.</value>
@@ -458,15 +574,15 @@
   </data>
   <data name="BuildTextureSetSubmeshOutOfRange" xml:space="preserve">
     <value>a texture set on '{0}' names submesh {1}, but the new mesh has {2}</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=mesh name; {1}=submesh number; {2}=count of submeshes · budget: sentence</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name; {1}=submesh number; {2}=count of submeshes · budget: sentence</comment>
   </data>
   <data name="BuildTextureSharedMesh" xml:space="preserve">
     <value>'{0}' is on a mesh shared with {1}. While {2} is on screen, theirs shows this edit too.</value>
     <comment>surface: note · where: ③ Build issue list, a build notice · params: {0}=texture name; {1}=other outfits, joined; {2}=outfit · budget: paragraph</comment>
   </data>
   <data name="BuildTierKeepsOriginal" xml:space="preserve">
-    <value>'{0}' can't be told apart from '{1}' in game, so it keeps its original mesh.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=mesh name; {1}=the mesh it is drawn like · budget: sentence</comment>
+    <value>'{1}' shows its original mesh at {0}: it can't be told apart from '{2}' in game there.</value>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=level of detail; {1}=part name; {2}=the part it is drawn like · budget: sentence</comment>
   </data>
   <data name="BuildTierNoPlace" xml:space="preserve">
     <value>At {0}, '{1}' has no place to draw the part of the new mesh that uses {2}, so that part of it is not drawn there.</value>
@@ -477,8 +593,8 @@
     <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=level of detail; {1}=part name · budget: paragraph</comment>
   </data>
   <data name="BuildTierUnprepared" xml:space="preserve">
-    <value>Couldn't prepare '{0}': {1}. It keeps its original mesh.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=mesh name; {1}=the reason · budget: sentence</comment>
+    <value>'{1}' shows its original mesh at {0}: {2}.</value>
+    <comment>surface: error · where: ③ Build issue list, a build warning · params: {0}=level of detail; {1}=part name; {2}=the reason · budget: sentence</comment>
   </data>
   <data name="BuildTwinBaseColorRepainted" xml:space="preserve">
     <value>'{0}' and '{1}' can only be told apart by '{0}'s base color, which this mod repaints. Once repainted, neither can be recognized, so this mod can't be built</value>
@@ -488,13 +604,21 @@
     <value>'{0}' uses the same base color that tells '{1}' apart, and this mod repaints it. The repaint would change '{0}' too, so this mod can't be built</value>
     <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=other part; {1}=part name · budget: paragraph</comment>
   </data>
+  <data name="BuildTwinsBothChanged" xml:space="preserve">
+    <value>'{0}' and '{1}' can't be told apart in game, so only one of them can be changed. Remove the edits on one of them</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name; {1}=the part it is drawn like · budget: paragraph</comment>
+  </data>
+  <data name="BuildTwinsCantBeChanged" xml:space="preserve">
+    <value>'{0}' and '{1}' can't be told apart in game, so changing one would change the other. Remove the change on '{0}'</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=changed part; {1}=the part it is drawn like · budget: paragraph</comment>
+  </data>
   <data name="BuildTwoPicturesOneTexture" xml:space="preserve">
     <value>{0} and {1} on '{2}' change the same original texture '{3}' and cannot take two different pictures through this route. Give both slots the same picture, or leave one unchanged.</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=first map name; {1}=second map name; {2}=mesh name; {3}=texture name · budget: paragraph</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=first map name; {1}=second map name; {2}=part name; {3}=texture name · budget: paragraph</comment>
   </data>
   <data name="BuildTwoTextureSets" xml:space="preserve">
     <value>the mesh edit on '{0}' has two texture sets for submesh {1}</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=mesh name; {1}=submesh number · budget: sentence</comment>
+    <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=part name; {1}=submesh number · budget: sentence</comment>
   </data>
   <data name="BuildUnplacedBonesSkeletons" xml:space="preserve">
     <value>'{0}' can't be built: the new mesh is weighted to bones only '{1}' uses. Different skeletons move '{1}' and '{0}', and the game files don't say how the two relate. Remove those weights in Blender</value>
@@ -507,6 +631,30 @@
   <data name="BuildUnplacedBonesTarget" xml:space="preserve">
     <value>'{0}' can't be built: the new mesh is weighted to bones only other parts use. The game files don't say where '{0}' sits in its skeleton, so those bones can't be placed. In Blender, weight the new mesh to bones '{0}' uses, or remove those weights</value>
     <comment>surface: error · where: ③ Build, Build stopped: line · params: {0}=replaced part · budget: paragraph</comment>
+  </data>
+  <data name="BuildUnposedBonesLeftOut_One" xml:space="preserve">
+    <value>'{0}' can't be built without GPU skinning: the new mesh is weighted to {1} bone that no part in the build moves. These parts were left out and may move it: {2}</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line, after Build in compatibility mode, one bone, when some parts were left out · params: {0}=part name; {1}=count of bones, 1; {2}=the parts left out, each from BuildLeftOutPart, as a list · budget: paragraph</comment>
+  </data>
+  <data name="BuildUnposedBonesLeftOut_Other" xml:space="preserve">
+    <value>'{0}' can't be built without GPU skinning: the new mesh is weighted to {1} bones that no part in the build moves. These parts were left out and may move them: {2}</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line, after Build in compatibility mode, several bones, when some parts were left out · params: {0}=part name; {1}=count of bones; {2}=the parts left out, each from BuildLeftOutPart, as a list · budget: paragraph</comment>
+  </data>
+  <data name="BuildUnposedBones_One" xml:space="preserve">
+    <value>'{0}' can only be replaced with GPU skinning: the new mesh is weighted to {1} bone that no part of this outfit moves</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line, after Build in compatibility mode, one bone · params: {0}=part name; {1}=count of bones, 1 · budget: paragraph</comment>
+  </data>
+  <data name="BuildUnposedBones_Other" xml:space="preserve">
+    <value>'{0}' can only be replaced with GPU skinning: the new mesh is weighted to {1} bones that no part of this outfit moves</value>
+    <comment>surface: error · where: ③ Build, Build stopped: line, after Build in compatibility mode, several bones · params: {0}=part name; {1}=count of bones · budget: paragraph</comment>
+  </data>
+  <data name="CompatibilityReasonExpressions" xml:space="preserve">
+    <value>the original mesh uses expressions</value>
+    <comment>surface: other · where: ③ Build, the Build in compatibility mode tooltip, and ② Edit, a replacement's warning, the reason after the colon, for a part with expressions · budget: sentence</comment>
+  </data>
+  <data name="CompatibilityReasonSpringBones" xml:space="preserve">
+    <value>the original mesh moves on the game's spring bones</value>
+    <comment>surface: other · where: ③ Build, the Build in compatibility mode tooltip, and ② Edit, a replacement's warning, the reason after the colon, for a part on spring bones · budget: sentence</comment>
   </data>
   <data name="CouldntAction" xml:space="preserve">
     <value>Couldn't {0}.</value>
@@ -724,6 +872,10 @@
     <value>uv    {0}: guide → textures/{1} ({2}×{3}, {4} submesh)</value>
     <comment>surface: status · where: ② Edit status line while a part opens in Blender, one line per UV guide drawn · params: {0}=part name; {1}=guide file name; {2}=width in pixels; {3}=height in pixels; {4}=count of submeshes · budget: sentence</comment>
   </data>
+  <data name="GameFilesHeld" xml:space="preserve">
+    <value>The game has its files open. Close the game and try again.</value>
+    <comment>surface: error · where: ② Edit status line, part row, map cards and shading picker, when a game file is on disk but the running game holds it · budget: sentence</comment>
+  </data>
   <data name="GameFilesUnavailable" xml:space="preserve">
     <value>Game files unavailable. Use Tools · Locate game…, then Tools · Rescan game files.</value>
     <comment>surface: error · where: ② Edit pane and ③ Build gate, when the game's files are not loaded; ProjectOlderFormatNoInstall repeats it, so a change here goes there too · budget: sentence</comment>
@@ -784,6 +936,18 @@
     <value>This isn't a standard GF2 install layout.</value>
     <comment>surface: error · where: Settings game row tooltip and the Not a GF2 install notice, when the chosen folder's layout is not the game's · budget: sentence</comment>
   </data>
+  <data name="GameModelAmbiguous" xml:space="preserve">
+    <value>The current game files hold more than one model named '{0}', so it can't be found again.</value>
+    <comment>surface: error · where: ② Edit page, a game model's row and its parts, when the updated game has several models of its name · params: {0}=game model name · budget: sentence</comment>
+  </data>
+  <data name="GameModelNeedsSearch" xml:space="preserve">
+    <value>The game was updated. Search the game on the Game Search tab to find '{0}' again.</value>
+    <comment>surface: error · where: ② Edit page, a game model's row and its parts, after a game update when the game has not been searched since · params: {0}=game model name · budget: sentence</comment>
+  </data>
+  <data name="GameModelNotFound" xml:space="preserve">
+    <value>'{0}' isn't in the current game files.</value>
+    <comment>surface: error · where: ② Edit page, a game model's row and its parts, when the updated game no longer has it · params: {0}=game model name · budget: sentence</comment>
+  </data>
   <data name="ImportBuiltBeforeRepairData" xml:space="preserve">
     <value>'{0}' is not editable. It was built by version {1}, and only its author can rebuild it.</value>
     <comment>surface: error · where: the Couldn't import the mod notice, when the mod was built by a version that recorded no repair data · params: {0}=mod name; {1}=app version that built it · budget: sentence</comment>
@@ -840,6 +1004,18 @@
     <value>'{0}' holds {1} bytes and the record needs {2}</value>
     <comment>surface: error · where: the Couldn't import the mod notice, the reason after Couldn't import …: · params: {0}=file name in the mod; {1}=bytes the file holds; {2}=bytes the record needs · budget: sentence</comment>
   </data>
+  <data name="ImportReasonGameModelAmbiguous" xml:space="preserve">
+    <value>the current game files hold more than one model named '{0}', a game model this mod changes</value>
+    <comment>surface: error · where: the Couldn't import the mod notice, the reason after Couldn't import …:, when the updated game has several models of a game model's name · params: {0}=game model name · budget: sentence</comment>
+  </data>
+  <data name="ImportReasonGameModelNeedsSearch" xml:space="preserve">
+    <value>the game was updated, so search the game on the Game Search tab to find '{0}', a game model this mod changes</value>
+    <comment>surface: error · where: the Couldn't import the mod notice, the reason after Couldn't import …:, when a game model the mod changes is of an earlier game version and the game has not been searched since · params: {0}=game model name · budget: sentence</comment>
+  </data>
+  <data name="ImportReasonGameModelNotFound" xml:space="preserve">
+    <value>the current game files don't contain '{0}', a game model this mod changes</value>
+    <comment>surface: error · where: the Couldn't import the mod notice, the reason after Couldn't import …:, when the updated game no longer has a game model the mod changes · params: {0}=game model name · budget: sentence</comment>
+  </data>
   <data name="ImportReasonOldSchema" xml:space="preserve">
     <value>it states schema {0}</value>
     <comment>surface: error · where: the Couldn't import the mod notice, the reason after Couldn't read …:, when the repair data is an older schema · params: {0}=schema number · budget: sentence</comment>
@@ -871,6 +1047,14 @@
   <data name="ImportReasonRampStatesUnsaid" xml:space="preserve">
     <value>the toon ramp on '{0}' · '{1}' is used in several states, and neither the record nor the mod's mod.ini says which</value>
     <comment>surface: error · where: the Couldn't import the mod notice, the reason after Couldn't import …: · params: {0}=part name; {1}=material name · budget: sentence</comment>
+  </data>
+  <data name="ImportReasonSingleImageNeedsSearch" xml:space="preserve">
+    <value>the game was updated, so search the game on the Game Search tab to find '{0}', an image this mod changes</value>
+    <comment>surface: error · where: the Couldn't import the mod notice, the reason after Couldn't import …:, when an image the mod changes is of an earlier game version and the game has not been searched since · params: {0}=image name · budget: sentence</comment>
+  </data>
+  <data name="ImportReasonSingleImageNotFound" xml:space="preserve">
+    <value>the current game files don't contain '{0}', an image this mod changes</value>
+    <comment>surface: error · where: the Couldn't import the mod notice, the reason after Couldn't import …:, when the updated game no longer has an image the mod changes · params: {0}=image name · budget: sentence</comment>
   </data>
   <data name="ImportReasonTextureFormat" xml:space="preserve">
     <value>'{0}' is tagged with a texture format this app cannot read</value>
@@ -1020,6 +1204,10 @@
     <value>Glitter map</value>
     <comment>surface: label · where: ② Edit map cards and sentences naming a map · budget: short</comment>
   </data>
+  <data name="MapImage" xml:space="preserve">
+    <value>Image</value>
+    <comment>surface: label · where: ② Edit page, the map card of a single image's one part, its role line · budget: short</comment>
+  </data>
   <data name="MapMask" xml:space="preserve">
     <value>Mask</value>
     <comment>surface: label · where: ② Edit map cards and sentences naming a map · budget: short</comment>
@@ -1069,12 +1257,8 @@
     <comment>surface: tooltip · where: ② Edit, hover reason on the disabled Blender opens and the status line after a refused open, for a mesh drawn from collapsed points · budget: sentence</comment>
   </data>
   <data name="MeshEditExpressions" xml:space="preserve">
-    <value>This mesh uses expressions and cannot be edited in Blender.</value>
-    <comment>surface: tooltip · where: ② Edit, hover reason on the disabled Blender opens and the status line after a refused open, for a mesh with expressions · budget: sentence</comment>
-  </data>
-  <data name="MeshEditSpringBones" xml:space="preserve">
-    <value>This mesh moves on the game's spring bones and cannot be edited in Blender.</value>
-    <comment>surface: tooltip · where: ② Edit, hover reason on the disabled Blender opens and the status line after a refused open, for a mesh on spring bones · budget: sentence</comment>
+    <value>This mesh uses expressions and has no skin weights, so it cannot be edited in Blender.</value>
+    <comment>surface: tooltip · where: ② Edit, hover reason on the disabled Blender opens and the status line after a refused open, for a mesh with expressions and no skin weights · budget: sentence</comment>
   </data>
   <data name="MeshEditUnreadableSkin" xml:space="preserve">
     <value>This mesh's skin is in a shape that cannot be edited in Blender.</value>
@@ -1327,22 +1511,6 @@
   <data name="ModFolderFileMissing" xml:space="preserve">
     <value>'{0}' is missing from the mod folder</value>
     <comment>surface: error · where: the reason a picture an edit names cannot be read because its file is gone from the mod folder · params: {0}=file name · budget: sentence</comment>
-  </data>
-  <data name="OffSkeletonEditVertexBone" xml:space="preserve">
-    <value>the mesh edit on '{0}' has {1} vertex weighted to {2} bone this item doesn't have. Open the edit in Blender, run Check Mesh, and send it again</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line, one vertex weighted to one bone the item lacks · params: {0}=mesh name; {1}=count of vertices, 1; {2}=count of bones, 1 · budget: paragraph</comment>
-  </data>
-  <data name="OffSkeletonEditVertexBones" xml:space="preserve">
-    <value>the mesh edit on '{0}' has {1} vertex weighted to {2} bones this item doesn't have. Open the edit in Blender, run Check Mesh, and send it again</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line, one vertex weighted to several bones the item lacks · params: {0}=mesh name; {1}=count of vertices, 1; {2}=count of bones · budget: paragraph</comment>
-  </data>
-  <data name="OffSkeletonEditVerticesBone" xml:space="preserve">
-    <value>the mesh edit on '{0}' has {1} vertices weighted to {2} bone this item doesn't have. Open the edit in Blender, run Check Mesh, and send it again</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line, several vertices weighted to one bone the item lacks · params: {0}=mesh name; {1}=count of vertices; {2}=count of bones, 1 · budget: paragraph</comment>
-  </data>
-  <data name="OffSkeletonEditVerticesBones" xml:space="preserve">
-    <value>the mesh edit on '{0}' has {1} vertices weighted to {2} bones this item doesn't have. Open the edit in Blender, run Check Mesh, and send it again</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line, several vertices weighted to several bones the item lacks · params: {0}=mesh name; {1}=count of vertices; {2}=count of bones · budget: paragraph</comment>
   </data>
   <data name="OffSkeletonNewMeshVertexBone" xml:space="preserve">
     <value>the new mesh has {0} vertex weighted to {1} bone this item doesn't have. Open the edit in Blender, run Check Mesh, and send it again</value>
@@ -1720,9 +1888,13 @@
     <value>{0} switches nothing.</value>
     <comment>surface: error · where: ③ Build issue list, a warning about a key group whose states are all the same · params: {0}=key group, by its key or name · budget: sentence</comment>
   </data>
+  <!-- The one sentence every planning self-check shares. Each of them fails only on a defect in the app, never
+       on anything the modder made, so there is no fix to name: the line says whose problem it is and to report
+       it. Which check failed goes to the app log. Left open: the page closes it.
+  -->
   <data name="PlanInternalGuard" xml:space="preserve">
-    <value>Doll Remolding Lab couldn't work out how to build this</value>
-    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, or a whole line, when the planning itself went wrong · budget: sentence</comment>
+    <value>Doll Remolding Lab couldn't work out how to build this because one of its own checks failed. This is a bug in the app, not a problem with the mod. Report it to the developer</value>
+    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, or a whole line, when one of the planner's own checks failed · budget: paragraph</comment>
   </data>
   <data name="PlanKeylessGroupKeyed" xml:space="preserve">
     <value>Key group {0} has no key. This blocks the build. Give it a key, or delete the group.</value>
@@ -1761,12 +1933,24 @@
     <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, for a disabled material effect the build cannot do · budget: sentence</comment>
   </data>
   <data name="PlanReasonExpressions" xml:space="preserve">
-    <value>the original mesh uses expressions, so its shape cannot be replaced</value>
-    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, for a mesh edit on a mesh with expressions · budget: sentence</comment>
+    <value>the original mesh uses expressions and has no skin weights, so its shape cannot be replaced</value>
+    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, for a mesh edit on a mesh with expressions and no skin weights · budget: sentence</comment>
   </data>
   <data name="PlanReasonFamilyUnsupported" xml:space="preserve">
     <value>material family resolution does not support '{0}'</value>
     <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, for a copied value the material-family rule does not cover · params: {0}=shading value identifier · budget: sentence</comment>
+  </data>
+  <data name="PlanReasonGameModelAmbiguous" xml:space="preserve">
+    <value>the current game files hold more than one model of this name</value>
+    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, when the updated game has several models of the game model's name · budget: sentence</comment>
+  </data>
+  <data name="PlanReasonGameModelNeedsSearch" xml:space="preserve">
+    <value>the game was updated, so search the game on the Game Search tab to find this game model again</value>
+    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, when a game model is not found again yet after a game update · budget: sentence</comment>
+  </data>
+  <data name="PlanReasonGameModelNotFound" xml:space="preserve">
+    <value>this game model is not in the current game files</value>
+    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, when the updated game no longer has the game model · budget: sentence</comment>
   </data>
   <data name="PlanReasonManyMaps" xml:space="preserve">
     <value>the original material has {0} textures for its {1}, so the build cannot choose one</value>
@@ -1840,6 +2024,10 @@
     <value>the slot this value is copied from keeps the original, so there is nothing to copy</value>
     <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, for a copied value whose source is unchanged · budget: sentence</comment>
   </data>
+  <data name="PlanReasonOffTable" xml:space="preserve">
+    <value>the new mesh is weighted to bones this part doesn't have: {0}. Weight those vertices to the part's own bones in Blender, then send the mesh back</value>
+    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, for a mesh edit whose new mesh is weighted to bones outside its part's own · params: {0}=the bones, each with its vertex count, as a list · budget: paragraph</comment>
+  </data>
   <data name="PlanReasonPartGone" xml:space="preserve">
     <value>this part is not in the current game files</value>
     <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, when the part is no longer in the game · budget: sentence</comment>
@@ -1856,6 +2044,14 @@
     <value>this part draws several of its materials over the same faces, so a change to one of them would change the others too. Replace the part's mesh to change this material on its own, or remove the change</value>
     <comment>surface: error · where: ③ Build issue list after Cannot build … on …:, and the Build stopped: line, for a material that shares its draw with another · budget: paragraph</comment>
   </data>
+  <data name="PlanReasonSingleImageNeedsSearch" xml:space="preserve">
+    <value>the game was updated, so search the game on the Game Search tab to find this image again</value>
+    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, when a single image is not found again yet after a game update · budget: sentence</comment>
+  </data>
+  <data name="PlanReasonSingleImageNotFound" xml:space="preserve">
+    <value>this image is not in the current game files</value>
+    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, when the updated game no longer has a single image of its name, size and format · budget: sentence</comment>
+  </data>
   <data name="PlanReasonSourceNoMaterial" xml:space="preserve">
     <value>the source slot has no exact current-install material</value>
     <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, for a copied value whose source material is not one exact object · budget: sentence</comment>
@@ -1867,10 +2063,6 @@
   <data name="PlanReasonSourceUnreadable" xml:space="preserve">
     <value>the exact source material could not be read from the current install</value>
     <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, for a copied value whose source material does not read · budget: sentence</comment>
-  </data>
-  <data name="PlanReasonSpringBones" xml:space="preserve">
-    <value>the original mesh moves on the game's own spring bones, so its shape cannot be replaced</value>
-    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, for a mesh edit on a mesh on spring bones · budget: sentence</comment>
   </data>
   <data name="PlanReasonTierMaterialsFixed" xml:space="preserve">
     <value>materials on the {0} level of detail cannot be changed</value>
@@ -1896,6 +2088,10 @@
     <value>{0} replaces the part's mesh, so its changes to the original textures will not take effect. A replacement uses this edit's own maps instead.</value>
     <comment>surface: error · where: ③ Build issue list, a warning about an edit that replaces a mesh and also changes its textures · params: {0}=edit name · budget: paragraph</comment>
   </data>
+  <data name="PlanReplaceLosesExpressions" xml:space="preserve">
+    <value>The new mesh on '{0}' doesn't change expression in game.</value>
+    <comment>surface: error · where: ③ Build issue list, a warning on an edit that replaces the mesh of a part with expressions · params: {0}=part name · budget: sentence</comment>
+  </data>
   <data name="PlanShadingValueNoFaces" xml:space="preserve">
     <value>{0}'s shading value for material {1} will not take effect: no faces in its replacement mesh use material {1}. Assign faces to that material, or remove the value.</value>
     <comment>surface: error · where: ③ Build issue list, a warning about a shading value on a replaced mesh · params: {0}=edit name; {1}=material number · budget: paragraph</comment>
@@ -1907,10 +2103,6 @@
   <data name="PoolNoKnownBone" xml:space="preserve">
     <value>the new mesh's weights name no bone this item has</value>
     <comment>surface: error · where: ③ Build, Build stopped: line · budget: sentence</comment>
-  </data>
-  <data name="PoolOnlyOtherOptions" xml:space="preserve">
-    <value>the new mesh uses only bones that belong to this item's other wardrobe or scene options, so no part of it can carry the replacement. Re-weight the mesh onto the bones this item's own parts move as well</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line · budget: paragraph</comment>
   </data>
   <data name="ProjectDamaged" xml:space="preserve">
     <value>This mod's project file is damaged and cannot be read.</value>
@@ -2268,6 +2460,14 @@
     <value>Specular from UV2 on/off</value>
     <comment>surface: label · where: ② Edit Advanced shading window and map cards, and ③ Build sentences naming a shading value (_UseSpecularUV2) · budget: short</comment>
   </data>
+  <data name="SingleImageNeedsSearch" xml:space="preserve">
+    <value>The game was updated. Search the game on the Game Search tab to find '{0}' again.</value>
+    <comment>surface: error · where: ② Edit page, a single image's row and its part, after a game update when the game has not been searched since · params: {0}=image name · budget: sentence</comment>
+  </data>
+  <data name="SingleImageNotFound" xml:space="preserve">
+    <value>'{0}' isn't in the current game files.</value>
+    <comment>surface: error · where: ② Edit page, a single image's row and its part, when the updated game no longer has an image of its name, size and format · params: {0}=image name · budget: sentence</comment>
+  </data>
   <data name="SkinReasonBlendShapes" xml:space="preserve">
     <value>it has {0} blend shapes, which the swap can't reproduce</value>
     <comment>surface: error · where: ③ Build, Build stopped: line, the reason inside BuildCantBeReplaced · params: {0}=number of blend shapes · budget: sentence</comment>
@@ -2383,5 +2583,61 @@
   <data name="WeaponTypeNumbered" xml:space="preserve">
     <value>Type {0}</value>
     <comment>surface: label · where: ① Pick tree, a weapon type the app has no name for, inside a weapon-skins group name · params: {0}=the game's type number · budget: short</comment>
+  </data>
+  <data name="SceneAmbiguous" xml:space="preserve">
+    <value>The current game files hold more than one scene named '{0}', so it can't be found again.</value>
+    <comment>surface: error · where: ② Edit page, a scene's row and its parts, when the updated game has several scenes of its name · params: {0}=scene name · budget: sentence</comment>
+  </data>
+  <data name="MeshAmbiguous" xml:space="preserve">
+    <value>The current game files hold more than one mesh named '{0}' with its vertex count, so it can't be found again.</value>
+    <comment>surface: error · where: ② Edit page, a single mesh's row and its part, when the updated game has several meshes of its name and vertex count · params: {0}=mesh name · budget: sentence</comment>
+  </data>
+  <data name="PlanReasonSceneNotFound" xml:space="preserve">
+    <value>this scene is not in the current game files</value>
+    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, when the updated game no longer has the scene · budget: sentence</comment>
+  </data>
+  <data name="PlanReasonSceneNeedsSearch" xml:space="preserve">
+    <value>the game was updated, so search the game on the Game Search tab to find this scene again</value>
+    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, when a scene is not found again yet after a game update · budget: sentence</comment>
+  </data>
+  <data name="PlanReasonSceneAmbiguous" xml:space="preserve">
+    <value>the current game files hold more than one scene of this name</value>
+    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, when the updated game has several scenes of the scene's name · budget: sentence</comment>
+  </data>
+  <data name="PlanReasonMeshNotFound" xml:space="preserve">
+    <value>this mesh is not in the current game files</value>
+    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, when the updated game no longer has a mesh of the single mesh's name and vertex count · budget: sentence</comment>
+  </data>
+  <data name="PlanReasonMeshNeedsSearch" xml:space="preserve">
+    <value>the game was updated, so search the game on the Game Search tab to find this mesh again</value>
+    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, when a single mesh is not found again yet after a game update · budget: sentence</comment>
+  </data>
+  <data name="PlanReasonMeshAmbiguous" xml:space="preserve">
+    <value>the current game files hold more than one mesh of this name and vertex count</value>
+    <comment>surface: error · where: ③ Build issue list, the reason after Cannot build … on …:, when the updated game has several meshes of the single mesh's name and vertex count · budget: sentence</comment>
+  </data>
+  <data name="ImportReasonSceneNotFound" xml:space="preserve">
+    <value>the current game files don't contain '{0}', a scene this mod changes</value>
+    <comment>surface: error · where: the Couldn't import the mod notice, the reason after Couldn't import …:, when the updated game no longer has a scene the mod changes · params: {0}=scene name · budget: sentence</comment>
+  </data>
+  <data name="ImportReasonSceneNeedsSearch" xml:space="preserve">
+    <value>the game was updated, so search the game on the Game Search tab to find '{0}', a scene this mod changes</value>
+    <comment>surface: error · where: the Couldn't import the mod notice, the reason after Couldn't import …:, when a scene the mod changes is of an earlier game version and the game has not been searched since · params: {0}=scene name · budget: sentence</comment>
+  </data>
+  <data name="ImportReasonSceneAmbiguous" xml:space="preserve">
+    <value>the current game files hold more than one scene named '{0}', a scene this mod changes</value>
+    <comment>surface: error · where: the Couldn't import the mod notice, the reason after Couldn't import …:, when the updated game has several scenes of a scene's name · params: {0}=scene name · budget: sentence</comment>
+  </data>
+  <data name="ImportReasonMeshNotFound" xml:space="preserve">
+    <value>the current game files don't contain '{0}', a mesh this mod changes</value>
+    <comment>surface: error · where: the Couldn't import the mod notice, the reason after Couldn't import …:, when the updated game no longer has a single mesh the mod changes · params: {0}=mesh name · budget: sentence</comment>
+  </data>
+  <data name="ImportReasonMeshNeedsSearch" xml:space="preserve">
+    <value>the game was updated, so search the game on the Game Search tab to find '{0}', a mesh this mod changes</value>
+    <comment>surface: error · where: the Couldn't import the mod notice, the reason after Couldn't import …:, when a single mesh the mod changes is of an earlier game version and the game has not been searched since · params: {0}=mesh name · budget: sentence</comment>
+  </data>
+  <data name="ImportReasonMeshAmbiguous" xml:space="preserve">
+    <value>the current game files hold more than one mesh named '{0}' with its vertex count, a mesh this mod changes</value>
+    <comment>surface: error · where: the Couldn't import the mod notice, the reason after Couldn't import …:, when the updated game has several meshes of a single mesh's name and vertex count · params: {0}=mesh name · budget: sentence</comment>
   </data>
 </root>

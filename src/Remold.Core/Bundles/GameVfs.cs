@@ -48,6 +48,9 @@ public sealed class GameVfs
 
     private readonly string _bundleDir;
 
+    /// <summary>The <c>AssetBundles_Windows</c> folder this view reads.</summary>
+    public string BundleDir => _bundleDir;
+
     private GameVfs(string bundleDir, string catalogVersion, string catalogIdentity,
         CatalogIndex catalog, GffManifest manifest)
     {
@@ -123,7 +126,9 @@ public sealed class GameVfs
     }
 
     /// <summary>Read a logical bundle's plain (deobfuscated) bytes via the forward locate — the
-    /// "referenced but absent ⇒ null" contract callers rely on.</summary>
+    /// "referenced but absent ⇒ null" contract callers rely on. A file that is there but held open by
+    /// another process throws <see cref="GameFileHeldException"/>: it is not absent, and a read after the
+    /// holder lets go answers.</summary>
     public byte[]? TryDeobfuscateLogical(string logical)
     {
         if (Locate(logical) is not { } seg) return null;
@@ -131,6 +136,7 @@ public sealed class GameVfs
         if (!File.Exists(path)) return null;
         try { return BundleSegments.ReadSegmentPlain(path, seg.Offset, seg.Size); }
         catch (InvalidDataException) { return null; }
+        catch (IOException e) when (GameFileHeldException.IsHeld(e)) { throw new GameFileHeldException(path, e); }
     }
 
     /// <summary>The game's address for a model prefab in one context.</summary>

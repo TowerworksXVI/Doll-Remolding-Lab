@@ -620,6 +620,40 @@ internal static class SyntheticBundle
         return m;
     }
 
+    /// <summary>The Mesh type tree the builders here write, for a file another fixture assembles.</summary>
+    internal static TypeTreeType MeshTypeTree() => BuildMeshType();
+
+    /// <summary>One inline static Mesh (positions only, 16-bit indices, one submesh) added to a file another
+    /// fixture assembles, whose type trees already hold <see cref="MeshTypeTree"/>.</summary>
+    internal static void AddInlineMesh(AssetsFile file, long pathId, string name, float[] positions, int[] triangles)
+    {
+        int vertexCount = positions.Length / 3;
+        var info = AssetFileInfo.Create(file, pathId, ClassMesh, classDatabase: null, preferEditor: false)
+            ?? throw new InvalidOperationException("the file holds no Mesh type tree");
+        var tpl = new AssetTypeTemplateField();
+        tpl.FromTypeTree(file.Metadata.TypeTreeTypes[info.TypeIdOrIndex]);
+        var bf = ValueBuilder.DefaultValueFieldFromTemplate(tpl);
+        bf["m_Name"].AsString = name;
+        bf["m_IndexFormat"].AsInt = 0;
+        var vd = bf["m_VertexData"];
+        vd["m_VertexCount"].AsUInt = (uint)vertexCount;
+        var channels = vd["m_Channels"]["Array"];
+        channels.Children = new List<AssetTypeValueField> { NewChannel(channels, 0, 0, 0, 3) };
+        var vertices = new byte[vertexCount * 12];
+        Buffer.BlockCopy(positions, 0, vertices, 0, vertices.Length);
+        vd["m_DataSize"].AsByteArray = vertices;
+        var indices = new byte[triangles.Length * 2];
+        for (int i = 0; i < triangles.Length; i++) BitConverter.GetBytes((ushort)triangles[i]).CopyTo(indices, i * 2);
+        bf["m_IndexBuffer"]["Array"].AsByteArray = indices;
+        var submeshes = bf["m_SubMeshes"]["Array"];
+        submeshes.Children = SubMeshes(submeshes, null, triangles.Length, vertexCount);
+        bf["m_StreamData"]["offset"].AsULong = 0;
+        bf["m_StreamData"]["size"].AsUInt = 0;
+        bf["m_StreamData"]["path"].AsString = "";
+        info.SetNewData(bf);
+        file.Metadata.AssetInfos.Add(info);
+    }
+
     private static AssetTypeValueField NewChannel(AssetTypeValueField array, byte stream, byte offset, byte format, byte dimension)
     {
         var c = ValueBuilder.DefaultValueFieldFromArrayTemplate(array);

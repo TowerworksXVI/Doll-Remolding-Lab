@@ -42,8 +42,7 @@ public class RiggedGlbPrewarmTests
             }, null, Array.Empty<string>());
         var roster = new AssetExporter.SubjectRoster(new[]
         {
-            new AssetExporter.RosterPart(BodyMesh, "body", BodyLogical, 0, true,
-                VisibilityOverride.None),
+            new AssetExporter.RosterPart(BodyMesh, BodyLogical, 0),
         });
         return (vfs, model, roster);
     }
@@ -63,8 +62,7 @@ public class RiggedGlbPrewarmTests
 
         Assert.Equal(MainWindowViewModel.RiggedGlbPrewarmOutcome.Ready,
             MainWindowViewModel.PrewarmRiggedGlbSubject(g.Root, fixture.Vfs, Outfit, "Vesna",
-                fixture.Model, fixture.Roster, wardrobeUnreadable: false, cacheRoot, cache,
-                CancellationToken.None));
+                fixture.Model, fixture.Roster, cacheRoot, cache, CancellationToken.None));
 
         Assert.Equal(before, Directory.EnumerateFileSystemEntries(mod, "*", SearchOption.AllDirectories)
             .Select(path => Path.GetRelativePath(mod, path)).OrderBy(path => path).ToArray());
@@ -98,7 +96,7 @@ public class RiggedGlbPrewarmTests
 
         Assert.Throws<OperationCanceledException>(() => MainWindowViewModel.PrewarmRiggedGlbSubject(
             g.Root, fixture.Vfs, Outfit, "Vesna", fixture.Model, fixture.Roster,
-            wardrobeUnreadable: false, cacheRoot, cache, gone.Token));
+            cacheRoot, cache, gone.Token));
 
         Assert.False(Directory.Exists(cacheRoot)
             && Directory.EnumerateFiles(cacheRoot, "complete.json", SearchOption.AllDirectories).Any());
@@ -145,8 +143,10 @@ public class RiggedGlbPrewarmTests
         Assert.Equal(StatusFacet.None, vm.BackgroundStatus);
     }
 
+    /// <summary>The real population route reads no wardrobe table: an install whose game folder carries
+    /// none prewarms the selected subject all the same, with nothing on the background cell.</summary>
     [Fact]
-    public async Task Real_population_route_skips_an_unreadable_wardrobe_without_a_warning_or_build()
+    public async Task Real_population_route_prewarms_a_subject_without_reading_the_wardrobe_tables()
     {
         using var g = new TempGame();
         var fixture = Fixture(g);
@@ -161,50 +161,12 @@ public class RiggedGlbPrewarmTests
         index.Selection.Add(new SelectionEntry { Character = "Vesna", Outfit = Outfit.Stem });
         vm.EditSession.SetWorkspaceIndex(index);
         vm.SubjectModels.GetOrBuild("Vesna", Outfit.Stem, () => fixture.Model);
-        vm.ExportSchemesByStem = _ => throw new FileNotFoundException("wardrobe table missing");
 
         vm.TryStartRiggedGlbPrewarm();
         await vm.RiggedGlbPrewarmTask;
 
         Assert.Equal(StatusFacet.None, vm.BackgroundStatus);
-        Assert.False(Directory.Exists(Path.Combine(Remold.Core.LabPaths.RiggedGlbRootIn(cacheRoot), ".prewarm")));
-        Assert.False(Directory.Exists(cacheRoot)
-            && Directory.EnumerateFiles(cacheRoot, "complete.json", SearchOption.AllDirectories).Any());
-    }
-
-    [Fact]
-    public async Task Concurrent_export_scheme_callers_share_one_blocking_table_read()
-    {
-        var vm = new MainWindowViewModel(startLoad: false);
-        using var callersReady = new CountdownEvent(2);
-        using var start = new ManualResetEventSlim();
-        using var readStarted = new ManualResetEventSlim();
-        using var releaseRead = new ManualResetEventSlim();
-        int reads = 0;
-        vm.ExportSchemesByStem = _ =>
-        {
-            Interlocked.Increment(ref reads);
-            readStarted.Set();
-            releaseRead.Wait();
-            return new Dictionary<string, IReadOnlyList<Remold.Core.Tables.PartScheme.Slot>>();
-        };
-        Task<(IReadOnlyList<Remold.Core.Tables.PartScheme.Slot>? Slots, bool Unreadable)> Call() => Task.Run(() =>
-        {
-            callersReady.Signal();
-            start.Wait();
-            return vm.ExportScheme("game", "stem");
-        });
-
-        var first = Call();
-        var second = Call();
-        Assert.True(callersReady.Wait(TimeSpan.FromSeconds(5)));
-        start.Set();
-        Assert.True(readStarted.Wait(TimeSpan.FromSeconds(5)));
-        releaseRead.Set();
-        var results = await Task.WhenAll(first, second);
-
-        Assert.Equal(1, reads);
-        Assert.All(results, result => Assert.False(result.Unreadable));
+        Assert.NotEmpty(Directory.EnumerateFiles(cacheRoot, "complete.json", SearchOption.AllDirectories));
     }
 
     [Fact]

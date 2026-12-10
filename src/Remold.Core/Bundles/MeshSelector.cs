@@ -14,7 +14,9 @@ namespace Remold.Core.Bundles;
 /// </list>
 /// A path id converts implicitly, so a caller holding one passes it as it always has.
 /// </summary>
-public readonly record struct MeshSelector(long PathId, string? LoadKey = null)
+/// <param name="File">With a <see cref="PathId"/>: the serialized file of the bundle the mesh sits in, where it
+/// is not the first. A path id names an object only inside its own file.</param>
+public readonly record struct MeshSelector(long PathId, string? LoadKey = null, int File = 0)
 {
     public static implicit operator MeshSelector(long pathId) => new(pathId);
 
@@ -27,7 +29,8 @@ public readonly record struct MeshSelector(long PathId, string? LoadKey = null)
 
     /// <summary>The selector's stable text, for cache keys and file names: the path id in invariant digits,
     /// <c>k</c> and the load key, or <c>0</c> for a read by name — the text a plain path id always gave.</summary>
-    public string Token => PathId != 0 ? PathId.ToString(CultureInfo.InvariantCulture)
+    public string Token => PathId != 0
+        ? PathId.ToString(CultureInfo.InvariantCulture) + (File == 0 ? "" : "f" + File.ToString(CultureInfo.InvariantCulture))
         : LoadKey is { } key ? "k" + key : "0";
 
     public override string ToString() => Token;

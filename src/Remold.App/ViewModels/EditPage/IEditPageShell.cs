@@ -15,6 +15,12 @@ public sealed record EditRef(TargetPart Part, string EditDefinitionId, string La
 /// null where it is an exact game slot nobody's edit owns.</summary>
 public sealed record EditSlotSource(string? EditDefinitionId, string SlotId);
 
+/// <summary>What a replacement of one part's mesh warns about, read off the part's mesh alone.
+/// <paramref name="CompatibilityRefusal"/>: why compatibility mode cannot build it, as a clause that follows
+/// a colon, or null when nothing about the mesh stops it. <paramref name="LosesExpressions"/>: the game drives
+/// expressions on the mesh, and the replacement shows none of them.</summary>
+public sealed record PartReplaceNotes(string? CompatibilityRefusal, bool LosesExpressions);
+
 /// <summary>One exact place inside one edit, carried whole for the gesture that opened it. A long-lived
 /// editor transport re-anchors this address to the session's current slot before each save, because ownership
 /// can turn over after the first one. <see cref="Domain"/> is the only test for what the slot addresses — the
@@ -43,6 +49,10 @@ public sealed record EditSlotRef(EditRef Edit, string SlotId, TargetInputKind In
     BindingKind Binding = BindingKind.TargetGameValue, EditSlotSource? Source = null,
     int? GameMaterialSlotIndex = null, int? SubmeshIndex = null, string? ShaderProperty = null,
     bool HasDrawableCarrier = true);
+
+/// <summary>Which other items an edit on a part also shows on: the line the inspector shows, and the first few
+/// of them by name for its hover line (null where the line names none).</summary>
+public sealed record EditSharingNote(string Line, string? Tip);
 
 /// <summary>A file an editor, picker or drop published and bound to the exact addressed slot.</summary>
 public sealed record EditAssetResult(string ProjectRelativeFile, string Label, EditSlotRef? Target = null);
@@ -184,6 +194,10 @@ public enum EditSubjectRead
     /// roster does not carry it, or the files behind it could not be read. Every answer that would have come
     /// from its model is unavailable for good rather than for now.</summary>
     Unreadable,
+
+    /// <summary>The read was blocked by a file the running game holds. Nothing is known about the item yet;
+    /// the next read after the game closes answers, without a rescan.</summary>
+    Held,
 }
 
 /// <summary>The imperative plumbing the ② Edit page's verbs reuse. Everything that reads the game install,
@@ -197,7 +211,9 @@ public interface IEditPageShell
 {
     /// <summary>Re-anchor one part in the current install, in the exact form
     /// <see cref="AuthoredEditSession.EnsurePartSlots"/> consumes. Null when the install does not have the
-    /// part at all; a route it cannot name an exact object for is the session's own refusal, by name.</summary>
+    /// part at all; a route it cannot name an exact object for is the session's own refusal, by name. A file
+    /// the running game holds throws <see cref="Remold.Core.Bundles.GameFileHeldException"/>, and nothing
+    /// keeps that as the part's answer.</summary>
     LegacyResolvedPart? ResolvePart(TargetPart target);
 
     /// <summary>The same answer, read OFF the UI thread. A first ask per install deobfuscates the part's
@@ -205,6 +221,10 @@ public interface IEditPageShell
     /// redraw is what asks. The page memoizes the answer per part and consumes it synchronously once it has
     /// it, exactly as it does <see cref="MeshEditBlockAsync"/>.</summary>
     Task<LegacyResolvedPart?> ResolvePartAsync(TargetPart target);
+
+    /// <summary>Read one item again where the running game blocked its last read, answering whether a read
+    /// was started. A settled answer is never read again here.</summary>
+    bool RetryHeldSubjectRead(string subject, string outfit) => false;
 
     /// <summary>Every part the INSTALL says one subject has, in the install's own order. The authored model
     /// only knows the parts something has been authored against, so this is where a part the mod has never
@@ -282,6 +302,19 @@ public interface IEditPageShell
     /// editing.</summary>
     Task<bool> HiddenPartAsync(TargetPart part);
 
+    /// <summary>What a replacement of one part's mesh warns about, read off the part's mesh alone: why
+    /// compatibility mode cannot build it, and whether the replacement loses the game's expressions. Null
+    /// while the part cannot be read. Read off the UI thread and memoized per install like
+    /// <see cref="MeshEditBlockAsync"/>.</summary>
+    Task<PartReplaceNotes?> ReplaceNotesAsync(TargetPart part);
+
+    /// <summary>The warning an edit owes when the mesh file it replaces its part's mesh with is weighted to
+    /// bones outside the part's own: the bones, each with its vertex count, and the fix. Null when the file
+    /// weights only the part's own bones, and while the part or the file cannot be read.
+    /// <paramref name="meshFile"/> is the file's path inside the mod folder. Read off the UI thread; the
+    /// answer is kept per file as it stands on disk.</summary>
+    Task<string?> ReplacementWeightsWarningAsync(TargetPart part, string meshFile);
+
     /// <summary>Open one part from the game's original mesh in Blender, with the outfit around it when
     /// <paramref name="withReferences"/>. No edit is created or addressed by this route.</summary>
     Task OpenPartInBlenderAsync(TargetPart part, bool withReferences, IProgress<string> status);
@@ -313,6 +346,14 @@ public interface IEditPageShell
     /// <summary>Drop the whole subject from the mod, after its own confirm. A cancel leaves the mod
     /// untouched.</summary>
     Task RemoveSubjectAsync(string subject, string outfit);
+
+    /// <summary>Why this install cannot name an item at all, for the item's own row; null where nothing stands
+    /// in the way of its parts.</summary>
+    string? ItemProblem(string subject, string outfit);
+
+    /// <summary>What the part's inspector says about other items using its mesh or images; null where the
+    /// part's item says nothing about it.</summary>
+    EditSharingNote? PartSharing(TargetPart part);
 
     /// <summary>Hand one card's picture to the image editor. A later save is published by that exact-slot
     /// transport and reaches the page through the session change event. The result distinguishes a refusal or

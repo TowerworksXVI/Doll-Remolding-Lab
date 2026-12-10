@@ -27,9 +27,9 @@ public class AuthoredRefusalException : InvalidOperationException
 }
 
 /// <summary>The one place a surface turns a failed authored command into a sentence. Three answers, and
-/// what decides between them is who wrote the message: the model's own refusal, the operating system's
-/// account of a file it would not give up, or a defect that has no wording for anyone and gets the action's
-/// own.</summary>
+/// what decides between them is who wrote the message: the model's own refusal (or the held-game-file
+/// sentence, which is written the same way), the operating system's account of a file it would not give
+/// up, or a defect that has no wording for anyone and gets the action's own.</summary>
 public static class AuthoredRefusal
 {
     /// <summary>What one failed action says. <paramref name="action"/> completes "Couldn't …" — an
@@ -37,7 +37,7 @@ public static class AuthoredRefusal
     public static string ForScreen(Exception failure, string action)
     {
         ArgumentNullException.ThrowIfNull(failure);
-        if (failure is AuthoredRefusalException) return failure.Message;
+        if (failure is AuthoredRefusalException or Bundles.GameFileHeldException) return failure.Message;
         return Cause(failure) is { } cause
             ? CoreStrings.CouldntActionCause(action, cause)
             : CoreStrings.CouldntAction(action);

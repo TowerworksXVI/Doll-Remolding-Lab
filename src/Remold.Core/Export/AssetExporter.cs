@@ -73,48 +73,32 @@ public static class AssetExporter
     // v6: joints stand where the build poses them (BindReference), and no bone is left off the armature.
     // v7: a part the game starts hidden opens centred at full size, its record says by how much, and every
     // part's record says which of its subject's bones only hidden parts weight.
-    public const string RiggedBuildSpec = "rigged-build-spec-v7";
+    // v8: a part's armature carries its own bone table and the ancestors that hold it, and its record lists
+    // that table.
+    // v9: every bone of a part's table stands at the part's own bind, and the ancestors where the subject's
+    // skeleton rests them.
+    public const string RiggedBuildSpec = "rigged-build-spec-v9";
 
     /// <summary>Filename of the optional whole-outfit combined glb (all skinned parts, one union-skeleton
     /// armature) written alongside the per-part glbs in <c>meshes/</c>. Deterministic so the Edit pane can
     /// find it without project plumbing.</summary>
     public const string CombinedGlbName = "_combined.glb";
 
-    /// <summary>One part of the SUBJECT as the rigged export's tail filter weighs it — every part the
-    /// subject has, not only the ones this run writes a glb for. <paramref name="Mesh"/> is the
-    /// representative <c>_lod0</c> slot's name, which is both the key a filtered part is named by (the same
-    /// key <see cref="Migoto.PoolDerive.PoolCandidates"/> matches a Replace's target on) and the name its
-    /// mesh is looked up in <paramref name="SourceBundle"/> under. <paramref name="Token"/> is the part
-    /// token presence is classified from, which is NOT the slot name.
-    ///
-    /// <para><paramref name="Visibility"/> carries the part's PREFAB-RESIDENT marker only. The build merges
-    /// that with the timeline-derived half (<c>ModBuilder</c>'s <c>VisibilityOf</c>), but timelines are a
-    /// build-time input the workbench model never reads, so a part withheld only by timeline data is
-    /// admitted here. Deliberate: the export over-offers by exactly that part's bones and the build-time
-    /// posed gate refuses paint on them, which is the safe direction — under-offering would hide bones a
-    /// build would have accepted.</para></summary>
+    /// <summary>One part of the SUBJECT as the rigged export reads it for where parts sit in their rig and
+    /// for the subject's hidden bones — every part the subject has, not only the ones this run writes a glb
+    /// for. <paramref name="Mesh"/> is the representative <c>_lod0</c> slot's name, which is both the key a
+    /// part is named by and the name its mesh is looked up in <paramref name="SourceBundle"/> under.</summary>
     /// <param name="RendererBundle">The part's renderer and the saved rest pose its rig names, with
     /// <paramref name="RendererPathId"/> and <paramref name="Pose"/> (<see cref="Workbench.SubjectPart"/>):
     /// what places its mesh space in the rig. A row without a renderer has no placement to read.</param>
-    public sealed record RosterPart(string Mesh, string Token, string SourceBundle, MeshSelector Which,
-        bool CastsShadows, VisibilityOverride Visibility, string? RendererBundle = null, long RendererPathId = 0,
-        Workbench.RigPose? Pose = null);
+    public sealed record RosterPart(string Mesh, string SourceBundle, MeshSelector Which,
+        string? RendererBundle = null, long RendererPathId = 0, Workbench.RigPose? Pose = null);
 
-    /// <summary>The candidacy roster a rigged export filters its appended bone tail against: every part of
-    /// the subject, in the subject model's own order, plus the wardrobe <paramref name="Scheme"/> presence
-    /// is classified against. Null roster at the export means candidacy is unknown and the whole subject
-    /// skeleton is offered, the behaviour before this filter existed.
-    ///
-    /// <para>A null <paramref name="Scheme"/> is not the harmless end of anything. It means either "this
-    /// subject is not modular" — where nothing is lost, since no <c>P&lt;n&gt;_</c> token needs classifying
-    /// — or "the tables would not read", where every modular token classifies as an unknown variant, no
-    /// sibling can vouch for another, coverage returns nothing, and the tail NARROWS to each part's own
-    /// posed bones. That is the under-offer direction: bones a build would have accepted paint on are not
-    /// offered at all. The roster cannot tell the two apart; the caller that read the tables can, and the
-    /// app's open says so on its status line.</para></summary>
-    public sealed record SubjectRoster(IReadOnlyList<RosterPart> Parts,
-        IReadOnlyList<Tables.PartScheme.Slot>? Scheme = null,
-        bool PartsPoolAlone = false);
+    /// <summary>The subject's parts a rigged export reads where each part sits in its rig and the subject's
+    /// hidden bones from: every part of the subject, in the subject model's own order. Null roster at the
+    /// export means neither is known: no part opens centred as one the game starts hidden, and no part's
+    /// record names hidden bones.</summary>
+    public sealed record SubjectRoster(IReadOnlyList<RosterPart> Parts);
 
     /// <summary>One stock texture a rigged build actually addressed, using the durable stock-PNG cache's
     /// own key plus the run-local filename written into the GLB sidecar.</summary>
@@ -198,8 +182,7 @@ public static class AssetExporter
     /// shape.</summary>
     public static string RiggedBuildFingerprint(Outfit outfit, string character, SubjectRoster? roster,
         IReadOnlyList<(string Part, string SourceBundle, string MeshName, string? GlbOut,
-            IReadOnlyList<float>? BakedRest, MeshSelector Which, string? EditedGlb)> parts,
-        bool wardrobeUnreadable)
+            IReadOnlyList<float>? BakedRest, MeshSelector Which, string? EditedGlb)> parts)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var number = new byte[8];
@@ -222,7 +205,6 @@ public static class AssetExporter
         Text(outfit.Stem);
         Number((int)outfit.Kind);
         Text(character);
-        Flag(wardrobeUnreadable);
 
         Number(parts.Count);
         foreach (var part in parts)
@@ -245,55 +227,29 @@ public static class AssetExporter
         Flag(roster is not null);
         if (roster is not null)
         {
-            Flag(roster.PartsPoolAlone);
             Number(roster.Parts.Count);
             foreach (var part in roster.Parts)
             {
                 Text(part.Mesh);
-                Text(part.Token);
                 Text(part.SourceBundle);
                 Number(part.Which.PathId);
                 Text(part.Which.LoadKey);
-                Flag(part.CastsShadows);
-                Number((int)part.Visibility);
-                // what places the part in its rig, which decides where a joint it lends stands
+                // what places the part in its rig, which decides whether it opens centred and whether the
+                // bones it weights are hidden ones
                 Text(part.RendererBundle);
                 Number(part.RendererPathId);
                 Flag(part.Pose is not null);
                 Text(part.Pose?.Bundle);
                 Number(part.Pose?.PathId ?? 0);
             }
-            if (roster.Scheme is null) Number(-1);
-            else
-            {
-                Number(roster.Scheme.Count);
-                foreach (var slot in roster.Scheme)
-                {
-                    Number(slot.Id);
-                    Number(slot.Variants.Count);
-                    foreach (var variant in slot.Variants)
-                    {
-                        Number(variant.Id);
-                        Flag(variant.IsDefault);
-                        Number(variant.Tokens.Count);
-                        foreach (var token in variant.Tokens) Text(token);
-                    }
-                }
-            }
         }
         return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
     }
 
-    /// <summary>The <c>rosterDegraded</c> entry a rigged build adds when an export fell back to offering the
-    /// WHOLE skeleton because candidacy was unknown for it — no row of the roster measured, or the exported
-    /// part absent from the rows that did. Parenthesised so it can never collide with a slot name, which is
-    /// what every other entry in that collection is.</summary>
+    /// <summary>The <c>rosterDegraded</c> entry a rigged build adds when no row of the roster measured, so
+    /// no record names hidden bones. Parenthesised so it can never collide with a slot name, which is what
+    /// every other entry in that collection is.</summary>
     internal const string RosterUnfiltered = "(candidacy unknown)";
-
-    /// <summary>Why a roster row that produced no candidacy is held back, for the wardrobe-coverage rule
-    /// that reads the held-back list. It never reaches a modder: the build states its own reasons, one per
-    /// part, and this route only decides whether a slot may certify coverage.</summary>
-    private const string RosterUnmeasured = "its mesh or its weights couldn't be read";
 
     /// <summary>Filename a session's Blender send lands under — what the open declares to the bridge as the
     /// session file's <c>sendAs</c>, on every route that writes one. Distinct from the glb the session was
@@ -317,15 +273,26 @@ public static class AssetExporter
     /// rigs of the whole subject (<see cref="EditedScenePaths"/>), so it shares the union armature's joints
     /// with the stock parts instead of hanging a second copy of every bone off the root.
     ///
-    /// <para>Every armature written here spans the SUBJECT (<see cref="SubjectSkeleton"/>), not the geometry
-    /// it draws: a bone another of <paramref name="parts"/> poses joins as a zero-weighted skin joint at the
-    /// tail of the joint list, so it imports as a real armature bone weight can be painted onto and every
-    /// part of one subject shares one rig. A part that this run writes no glb for
-    /// — no <c>GlbOut</c> and no <paramref name="combinedOut"/> — is read for that skeleton alone, which
-    /// costs its bundle but neither its geometry nor its textures, and it does not appear in the return.
-    /// That one read is best-effort: a bundle the game holds locked drops THAT part's bones from the
-    /// armature, with a line saying so, rather than failing a run whose own part reads all succeeded. Every
-    /// other read still propagates its <see cref="IOException"/> as the whole-run BUSY condition.</para>
+    /// <para>A part's armature carries the part's OWN bones — its full-detail bone table, the only bones a
+    /// build lets a replacement of it weight — plus the ancestors that hold them in the hierarchy
+    /// (<see cref="ExtraBones"/>). A combined session's one shared armature carries the union of its
+    /// included parts' own bones and their ancestors (<see cref="CombinedExtraBones"/>). An edited part
+    /// keeps every bone its geometry weights, inside its table or not, so an older edit opens with its
+    /// weights where they are.</para>
+    ///
+    /// <para>Every bone of a part's table stands at the part's OWN bind, the bind the game's skinning pass
+    /// poses it by, composed with the uprighting and centring the export applies to that part. In a combined
+    /// session a bone two included parts bind differently stands where the lead part binds it
+    /// (<see cref="TableRests"/>). An ancestor stands where the subject's skeleton rests it, and a bone an
+    /// edit weights outside every included table stands where the edit's own file stood it.</para>
+    ///
+    /// <para>Ancestors come from the whole subject's skeleton
+    /// (<see cref="SubjectSkeleton"/>): a part that this run writes no glb for — no <c>GlbOut</c> and no
+    /// <paramref name="combinedOut"/> — is read for its skin alone, which costs its bundle but neither its
+    /// geometry nor its textures, and it does not appear in the return. That one read is best-effort: a
+    /// bundle the game holds locked drops THAT part's bones from the subject's skeleton, with a line saying
+    /// so, rather than failing a run whose own part reads all succeeded. Every other read still propagates
+    /// its <see cref="IOException"/> as the whole-run BUSY condition.</para>
     /// Overwrites each part's <c>meshes/&lt;part&gt;.glb</c>, and — with <paramref name="combinedOut"/> set
     /// and ≥2 skinned parts — writes the union-armature combined glb. Textures, <c>originals/</c> and the
     /// project are left untouched here; the single-part caller re-copies the rigged glb over its
@@ -342,35 +309,32 @@ public static class AssetExporter
     /// <param name="vanillaFallbacks">Receives the token of every part that named an <c>EditedGlb</c> the
     /// build could not assemble from and therefore took from the game instead. The caller surfaces these —
     /// the modder's own geometry is what they expected to open.</param>
-    /// <param name="roster">The SUBJECT's candidacy roster, which the appended bone tail is filtered
-    /// against: a bone no pool candidate of the exported part poses is refused at build time whatever weight
-    /// is painted on it, so it is never offered. Spans every part of the subject, not only
-    /// <paramref name="parts"/> — the union rows are the modder's PROJECT targets and a subject part they
-    /// never materialized is absent from them, while the build's own roster is the whole subject. Null
-    /// leaves the whole skeleton offered, the behaviour before this filter existed.</param>
-    /// <param name="rosterDegraded">Receives the slot name of every <paramref name="roster"/> row whose mesh
-    /// this run could not measure, plus <see cref="RosterUnfiltered"/> once per export that fell back to
-    /// offering the WHOLE skeleton because candidacy was unknown for it. Diagnostic: it says the tail is
-    /// narrower or wider than a fully-measured one, not whether a rerun would differ.</param>
+    /// <param name="roster">The SUBJECT's parts, which where each part sits in its rig (and so whether it
+    /// opens centred as one the game starts hidden) and the subject's hidden bones are read from. Spans
+    /// every part of the subject, not only <paramref name="parts"/> — the union rows are the modder's
+    /// PROJECT targets and a subject part they never materialized is absent from them. Null opens no part
+    /// centred and records no hidden bones.</param>
+    /// <param name="rosterDegraded">Receives the slot name of every <paramref name="roster"/> row whose
+    /// weights this run could not measure, plus <see cref="RosterUnfiltered"/> once when no row measured at
+    /// all. Diagnostic: it says the hidden bones rest on fewer parts than a fully-measured roster, not
+    /// whether a rerun would differ.</param>
     /// <param name="rosterUnreadable">The subset of <paramref name="rosterDegraded"/>'s rows whose BYTES
     /// were unavailable this run — a locked or missing bundle, not content that measured unmeasurable. This
-    /// is the one axis of the tail a key over this build's own inputs cannot pin: everything else candidacy
-    /// reads is a pure function of the catalog version and the workspace stamps, so a row that measured
-    /// unmeasurable measures unmeasurable on every rerun and its tail would be cacheable. A row listed HERE
-    /// may read differently the moment the lock clears, so a caller caching the result must not keep it.
-    /// Nothing caches a build today — this is the contract for one that would.</param>
-    /// <param name="candidacyCacheFile">Where the candidacy pass may memo its per-mesh measurements
+    /// is the one axis of the result a key over this build's own inputs cannot pin: everything else the
+    /// measurement reads is a pure function of the catalog version and the workspace stamps, so a row that
+    /// measured unmeasurable measures unmeasurable on every rerun and its result would be cacheable. A row
+    /// listed HERE may read differently the moment the lock clears, so a caller caching the result must not
+    /// keep it. Nothing caches a build today — this is the contract for one that would.</param>
+    /// <param name="candidacyCacheFile">Where the roster's weight measurement may memo its per-mesh results
     /// (<see cref="CandidacyCache"/>), or null for no persistence: every part measured fresh, nothing left
     /// behind.
     ///
     /// <para>The memo's rows are TRUSTED as measurement — they are keyed by the content identity the game's
     /// manifest states, so an honest file can only answer for the very bytes that produced it, and a run
     /// that finds one writes what a fresh measurement would have written. Nothing re-checks a row against
-    /// the mesh, though: a file tampered with locally can mis-shape the tail this export offers (narrower
-    /// or wider than the part's real posed set) for as long as it sits on disk, and deleting the file is
-    /// what undoes it. No BUILD is affected either way — <c>ModBuilder</c>'s roster probe measures the game
-    /// afresh and never reads this file, so a mis-shaped tail can only mean bones offered in Blender that a
-    /// send is then refused at, or bones not offered at all.</para></param>
+    /// the mesh, though: a file tampered with locally can mis-state the subject's hidden bones for as long
+    /// as it sits on disk, and deleting the file is what undoes it. No BUILD is affected either way —
+    /// <c>ModBuilder</c>'s roster probe measures the game afresh and never reads this file.</para></param>
     /// <param name="ct">Observed between parts, so a speculative build gives the machinery back promptly
     /// when somebody asks for it. Cancelling throws before <paramref name="combinedOut"/> is written, which
     /// is what keeps a half-built session off disk.</param>
@@ -449,7 +413,7 @@ public static class AssetExporter
         // directly and answers the same way (ExportBlacklist's contract: empty, no visible trace)
         if (ExportBlacklist.IsBlocked(character) || ExportBlacklist.IsBlocked(outfit.Stem))
             return Array.Empty<string>();
-        var subjectSlug = ModNaming.SubjectSlug(character, outfit.Stem);
+        var subjectSlug = ModNaming.SubjectSlug(character, outfit.Stem, outfit.ItemName);
         var reader = new BundleReader();
         var warnedTexCoordParts = reportBlenderTexCoordWarnings
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -529,19 +493,20 @@ public static class AssetExporter
             var id = ContentIdOf(logical);
             return id is null ? null : CandidacyCache.Key(id, meshName, which);
         }
-        // The roster rows the export loop's OWN field reads can answer, joined on the slot name the way
-        // ValidFor joins them, and only where the row addresses the very same mesh (same bundle, same
+        // The roster rows the export loop's OWN field reads can answer, joined on the slot name the way the
+        // hidden-bone facts join them, and only where the row addresses the very same mesh (same bundle, same
         // selector) the loop is about to read. Two rows on one slot name would make that join ambiguous, so a
-        // roster carrying them opts out of the reuse entirely and every row goes through the gap pass, as
-        // before this optimization existed.
+        // roster carrying them opts out of the reuse entirely and every row goes through the gap pass.
         var rosterByMesh = new Dictionary<string, RosterPart>(StringComparer.OrdinalIgnoreCase);
         if (roster is not null)
             foreach (var r in roster.Parts)
                 if (!rosterByMesh.TryAdd(r.Mesh, r)) { rosterByMesh.Clear(); break; }
-        var measuredInLoop = new Dictionary<string, Migoto.PoolDerive.PartBones>(StringComparer.OrdinalIgnoreCase);
+        var measuredInLoop = new Dictionary<string, PosedPart>(StringComparer.OrdinalIgnoreCase);
 
         // one scope for the whole rebuild — every part shares the subject's resolution closure and the memo
         var scope = Workbench.SubjectScope.Build(vfs.Catalog, RequiredDec, outfit);
+        // a scene's own read, made the first time one of its parts needs its materials
+        Workbench.SubjectModel? sceneRead = null;
 
         // ---- the run's texture folder -------------------------------------------------------------------
         //
@@ -690,30 +655,30 @@ public static class AssetExporter
 
         var done = new List<string>();
         var rigged = new List<MeshGltf.RiggedPart>();
-        // The combined session's included parts by SLOT NAME, filled in lockstep with `rigged` — the key the
-        // candidacy roster is joined on, which a RiggedPart itself doesn't carry.
+        // The combined session's included parts by SLOT NAME, filled in lockstep with `rigged` — the key its
+        // game skin is found by, which a RiggedPart itself doesn't carry.
         var riggedSlots = new List<string>();
         var riggedTokens = new List<string>();
-        // …and the uprighting each carries, which a combined session's extra bones take from the part they
-        // stand beside
+        // …and the placement each is shown in, which its own table's joints stand in
         var riggedRests = new List<Matrix4x4?>();
         bool anyHashNamedRig = false;   // a skinned part with NO scene rig falls back to the bone table
         // Every part's game skin against what its scene rig names and the bake it carries, in the order they
         // are read — the subject's whole answer for "which path does this bone hash take, and where does it
         // rest", which only the finished loop holds.
         var unionParts = new List<(MeshSkin Skin, IReadOnlyList<string>? BonePaths, Matrix4x4? Uprighting)>();
-        // the same skins by slot name, first read wins, for the bind reference a part's joints stand under
+        // the same GAME skins by slot name, first read wins: a part's own table and binds, whatever skin an
+        // edit of it was re-read with
         var skinsByMesh = new Dictionary<string, MeshSkin>(StringComparer.OrdinalIgnoreCase);
         // Edited parts, by their slot in `rigged`: their paths need that whole answer, so they are named
         // after the loop.
         var editedParts = new List<(int Slot, MeshSkin Skin)>();
-        // Per-part rigged glbs, written after the loop: the armature each one carries spans the SUBJECT, and
-        // the subject's skeleton isn't known until every part has been read.
+        // Per-part rigged glbs, written after the loop: the ancestors each armature carries and the hidden
+        // bones its record names come from the whole subject, which isn't known until every part is read.
         var pendingLone = new List<PendingLoneGlb>();
         // Where each part's mesh space sits in its rig (RigPlacement), read once per part for two answers:
-        // whether the game starts the part shrunk, which decides where this export shows it, and the bind
-        // reference a part's joints stand under. A part the roster doesn't carry has no renderer to read
-        // it from, so it can't be said, and such a part is shown where it was modelled.
+        // whether the game starts the part shrunk, which decides where this export shows it, and whether the
+        // bones it weights are hidden ones. A part the roster doesn't carry has no renderer to read it from,
+        // so it can't be said, and such a part is shown where it was modelled.
         var rosterRows = new Dictionary<string, RosterPart>(StringComparer.OrdinalIgnoreCase);
         foreach (var r in roster?.Parts ?? Array.Empty<RosterPart>()) rosterRows.TryAdd(r.Mesh, r);
         var placementPoses = new Dictionary<(string, long), IReadOnlyDictionary<uint, Matrix4x4>>();
@@ -752,13 +717,13 @@ public static class AssetExporter
                 if (dec is null) continue;
                 var field = reader.GetMeshField(dec, meshName, which);
                 if (field is null) continue;
-                // The candidacy pass's measurement for THIS slot, taken off the field already in hand — the
-                // gap pass below then reads only the roster rows this loop never touched. Isolated from the
-                // loop's own failure modes on purpose: a measurement that throws (a mesh whose weights can't
-                // be read is the ordinary case) must leave the row UNMEASURED so the gap pass reaches it and
-                // reports it degraded exactly as it does today, and must never turn into a skipped part.
+                // The roster measurement for THIS slot, taken off the field already in hand — the gap pass
+                // below then reads only the roster rows this loop never touched. Isolated from the loop's own
+                // failure modes on purpose: a measurement that throws (a mesh whose weights can't be read is
+                // the ordinary case) must leave the row UNMEASURED so the gap pass reaches it and reports it
+                // degraded, and must never turn into a skipped part.
                 //
-                // The join is by slot name the way ValidFor joins it (case-insensitively) but the mesh
+                // The join is by slot name the way the facts join it (case-insensitively) but the mesh
                 // LOOKUP that produced `field` selects m_Name case-SENSITIVELY on a read by name — so a roster
                 // row differing from the export row only in case addresses a mesh this loop did not read,
                 // and claiming it here would answer a row the gap pass would have dropped. The last clause
@@ -776,8 +741,8 @@ public static class AssetExporter
                         // one key per asset whichever route mints it, so the two can't memo the same mesh
                         // twice under two names.
                         var key = CandidacyKey(rosterRow.SourceBundle, rosterRow.Mesh, rosterRow.Which);
-                        measuredInLoop[meshName] = CandidacyRow(rosterRow, roster!.Scheme,
-                            cache.TryGet(key) ?? cache.Measure(key, field));
+                        measuredInLoop[meshName] = new PosedPart(rosterRow.Mesh,
+                            (cache.TryGet(key) ?? cache.Measure(key, field)).Posed);
                     }
                     catch { /* unmeasured here ⇒ the gap pass measures it, degraded reporting and all */ }
                 }
@@ -828,8 +793,15 @@ public static class AssetExporter
                 if (warnedTexCoordParts?.Add(part) == true)
                     foreach (string warning in MeshGltf.TexCoordTransportWarnings(mesh, part))
                         log?.Report(warning);
-                var partTex = PartTextureResolver.Resolve(scope, reader, RequiredDec, outfit, part,
-                    mesh.Submeshes.Count);
+                // A scene's part is named by no prefab: its materials are the ones the scene's own read
+                // gives it, read once for the run.
+                var partTex = outfit.Route is { IsScene: true }
+                    ? PartTextureResolver.FromMaterials(
+                        (sceneRead ??= Workbench.SubjectModelBuilder.Build(vfs.Catalog, RequiredDec, outfit, character))
+                            .Parts.FirstOrDefault(read => string.Equals(read.Token, part, StringComparison.Ordinal))
+                            ?.Materials ?? Array.Empty<Workbench.SubjectMaterial>(),
+                        mesh.Submeshes.Count)
+                    : PartTextureResolver.Resolve(scope, reader, RequiredDec, outfit, part, mesh.Submeshes.Count);
                 // the renderer bound no textures — the preview rebuilds untextured, but never silently
                 if (partTex.All.Count == 0)
                     log?.Report(CoreStrings.ExportUntextured(PartNames.Display(part)));
@@ -894,12 +866,12 @@ public static class AssetExporter
                         (UnityMesh Mesh, MeshSkin Skin)? edited;
                         try { edited = MeshGltf.ReadRiggedGlb(editedGlb); }
                         catch { edited = null; }
-                        // That read hands back the file's WHOLE joint list — this session's union armature,
-                        // subject tail and all — so the skin has to be reduced to the bones the modder's
-                        // geometry rides before it joins the others. Unreduced, the tail's stale worlds win
-                        // the union's first-claim for bones LATER parts pose, and CombinedExtraBones sees a
-                        // `posed` set spanning the skeleton. A painted tail bone carries weight, so it
-                        // survives and stays this part's own joint.
+                        // That read hands back the file's WHOLE joint list — the armature its last send
+                        // carried, which may be a whole session's union — so the skin has to be reduced to the
+                        // bones the modder's geometry rides before it joins the others. Unreduced, its stale
+                        // worlds win the union's first-claim for bones LATER parts pose, and
+                        // CombinedExtraBones sees a `posed` set spanning them. A bone the modder weighted
+                        // survives, inside the part's own table or not, and stays this part's own joint.
                         if (edited is { } read) edited = MeshSkin.WeightedOnly(read.Mesh, read.Skin);
                         if (edited is { } e)
                         {
@@ -977,98 +949,27 @@ public static class AssetExporter
 
         var skeleton = SubjectSkeleton(unionParts, bones.Path);
 
-        // The subject's candidacy roster, measured the way the BUILD measures it (ModBuilder's RosterProbe):
-        // bone table + narrow layout + presence + posed bones + the prefab's shadow and visibility flags. It
-        // is what decides which of the subject's bones a tail may offer, and it is read for the whole subject
-        // — the rows above cover only the parts this project materialized.
-        var candidacy = CandidacyRoster(roster, reader, logical => Dec(logical, required: false),
+        // What each part of the subject POSES — the bones its vertices weight — measured the way the build's
+        // roster probe measures it, for the subject's hidden bones. It is read for the whole subject: the rows
+        // above cover only the parts this project materialized.
+        var posedRoster = CandidacyRoster(roster, reader, logical => Dec(logical, required: false),
             measuredInLoop, cache, CandidacyKey,
             rosterDegraded, rosterUnreadable);
-        // The roster rows that produced no candidacy, as the build's own held-back list reads them: a
-        // wardrobe slot with an unmeasured part of its own certifies no coverage, and the wardrobe standing
-        // is what says which slot that part would have belonged to.
-        var unmeasured = candidacy is null || roster is null
-            ? Array.Empty<Migoto.PoolDerive.MissingPart>()
-            : roster.Parts
-                .Where(r => !candidacy.Any(c => string.Equals(c.Mesh, r.Mesh, StringComparison.OrdinalIgnoreCase)))
-                .Select(r => new Migoto.PoolDerive.MissingPart(r.Mesh, RosterUnmeasured, null,
-                    Migoto.PartPresence.Classify(r.Token, roster.Scheme)))
-                .ToArray();
         // Every measurement this run made is in; the memo is published once, best-effort, and nothing after
         // this point depends on it.
         cache.Flush();
-        // Filtering is SILENT by design: a bone left off was guaranteed a refusal at build time, so naming it
-        // would be a line per bone about work nobody asked for. Null out means UNFILTERED for that part,
-        // never "nothing is valid": a part the roster doesn't carry has unknown candidacy, and
-        // PoolDerive.PoolCandidates would read an unlisted target as an unconditional non-target — excluding
-        // its narrow, off-presence, shadow-off and withheld siblings all at once AND losing the part's own
-        // posed set, which is a genuine under-offer rather than the guaranteed-refusal omission this filter
-        // is for. The fallback is recorded, because the tail it writes isn't the filtered one.
-        HashSet<uint>? ValidFor(string slot)
-        {
-            if (candidacy is null) return null;
-            if (!candidacy.Any(p => string.Equals(p.Mesh, slot, StringComparison.OrdinalIgnoreCase)))
-            {
-                rosterDegraded?.Add(RosterUnfiltered);
-                return null;
-            }
-            return ValidTailBones(candidacy, slot, roster?.Scheme, unmeasured,
-                roster?.PartsPoolAlone ?? false);
-        }
-
-        // The bind each bone a part's armature carries stands under: the rule the build poses a replacement by
-        // (BindReference), over the candidates and coverage group the tail is filtered by, so a joint stands
-        // where the built mod pivots it. Null where candidacy is unknown, and the armature keeps the placement
-        // it has always had.
-        var referenceParts = new Dictionary<string, BindReference.Part?>(StringComparer.OrdinalIgnoreCase);
-        BindReference.Part? ReferencePart(string mesh)
-        {
-            if (referenceParts.TryGetValue(mesh, out var known)) return known;
-            var posed = candidacy?.FirstOrDefault(c => string.Equals(c.Mesh, mesh, StringComparison.OrdinalIgnoreCase))?.Posed;
-            if (posed is null || !skinsByMesh.TryGetValue(mesh, out var skin)) return referenceParts[mesh] = null;
-            var placed = new Lazy<Workbench.RigPlacement.Placed>(() => PlacedOf(mesh, skin));
-            return referenceParts[mesh] = new BindReference.Part(mesh, skin.BoneHashes, skin.BindPoses, posed,
-                new Lazy<(Matrix4x4?, string?)>(() => (placed.Value.Placement, placed.Value.Problem)),
-                new Lazy<string?>(() => placed.Value.Skeleton),
-                new Lazy<(Matrix4x4?, string?)>(() =>
-                {
-                    // read only for a part the placement hides; a stock mesh that won't decode is the reason
-                    try
-                    {
-                        return HiddenDisplay(mesh, skin) is { } shown
-                            ? (shown.Display, null) : (null, "its geometry can't be read to centre it");
-                    }
-                    catch (Exception e) when (e is not IOException)
-                    {
-                        return (null, $"its geometry can't be read to centre it ({e.Message})");
-                    }
-                }));
-        }
-        IReadOnlyDictionary<uint, Matrix4x4>? ReferenceFor(string slot)
-        {
-            if (candidacy is null || ReferencePart(slot) is not { } target) return null;
-            bool alone = roster?.PartsPoolAlone ?? false;
-            var (candidates, _) = Migoto.PoolDerive.PoolCandidates(candidacy, slot, alone);
-            var groups = Migoto.PoolDerive.VariantGroups(candidacy, roster?.Scheme, unmeasured, candidates, slot, alone);
-            var order = BindReference.SourceOrder(candidates.Select(c => c.Mesh),
-                groups.SelectMany(g => g.Members).Select(m => m.Mesh));
-            // Every glb this export writes is geometry authored under the relation it shows.
-            return BindReference.For(target, order.Select(ReferencePart).OfType<BindReference.Part>().ToList(),
-                    carryHidden: true)
-                .Reference;
-        }
 
         // The subject's hidden bones: the ones parts the game starts shrunk weight and no other part does.
         // Read over the whole roster, since the part being sent may weight a bone only a part outside this
         // session poses. A part whose placement can't be read counts as shown, which leaves its bones out
-        // of the set; unknown candidacy says nothing at all. Recorded beside each part's glb for the Blender
-        // session, with whether the game's own part already weights one of them and another bone.
+        // of the set; an unmeasured roster says nothing at all. Recorded beside each part's glb for the
+        // Blender session, with whether the game's own part already weights one of them and another bone.
         HashSet<uint>? hiddenBones = null;
-        if (candidacy is not null)
+        if (posedRoster is not null)
         {
             var hiddenPosed = new HashSet<uint>();
             var shownPosed = new HashSet<uint>();
-            foreach (var row in candidacy)
+            foreach (var row in posedRoster)
             {
                 bool shrunk = skinsByMesh.TryGetValue(row.Mesh, out var rowSkin)
                     && PlacedOf(row.Mesh, rowSkin).Placement is { } g && BindReference.Hidden(g);
@@ -1080,7 +981,7 @@ public static class AssetExporter
         PreviewMaps.HiddenFacts? HiddenFactsFor(string slot)
         {
             if (hiddenBones is not { Count: > 0 }) return null;
-            var posed = candidacy!.FirstOrDefault(c => string.Equals(c.Mesh, slot, StringComparison.OrdinalIgnoreCase))?.Posed;
+            var posed = posedRoster!.FirstOrDefault(c => string.Equals(c.Mesh, slot, StringComparison.OrdinalIgnoreCase)).Posed;
             bool mixes = posed is not null && posed.Any(hiddenBones.Contains) && posed.Any(b => !hiddenBones.Contains(b));
             return new PreviewMaps.HiddenFacts(hiddenBones.OrderBy(b => b).Select(b => b.ToString("x8")).ToList(),
                 mixes);
@@ -1091,14 +992,14 @@ public static class AssetExporter
             ct.ThrowIfCancellationRequested();
             try
             {
-                var reference = ReferenceFor(w.MeshName);
-                // the subject's other bones stand in the space this part's joints are shown in
+                // Every joint of the part's own table stands at the part's own bind, the skin the export
+                // read; the ancestors stand in the space this part's joints are shown in.
                 var shown = w.Shift is { } centre ? Workbench.HiddenPart.Display(w.Uprighting, centre) : w.Uprighting;
-                MeshGltf.ExportRiggedGlb(w.Mesh, StandUnder(w.Skin, reference), bones.Path, w.GlbOut,
+                MeshGltf.ExportRiggedGlb(w.Mesh, w.Skin, bones.Path, w.GlbOut,
                     w.BaseColorPng, w.NormalPng, w.PerSubmesh, w.ScenePaths, w.Uprighting, w.ConnectorRests,
-                    ExtraBones(skeleton, w.Skin.BoneHashes, shown, ValidFor(w.MeshName), reference),
+                    ExtraBones(skeleton, w.Skin.BoneHashes, shown),
                     m => log?.Report($"{PartNames.Display(w.Part)} · {m}"), MapWouldNotDecode, w.TextureTransport,
-                    previewMemo, w.Shift, HiddenFactsFor(w.MeshName));
+                    previewMemo, w.Shift, HiddenFactsFor(w.MeshName), ownBones: w.Skin.BoneHashes);
             }
             catch (IOException) { throw; }
             catch (Exception e)
@@ -1113,32 +1014,20 @@ public static class AssetExporter
         ct.ThrowIfCancellationRequested();
         if (combinedOut is not null && rigged.Count >= 2)
         {
-            // The UNION over the included parts, not any one part's: one shared armature, so there is no
-            // per-part tail to give. A lone session is where a part gets its exact set. One included slot
-            // whose candidacy is UNKNOWN takes the whole union to null: the parts share an armature, so
-            // narrowing it by the slots that did read would hide bones the unknown part may well have been
-            // able to paint, and unknown means offer everything.
-            HashSet<uint>? combinedValid = null;
-            if (candidacy is not null)
-            {
-                var union = new HashSet<uint>();
-                foreach (var slot in riggedSlots)
-                {
-                    var v = ValidFor(slot);   // records its own fallback
-                    if (v is null) { union = null; break; }
-                    union.UnionWith(v);
-                }
-                combinedValid = union;
-            }
-            // One armature serves every part, so a bone two of them place differently stands where the body
-            // places it, or the session's first part when it carries no body; the game result never depends on
-            // where a joint stood in Blender.
+            // One armature serves every part, so a bone two of them bind differently stands where the body
+            // binds it, or the session's first part when it carries no body; the game result never depends on
+            // where a joint stood in Blender. Every other bone of an included part's table stands at that
+            // part's own bind, read off its GAME skin, since an edited part's re-read skin lists only the
+            // bones its geometry rides.
             int lead = Math.Max(0, riggedTokens.FindIndex(IsBodyToken));
-            var leadReference = ReferenceFor(riggedSlots[lead]);
+            var leadFirst = Enumerable.Range(0, rigged.Count).OrderBy(i => i == lead ? 0 : 1)
+                .Select(i => (skinsByMesh.GetValueOrDefault(riggedSlots[i]) ?? rigged[i].Skin,
+                    riggedRests[i], rigged[i].ContextPose))
+                .ToList();
+            var tableRests = TableRests(leadFirst);
             MeshGltf.ExportCombinedRiggedGlb(rigged, bones.Path, combinedOut,
-                CombinedExtraBones(skeleton, rigged, combinedValid, leadReference, riggedRests[lead]),
-                m => log?.Report(m), MapWouldNotDecode, previewMemo, lead,
-                LeadRests(leadReference, riggedRests[lead]));
+                CombinedExtraBones(skeleton, rigged, new HashSet<uint>(tableRests.Keys), tableRests),
+                m => log?.Report(m), MapWouldNotDecode, previewMemo, lead, tableRests);
         }
         foreach (var name in missedTextures) unreadableTextures?.Add(name);
         if (parts.Any(part => part.GlbOut is not null
@@ -1192,51 +1081,50 @@ public static class AssetExporter
         }).ToList();
     }
 
-    /// <summary>The subject's parts as <see cref="Migoto.PoolDerive.PoolCandidates"/> reads them, assembled
-    /// the way the build's own roster probe assembles them: <c>m_BoneNameHashes</c> for the table, the skin
-    /// layout for narrowness, the part token against the wardrobe scheme for presence, the measured weighted
-    /// hashes for what it POSES, and the prefab's own shadow/visibility flags. Null roster in, null out —
-    /// candidacy unknown, and nothing is filtered.
+    /// <summary>What one roster row POSES: the bones its vertices give a nonzero summed weight, by slot
+    /// name.</summary>
+    private readonly record struct PosedPart(string Mesh, IReadOnlySet<uint> Posed);
+
+    /// <summary>What each of the subject's parts POSES, measured the way the build's own roster probe measures
+    /// it (the weighted hashes off the mesh's skin), for the subject's hidden bones. Null roster in, null out
+    /// — nothing is known about the subject, and no record names hidden bones.
     ///
-    /// <para>A part whose mesh won't read, or whose weights can't be measured, is left OUT of the roster
-    /// entirely. That mirrors the build, which holds such a part back from pool derivation: offering it with
-    /// its bone TABLE standing in for a posed set would put back exactly the bones the posed gate exists to
-    /// refuse. Its exclusively-posed bones therefore reach no tail.</para>
+    /// <para>A part whose mesh won't read, or whose weights can't be measured, is left OUT entirely: its
+    /// bone TABLE standing in for a posed set would name bones it does not move.</para>
     ///
     /// <para>EVERY row failing is a different answer from every row saying "poses nothing": the subject was
-    /// not measured at all, so candidacy is unknown and this returns null — a whole skeleton offered, as with
-    /// no roster. An empty list here would instead filter the entire tail away, silently and for reasons
-    /// (a bogus bundle, a game-locked read) that say nothing about what a build would accept.</para>
+    /// not measured at all, so this returns null, as with no roster. An empty list here would instead say
+    /// every part poses nothing, for reasons (a bogus bundle, a game-locked read) that say nothing about the
+    /// subject.</para>
     ///
     /// <para><paramref name="degraded"/> receives the slot name of every row dropped.
     /// <paramref name="unreadable"/> receives the subset whose BYTES were unavailable this run — the drops a
     /// rerun might not repeat. A row whose bundle read fine but whose mesh is absent or measures
     /// unmeasurable is a fact of the content: the same catalog serves the same bytes to every rerun, so it
-    /// lands in <paramref name="degraded"/> alone, and a caller deciding whether this run's tail is
+    /// lands in <paramref name="degraded"/> alone, and a caller deciding whether this run's result is
     /// repeatable reads <paramref name="unreadable"/>.</para>
     ///
     /// <para>This is the GAP pass: <paramref name="measured"/> holds the rows the export's own loop already
-    /// answered off the mesh fields it fetched for the export itself, and they are taken as they stand — the
-    /// rules that produced them are the ones below, through the one shared <see cref="CandidacyRow"/>. Only
+    /// answered off the mesh fields it fetched for the export itself, and they are taken as they stand. Only
     /// the rows left over cost anything here, and a row the memo can answer costs NOTHING: its key is minted
     /// from the manifest, so the memo is asked before the bundle is opened and a hit skips the bundle read
-    /// and the field fetch alike. The list comes back in ROSTER order whichever route filled each row, which
-    /// is the order <see cref="Migoto.PoolDerive.PartBones"/> must be supplied in.</para></summary>
-    private static List<Migoto.PoolDerive.PartBones>? CandidacyRoster(SubjectRoster? roster,
+    /// and the field fetch alike. The list comes back in ROSTER order whichever route filled each
+    /// row.</para></summary>
+    private static List<PosedPart>? CandidacyRoster(SubjectRoster? roster,
         Bundles.BundleReader reader, Func<string, byte[]?> dec,
-        IReadOnlyDictionary<string, Migoto.PoolDerive.PartBones> measured, CandidacyCache cache,
+        IReadOnlyDictionary<string, PosedPart> measured, CandidacyCache cache,
         Func<string, string, MeshSelector, string?> keyOf, ICollection<string>? degraded = null,
         ICollection<string>? unreadable = null)
     {
         if (roster is not { Parts.Count: > 0 }) return null;
-        var bones = new List<Migoto.PoolDerive.PartBones>();
+        var bones = new List<PosedPart>();
         foreach (var r in roster.Parts)
         {
             if (measured.TryGetValue(r.Mesh, out var already)) { bones.Add(already); continue; }
             // No failure fails the run, IOException included: this read is a supplement to the export's
             // own, which already ran and already raised the game-locked BUSY condition for the parts this
             // run writes. A sibling nobody asked to export must not turn a readable session into a failed
-            // one — it drops out of the roster, which only narrows what is offered.
+            // one — it drops out of the roster, and the hidden bones rest on the parts that did read.
             // The memo is consulted FIRST, before the bundle is touched: the key comes off the manifest,
             // so a hit costs no segment read and no de-XOR — which is the whole saving, the read being
             // far dearer than the scan it also spares. A hit is proof the very same bundle content held
@@ -1246,7 +1134,7 @@ public static class AssetExporter
             try
             {
                 key = keyOf(r.SourceBundle, r.Mesh, r.Which);
-                if (cache.TryGet(key) is { } hit) { bones.Add(CandidacyRow(r, roster.Scheme, hit)); continue; }
+                if (cache.TryGet(key) is { } hit) { bones.Add(new PosedPart(r.Mesh, hit.Posed)); continue; }
                 cache.BundleReads++;
                 var d = dec(r.SourceBundle);
                 // bytes unavailable RIGHT NOW — a lock or a missing file, which a rerun may not repeat
@@ -1261,32 +1149,19 @@ public static class AssetExporter
             // bundle doesn't hold, or one whose weights refuse measurement, refuses identically on every
             // rerun of the same catalog — degraded, but repeatable.
             if (field is null) { degraded?.Add(r.Mesh); continue; }
-            try { bones.Add(CandidacyRow(r, roster.Scheme, cache.Measure(key, field))); }
-            catch { degraded?.Add(r.Mesh); /* unmeasurable content ⇒ not a candidate, exactly as the build holds it back */ }
+            try { bones.Add(new PosedPart(r.Mesh, cache.Measure(key, field).Posed)); }
+            catch { degraded?.Add(r.Mesh); /* unmeasurable content: no statement of what it poses */ }
         }
         // Not one row measured ⇒ nothing was learned about this subject, which is not the same as learning
-        // that its parts pose nothing. Unknown offers everything.
+        // that its parts pose nothing.
         if (bones.Count == 0) { degraded?.Add(RosterUnfiltered); return null; }
         return bones;
     }
 
-    /// <summary>One roster row's candidacy: the mesh-derived triple joined to the half that comes off the
-    /// prefab and the wardrobe every run (presence, shadow, visibility — none of it cacheable, none of it in
-    /// the mesh's bytes). The single place the two halves meet, so the export loop's rows and the gap pass's
-    /// rows are assembled by exactly the same rules.</summary>
-    private static Migoto.PoolDerive.PartBones CandidacyRow(RosterPart r,
-        IReadOnlyList<Tables.PartScheme.Slot>? scheme, MeshCandidacy m) =>
-        new(r.Mesh, m.Table,
-            Narrow: m.Narrow,
-            Presence: Migoto.PartPresence.Classify(r.Token, scheme),
-            PosedBones: m.Posed,
-            CastsShadows: r.CastsShadows,
-            Visibility: r.Visibility);
-
     /// <summary>One per-part rigged glb waiting on the subject's skeleton (see
     /// <see cref="BuildRiggedGlbs"/>). <see cref="MeshName"/> is the recorded slot name — the key the
-    /// candidacy roster is joined on, which <see cref="Part"/> (a token on one route and a slot name on the
-    /// other) is not.</summary>
+    /// roster is joined on, which <see cref="Part"/> (a token on one route and a slot name on the other) is
+    /// not.</summary>
     private readonly record struct PendingLoneGlb(string Part, string MeshName, string GlbOut, UnityMesh Mesh,
         MeshSkin Skin, string? BaseColorPng, string? NormalPng,
         IReadOnlyList<(string? Base, string? Normal, string? Rmo)>? PerSubmesh,
@@ -1303,7 +1178,7 @@ public static class AssetExporter
     /// The whole subject's skeleton in the order its parts were read: every bone any part skins, named the
     /// way that part's export names it (its scene rig first, then the bone table, then a flat
     /// <c>bone_&lt;hash8&gt;</c>) so one bone reaches one armature node however many parts pose it. The first
-    /// part to name a bone fixes its path, and its rest where no bind reference places the bone.
+    /// part to name a bone fixes its path, and the rest an ancestor stands at.
     /// </summary>
     internal static IReadOnlyList<SubjectBone> SubjectSkeleton(
         IReadOnlyList<(MeshSkin Skin, IReadOnlyList<string>? BonePaths, Matrix4x4? Uprighting)> parts,
@@ -1326,20 +1201,8 @@ public static class AssetExporter
         return bones;
     }
 
-    /// <summary>A skin whose binds are restated to <paramref name="reference"/> wherever it names a bone:
-    /// the armature a part's glb carries then stands where the build poses the part's replacement. A bone the
-    /// part weights keeps its own bind, which is what the reference states for it; only a joint the part
-    /// tables and does not weight can move. The geometry and its weights are untouched.</summary>
-    internal static MeshSkin StandUnder(MeshSkin skin, IReadOnlyDictionary<uint, Matrix4x4>? reference) =>
-        reference is null ? skin : new MeshSkin
-        {
-            BoneHashes = skin.BoneHashes,
-            BindPoses = skin.BindPoses.Select((bind, i) =>
-                i < skin.BoneCount && reference.TryGetValue(skin.BoneHashes[i], out var stated) ? stated : bind).ToList(),
-        };
-
     /// <summary>Whether a part token names the item's body — <c>body</c>, <c>body1</c>, <c>P2_body_trans</c> —
-    /// the part a combined session's shared armature takes a disputed bone's place from.</summary>
+    /// the part whose bind a combined session's shared armature stands a disputed bone at.</summary>
     internal static bool IsBodyToken(string token)
     {
         var name = System.Text.RegularExpressions.Regex.Replace(token, "^P\\d+_", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -1348,61 +1211,45 @@ public static class AssetExporter
         return string.Equals(name[..letters], "body", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>The subject's bones a LONE part's armature carries on top of its own: everything the part
-    /// doesn't skin, placed the way that export places its own joints — bind rest composed with the
-    /// uprighting this glb bakes, so rig and geometry stand in one space.
+    /// <summary>The bones a LONE part's armature carries beside its own table (<paramref name="own"/>): the
+    /// subject's ancestors of those bones, so the table stands in its hierarchy, and nothing else. A build
+    /// lets a replacement weight only the part's own table, so no other bone of the subject is offered.
+    /// Each stands where the subject's skeleton rests it (<see cref="SubjectBone.BindRest"/>), composed with
+    /// the placement this glb shows the part in, so rig and geometry stand in one space.
     ///
-    /// <para><paramref name="valid"/> is the bones a build would let weight be painted onto for THIS part
-    /// (<see cref="ValidTailBones"/>); anything outside it is refused at build time whatever the modder
-    /// paints, so it is left off rather than offered. Null = candidacy unknown, and the whole skeleton is
-    /// offered as before. The part's OWN joints are untouched either way — this selects only the appended
-    /// tail, so a send that painted nothing still re-splits onto the same joint indices. An ANCESTOR of an
-    /// offered bone comes back whatever the filter says (see <see cref="OfferedTail"/>).</para></summary>
+    /// <para>The part's OWN joints are untouched — this selects only the appended tail, so a send that
+    /// painted nothing still re-splits onto the same joint indices (see <see cref="Ancestors"/> for why the
+    /// ancestors are hash-named joints rather than bare nodes).</para></summary>
     internal static IReadOnlyList<MeshGltf.ExtraBone> ExtraBones(IReadOnlyList<SubjectBone> skeleton,
-        IReadOnlyList<uint> own, Matrix4x4? uprighting, IReadOnlySet<uint>? valid = null,
-        IReadOnlyDictionary<uint, Matrix4x4>? reference = null)
+        IReadOnlyList<uint> own, Matrix4x4? uprighting)
     {
-        var offered = OfferedTail(skeleton, new HashSet<uint>(own), valid);
+        var offered = Ancestors(skeleton, new HashSet<uint>(own), new HashSet<uint>());
         var extras = new List<MeshGltf.ExtraBone>();
         foreach (var b in skeleton)
             if (offered.Contains(b.Hash))
-            {
-                var rest = RestOf(b, reference);
-                extras.Add(new MeshGltf.ExtraBone(b.Hash, b.Path, uprighting is { } g ? rest * g : rest));
-            }
+                extras.Add(new MeshGltf.ExtraBone(b.Hash, b.Path, uprighting is { } g ? b.BindRest * g : b.BindRest));
         return extras;
     }
 
-    /// <summary>Where a bone rests in the part's bind space: inverse of the bind the reference states for it
-    /// (the build's rule, <see cref="BindReference"/>), else the bind rest of the part that named it
-    /// first.</summary>
-    private static Matrix4x4 RestOf(SubjectBone bone, IReadOnlyDictionary<uint, Matrix4x4>? reference) =>
-        reference is not null && reference.TryGetValue(bone.Hash, out var stated) && Matrix4x4.Invert(stated, out var rest)
-            ? rest : bone.BindRest;
-
     /// <summary>
-    /// Which of <paramref name="skeleton"/>'s bones an appended tail offers: everything the geometry doesn't
-    /// already pose (<paramref name="posed"/>) that <paramref name="valid"/> admits — plus every skeleton
-    /// ANCESTOR of a bone that survived, whatever <paramref name="valid"/> says about the ancestor itself.
-    /// Returned as a hash set; the callers walk the skeleton to keep its order.
+    /// Which of <paramref name="skeleton"/>'s bones an appended tail carries: the bones of
+    /// <paramref name="wanted"/> the geometry doesn't already pose (<paramref name="posed"/>), plus every
+    /// skeleton ANCESTOR of a bone the armature carries. Returned as a hash set; the callers walk the
+    /// skeleton to keep its order.
     ///
-    /// <para>The ancestor clause is not a widening of the rule, it is what keeps the omission HONEST.
-    /// <c>MeshGltf</c>'s armature build registers every '/'-split prefix of an offered bone's path as a node,
-    /// so dropping an ancestor doesn't remove it from the file — it leaves it there stripped of its hash
-    /// suffix and parked at an identity world. Blender imports a joint's node ancestors as bones, so the
-    /// modder still gets something paintable, and paint on a hash-less joint is refused at Send as weight
-    /// outside the item's skeleton instead of meeting the build's posed gate, which names the bone it
-    /// refuses. Restoring the ancestor as a proper hash-named joint puts that refusal back:
-    /// pre-filter behaviour for a bone the filter has no way to hide anyway.</para>
+    /// <para>The ancestors are what hold the carried bones in their hierarchy. <c>MeshGltf</c>'s armature
+    /// build registers every '/'-split prefix of a joint's path as a node, so leaving an ancestor out would
+    /// not remove it from the file — it would sit there stripped of its hash suffix and parked at an
+    /// identity world. As a hash-named joint it stands where the subject binds it, and weight painted onto
+    /// it meets the send check that names a bone outside the part's own table.</para>
     /// </summary>
-    private static HashSet<uint> OfferedTail(IReadOnlyList<SubjectBone> skeleton, HashSet<uint> posed,
-        IReadOnlySet<uint>? valid)
+    private static HashSet<uint> Ancestors(IReadOnlyList<SubjectBone> skeleton, HashSet<uint> posed,
+        IReadOnlySet<uint> wanted)
     {
         var offered = new HashSet<uint>();
         foreach (var b in skeleton)
-            if (!posed.Contains(b.Hash) && (valid is null || valid.Contains(b.Hash)))
+            if (!posed.Contains(b.Hash) && wanted.Contains(b.Hash))
                 offered.Add(b.Hash);
-        if (valid is null) return offered;   // nothing was dropped, so nothing can need restoring
 
         // Every path the armature will carry a hash-named joint for: the tail so far, and the geometry's own
         // bones as the skeleton names them. An ancestor of ANY of them is a node this glb writes regardless.
@@ -1420,89 +1267,56 @@ public static class AssetExporter
         return offered;
     }
 
-    /// <summary>Where the lead part's build rule (<paramref name="reference"/>, in its bind space) stands each
-    /// bone it covers in a combined session: the rest each bind states, under the lead's
-    /// <paramref name="uprighting"/>. Null without a reference.</summary>
-    internal static IReadOnlyDictionary<uint, Matrix4x4>? LeadRests(IReadOnlyDictionary<uint, Matrix4x4>? reference,
-        Matrix4x4? uprighting)
+    /// <summary>Where a combined session stands each bone of its included parts' own tables: the rest the
+    /// FIRST part of <paramref name="leadFirst"/> to table the bone binds it at, composed with the placement
+    /// that part is shown in — or, for a part posed at its prefab's scene rests (its context pose), the
+    /// scene rest it is posed at. <paramref name="leadFirst"/> lists every included part's GAME skin with the
+    /// lead part first, so a bone two parts bind differently stands where the lead binds it, and every other
+    /// bone at its own part's bind. A bind that won't invert places nothing.</summary>
+    internal static IReadOnlyDictionary<uint, Matrix4x4> TableRests(
+        IReadOnlyList<(MeshSkin Skin, Matrix4x4? Shown, IReadOnlyList<Matrix4x4>? ContextPose)> leadFirst)
     {
-        if (reference is null) return null;
-        var rests = new Dictionary<uint, Matrix4x4>(reference.Count);
-        foreach (var (hash, bind) in reference)
-            if (Matrix4x4.Invert(bind, out var rest))
-                rests[hash] = uprighting is { } g ? rest * g : rest;
+        var rests = new Dictionary<uint, Matrix4x4>();
+        foreach (var (skin, shown, contextPose) in leadFirst)
+            for (int i = 0; i < skin.BoneCount && i < skin.BindPoses.Count; i++)
+            {
+                uint hash = skin.BoneHashes[i];
+                if (rests.ContainsKey(hash)) continue;
+                if (contextPose is not null && i < contextPose.Count) rests[hash] = contextPose[i];
+                else if (Matrix4x4.Invert(skin.BindPoses[i], out var rest))
+                    rests[hash] = shown is { } g ? rest * g : rest;
+            }
         return rests;
     }
 
-    /// <summary>The combined session's twin of <see cref="ExtraBones"/>: a bone no part in the session poses
-    /// stands where the lead part's reference places it (<paramref name="leadReference"/>, under the lead's
-    /// uprighting), else where the part it was READ from would have put it, since this glb bakes no one
-    /// uprighting of its own — each part carries its own.
+    /// <summary>The combined session's twin of <see cref="ExtraBones"/>: the bones of
+    /// <paramref name="ownTables"/> — the UNION of the included parts' own bone tables — that no part's skin
+    /// already lists, plus the ancestors that hold every carried bone (<see cref="Ancestors"/>). This glb
+    /// ships ONE shared armature every part binds to, so a part sees the bones its neighbours own; the send
+    /// check, not the armature, keeps each part to its own. A bone of an included table stands where
+    /// <paramref name="tableRests"/> stands it (<see cref="TableRests"/>); an ancestor stands where the
+    /// subject's skeleton rests it, under the placement of the part it was READ from, since this glb bakes no
+    /// one uprighting of its own — each part carries its own.
     ///
     /// <para>"Poses" is read off each part's skin, so every part handed here must already list only the
     /// bones its geometry rides (<see cref="MeshSkin.WeightedOnly"/> reduces an edited part's re-read skin
-    /// to that). A part whose skin still spans the subject leaves this with nothing to add: its stale
-    /// worlds place those bones instead.</para>
-    ///
-    /// <para><paramref name="valid"/> is the UNION of the included parts' valid tail sets
-    /// (<see cref="ValidTailBones"/>), not any one part's: this glb ships ONE shared armature every part
-    /// binds to, so a per-part tail is structurally impossible here. A bone valid for one included part and
-    /// not another is therefore offered — a lone session is where a part gets its exact set. Null =
-    /// candidacy unknown, and the whole skeleton is offered as before. An ANCESTOR of an offered bone comes
-    /// back whatever the filter says (see <see cref="OfferedTail"/>).</para></summary>
+    /// to that). A part whose skin still lists bones it does not ride leaves those to its stale worlds rather
+    /// than to the subject's.</para></summary>
     internal static IReadOnlyList<MeshGltf.ExtraBone> CombinedExtraBones(IReadOnlyList<SubjectBone> skeleton,
-        IReadOnlyList<MeshGltf.RiggedPart> parts, IReadOnlySet<uint>? valid = null,
-        IReadOnlyDictionary<uint, Matrix4x4>? leadReference = null, Matrix4x4? leadUprighting = null)
+        IReadOnlyList<MeshGltf.RiggedPart> parts, IReadOnlySet<uint> ownTables,
+        IReadOnlyDictionary<uint, Matrix4x4>? tableRests = null)
     {
         var posed = new HashSet<uint>();
         foreach (var p in parts)
             foreach (var h in p.Skin.BoneHashes) posed.Add(h);
-        var offered = OfferedTail(skeleton, posed, valid);
+        var offered = Ancestors(skeleton, posed, ownTables);
         var extras = new List<MeshGltf.ExtraBone>();
         foreach (var b in skeleton)
             if (offered.Contains(b.Hash))
-            {
-                // a bone the lead part's reference places stands beside the lead part, in its space
-                bool led = leadReference is not null && leadReference.ContainsKey(b.Hash);
-                var rest = RestOf(b, leadReference);
-                var g = led ? leadUprighting : b.Uprighting;
-                extras.Add(new MeshGltf.ExtraBone(b.Hash, b.Path, g is { } m ? rest * m : rest));
-            }
+                extras.Add(new MeshGltf.ExtraBone(b.Hash, b.Path,
+                    tableRests is not null && tableRests.TryGetValue(b.Hash, out var stood) ? stood
+                    : b.Uprighting is { } m ? b.BindRest * m : b.BindRest));
         return extras;
-    }
-
-    /// <summary>The bones a build would let weight be painted onto for <paramref name="part"/>: the union of
-    /// what its POOL CANDIDATES pose. Candidacy is <see cref="Migoto.PoolDerive.PoolCandidates"/> and nothing
-    /// else — the one seam the narrow/presence/shadow/visibility rules live at — and "poses" is nonzero
-    /// summed vertex weight, never mere bone-table membership, since a bone every candidate merely TABLES is
-    /// exactly what the build's posed gate refuses. Capture-only tier carriers are ranked out of the same
-    /// candidate set, so this union is the complete valid set with no carrier logic of its own.
-    ///
-    /// <para><paramref name="roster"/> is the whole subject's candidacy roster in roster order; a part it
-    /// left out (unreadable mesh, unmeasurable weights) counts as posing nothing, mirroring the build, which
-    /// holds such a part back from pool derivation altogether. <paramref name="part"/> is a slot name,
-    /// matched the way <see cref="Migoto.PoolDerive.PoolCandidates"/> matches its target.</para>
-    ///
-    /// <para>Plus what the outfit's own alternation covers: a bone with an on-screen poser in every
-    /// variant×context state the target displays in is posed whatever the player wears, so a build accepts
-    /// paint on it even though no single such poser is a candidate
-    /// (<see cref="Migoto.PoolDerive.VariantGroups"/>). <paramref name="schemeSlots"/> is the outfit's
-    /// wardrobe and <paramref name="heldBack"/> the roster rows this run could not measure; without the
-    /// wardrobe only the target's own arm can certify, which is the under-offering direction the build's
-    /// own posed gate backstops.</para></summary>
-    internal static HashSet<uint> ValidTailBones(IReadOnlyList<Migoto.PoolDerive.PartBones> roster, string part,
-        IReadOnlyList<Tables.PartScheme.Slot>? schemeSlots = null,
-        IReadOnlyList<Migoto.PoolDerive.MissingPart>? heldBack = null,
-        bool partsPoolAlone = false)
-    {
-        var (candidates, _) = Migoto.PoolDerive.PoolCandidates(roster, part, partsPoolAlone);
-        var valid = new HashSet<uint>();
-        foreach (var c in candidates) valid.UnionWith(c.Posed);
-        foreach (var g in Migoto.PoolDerive.VariantGroups(roster, schemeSlots,
-                     heldBack ?? Array.Empty<Migoto.PoolDerive.MissingPart>(), candidates, part,
-                     partsPoolAlone))
-            valid.UnionWith(g.GroupBones);
-        return valid;
     }
 
     /// <summary>
@@ -1825,7 +1639,10 @@ public static class AssetExporter
                 if (texture.IsRamp || texture.Bundle is null) continue;
                 string png = Path.Combine(texDir,
                     WorkspaceTextureName(partTex, texture, subjectSlug));
-                if (!File.Exists(png)) { missed?.Add(texture.Name); continue; }
+                // A picture this run could not put on disk is named to the caller and still keeps its row:
+                // the glb writer finds nothing to read there, and the record beside the file then names the
+                // slot as not sent, which is what lets a send back leave the slot as it is.
+                if (!File.Exists(png)) missed?.Add(texture.Name);
                 var input = texture.IsBaseColor ? TargetInputKind.BaseColor
                     : texture.IsNormal ? TargetInputKind.Normal
                     : texture.IsRmo ? TargetInputKind.Rmo

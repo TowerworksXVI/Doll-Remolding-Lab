@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Remold.Core;
+using Remold.Core.Bundles;
 using Remold.Core.Migoto;
 using Remold.Core.Project;
 using Remold.Core.Tables;
@@ -128,6 +129,10 @@ public sealed partial class EditPageVm : ObservableObject
         _meshEditReads.Clear();
         _hiddenParts.Clear();
         _hiddenReads.Clear();
+        _replaceNotes.Clear();
+        _replaceNoteReads.Clear();
+        _weightsWarnings.Clear();
+        _weightsReads.Clear();
         _meshEditEpoch++;
         ForgetInstallReads();
         _busy.Clear();
@@ -415,8 +420,12 @@ public sealed partial class EditPageVm : ObservableObject
                 Subject = subject.Subject,
                 Outfit = subject.Outfit,
                 InspectorHeader = label,
+                Problem = _shell.ItemProblem(subject.Subject, subject.Outfit),
+                HasMesh = parts.Count == 0 || parts.Any(part => part.HasMesh),
             };
-            root.Detail = Join(ambiguous.Contains(label) ? subject.Outfit : "",
+            // the stem tells two rows apart only where it is not the label itself
+            root.Detail = Join(ambiguous.Contains(label)
+                    && !string.Equals(subject.Outfit, label, StringComparison.OrdinalIgnoreCase) ? subject.Outfit : "",
                 Catalog.Plural(parts.Count, Strings.EditPartCount_One(parts.Count), Strings.EditPartCount_Other(parts.Count)));
             root.InspectorDetail = root.Detail;
             foreach (var part in parts) root.Children.Add(part);
@@ -451,6 +460,7 @@ public sealed partial class EditPageVm : ObservableObject
         // slot under it, which is the shipped workbench's part row exactly. An install that cannot name the
         // token leaves the renderer slot standing as the title rather than an empty one.
         string title = PartTitle(part);
+        bool hasMesh = HasMesh(part);
         // The lod0 mesh the project recorded when it opened the part. It is a label, never identity, and it
         // is off the row now that the slot is the row's own subtitle — the filter still finds a part by it.
         string mesh = board.Lod0MeshName(part);
@@ -468,6 +478,8 @@ public sealed partial class EditPageVm : ObservableObject
             Subject = part.Subject,
             Outfit = part.Outfit,
             InspectorHeader = title,
+            HasMesh = hasMesh,
+            SharingSource = () => _shell.PartSharing(part),
             Detail = part.RendererSlot,
             // The token itself too, so the game's own word finds the part whatever language the title is in.
             FilterExtra = Join(_shell.PartToken(part) ?? "", part.RendererSlot, mesh),
@@ -501,13 +513,16 @@ public sealed partial class EditPageVm : ObservableObject
             // The failed read is the one a retry can fix, and saying it as "this part isn't in the current
             // game files" is a lie about the install told for the rest of the session.
             node.OriginalsNote = node.IsReadingOriginals || node.MapGroups.Count > 0 ? null
+                : _resolveHeld.Contains(Key(part)) ? GameFilesGate.Held
                 : _resolveFailures.Contains(Key(part)) ? Strings.EditOriginalsReadFailed
-                : resolved is null ? Strings.EditOriginalsNotInstalled : Strings.EditOriginalsUnreadable;
+                : resolved is null ? Strings.EditOriginalsNotInstalled
+                // a part drawn with no material has no original maps to show, and nothing failed
+                : resolved.Materials.Count == 0 ? null : Strings.EditOriginalsUnreadable;
         }
 
         node.HasEditBadge = ordered.Any(e => e.Kind == EditDefinitionKind.Content);
         // A part previews the original geometry: what its edits start from.
-        AdoptMesh(node, MeshKey(part, null));
+        if (hasMesh) AdoptMesh(node, MeshKey(part, null));
         return node;
     }
 
@@ -535,6 +550,8 @@ public sealed partial class EditPageVm : ObservableObject
             EditLabel = edit.Label,
             HasEditBadge = edit.Kind == EditDefinitionKind.Content,
             HasMeshEdit = meshEdited,
+            HasMesh = HasMesh(part),
+            SharingSource = () => _shell.PartSharing(part),
         };
         node.InspectorDetail = edit.Kind == EditDefinitionKind.Hide
             ? Strings.EditHideEditOn(PartTitle(part))
@@ -547,13 +564,33 @@ public sealed partial class EditPageVm : ObservableObject
         if (edit.Kind == EditDefinitionKind.Content)
         {
             foreach (var map in BuildMapGroups(board, reference, meshEdited)) node.MapGroups.Add(map);
-            AdoptMesh(node, MeshKey(part, edit.Id));
+            if (node.HasMesh) AdoptMesh(node, MeshKey(part, edit.Id));
             // The edit inspector carries the same two Blender opens, so it carries the same gate.
             node.MeshEditBlock = _meshEditBlocks.TryGetValue(Key(part), out string? meshBlock)
                 ? meshBlock : null;
             // …and the note on how it opens there. A hide edit's row has neither: it has no Blender opens,
             // so it says nothing about how the part opens in Blender.
             node.StartsHidden = _hiddenParts.Contains(Key(part));
+            // A replacement compatibility mode cannot build, or one that loses the game's expressions, says so
+            // on its own row, read with the tree rather than on selection, so the warning stands before
+            // anyone builds.
+            if (meshEdited)
+            {
+                // a read that settles at once lands in the memo before this row joins the tree
+                if (!_replaceNotes.ContainsKey(Key(part))) _ = ReplaceNotesAsync(part);
+                if (_replaceNotes.TryGetValue(Key(part), out var notes)) ApplyReplaceNotes(node, notes);
+                // …and a new mesh weighted outside the part's own bones, which the Build page blocks. The
+                // answer belongs to the mesh file, so each rebuild asks again: a file sent back with its
+                // weights moved drops the warning. A read that settles at once lands in the memo before this
+                // row joins the tree, so the memo is read after the ask; a slower one finds the row there.
+                if (board.Slots(edit.Id).FirstOrDefault(state => state.Slot.Input == TargetInputKind.Geometry
+                        && state.ProjectAsset is not null)?.ProjectAsset?.File is { Length: > 0 } meshFile)
+                {
+                    _ = ReadWeightsWarningAsync(part, edit.Id, meshFile);
+                    if (_weightsWarnings.TryGetValue(edit.Id, out var kept) && kept.File == meshFile)
+                        node.WeightsWarning = kept.Warning;
+                }
+            }
 
             // Each of the edit's own materials is also a child row, closed by default, whose inspector is
             // that one material's slice of the pane above: the SAME group object, so its cards, thumbs and
@@ -563,6 +600,7 @@ public sealed partial class EditPageVm : ObservableObject
             for (int m = 0; m < node.MapGroups.Count; m++)
             {
                 var group = node.MapGroups[m];
+                if (!group.IsMaterial) continue;
                 var material = new EditNodeVm
                 {
                     Kind = EditNodeKind.Material,
@@ -609,6 +647,15 @@ public sealed partial class EditPageVm : ObservableObject
             ? slots.Where(state => state.Slot.Domain == TargetSlotDomain.EditOutput
                 && state.Slot.SubmeshIndex is not null).ToList()
             : new List<EditSlotState>();
+
+        // a part with no mesh binds its one image, which is no material: one card, no heading, no shading
+        if (slots.Where(state => state.Slot.Input == TargetInputKind.Image).ToList() is { Count: > 0 } images)
+        {
+            yield return new EditMapGroupVm("", new[] { new EditMapSetVm("",
+                images.Select(state => BuildCard(all, edit, state, gameMaterialPosition: null)).ToList()) },
+                isMaterial: false);
+            yield break;
+        }
 
         if (outputs.Count == 0)
         {
@@ -666,6 +713,9 @@ public sealed partial class EditPageVm : ObservableObject
             .OrderBy(group => group.Key)
             .ToList();
 
+        // Every group is filed under its material position and the list is the game's own order: the
+        // modder counts materials in it, and the row's "material N of M" is its place in it.
+        var byPosition = new List<(int Position, EditMapGroupVm Group)>();
         foreach (var group in folded)
         {
             var donorSets = group.OrderBy(set => set.Submesh).ToList();
@@ -675,29 +725,30 @@ public sealed partial class EditPageVm : ObservableObject
             string? materialName = resolved?.Materials?.FirstOrDefault(material =>
                 material.MaterialSlotIndex == group.Key)?.Material.Name;
             string title = string.IsNullOrEmpty(materialName) ? Strings.MaterialByPosition(group.Key) : materialName;
-            yield return new EditMapGroupVm(title, sets,
-                BuildShadingRow(edit, group.Key, title, all));
+            byPosition.Add((group.Key, new EditMapGroupVm(title, sets,
+                BuildShadingRow(edit, group.Key, title, all))));
         }
 
-        // Keep the installed inventory truthful even where no replacement output folds onto a material.
-        // These are stand-ins: the replacement draws none of their pictures. A measured surplus/zero-count
-        // position additionally carries the no-draw refusal on each card rather than disappearing.
+        // Keep the installed inventory truthful even where no replacement output folds onto a material:
+        // the replacement has no faces on it, and its cards are the original maps saying so. A measured
+        // surplus/zero-count position additionally carries the no-draw refusal on each card rather than
+        // disappearing.
         var represented = folded.Select(group => group.Key).ToHashSet();
         foreach (var group in slots.Where(state => state.Slot.Domain == TargetSlotDomain.Game
                      && !represented.Contains(state.Slot.MaterialSlotIndex
                          ?? state.Slot.SubmeshIndex ?? 0))
-                 .GroupBy(state => state.Slot.MaterialSlotIndex ?? state.Slot.SubmeshIndex ?? 0)
-                 .OrderBy(group => group.Key))
+                 .GroupBy(state => state.Slot.MaterialSlotIndex ?? state.Slot.SubmeshIndex ?? 0))
         {
             var cards = group.OrderBy(state => Order(state.Slot.Input))
                 .ThenBy(state => state.Slot.ShaderProperty ?? "", StringComparer.Ordinal)
                 .Select(state => BuildCard(all, edit, state, gameMaterialPosition: null,
-                    role: EditCardRole.StandIn)).ToList();
+                    role: EditCardRole.StandIn, noFacesUse: true)).ToList();
             string title = group.Select(state => state.Slot.Material?.Name)
                 .FirstOrDefault(name => !string.IsNullOrEmpty(name)) ?? Strings.MaterialByPosition(group.Key);
-            yield return new EditMapGroupVm(title, new[] { new EditMapSetVm("", cards) },
-                BuildShadingRow(edit, group.Key, title, all));
+            byPosition.Add((group.Key, new EditMapGroupVm(title, new[] { new EditMapSetVm("", cards) },
+                BuildShadingRow(edit, group.Key, title, all))));
         }
+        foreach (var (_, group) in byPosition.OrderBy(entry => entry.Position)) yield return group;
     }
 
     /// <summary>A bare part's own inspector cards: the ORIGINAL maps the install draws, one group per
@@ -712,6 +763,20 @@ public sealed partial class EditPageVm : ObservableObject
         LegacyResolvedPart? resolved)
     {
         if (resolved is null) yield break;
+        // a part with no mesh is its one image: the card a first edit starts from stands on that image
+        if (resolved.Image is not null)
+        {
+            var reference = new EditSlotRef(new EditRef(part, "", ""), "", TargetInputKind.Image,
+                TargetSlotDomain.Game, null, null, null);
+            var sharing = SharingOf(reference);
+            var card = new EditMapCardVm(reference, BindingKind.TargetGameValue, boundFile: null,
+                gameTextureName: _shell.GameTextureName(reference), role: EditCardRole.FirstEdit,
+                sharing: sharing.Kind, sharingUses: sharing.Uses, subjectRead: sharing.Read);
+            AdoptThumb(card);
+            yield return new EditMapGroupVm("", new[] { new EditMapSetVm("", new[] { card }) },
+                isMaterial: false);
+            yield break;
+        }
         foreach (var material in (resolved.Materials ?? Array.Empty<LegacyResolvedMaterial>())
                      .OrderBy(candidate => candidate.MaterialSlotIndex))
         {
@@ -834,8 +899,10 @@ public sealed partial class EditPageVm : ObservableObject
     /// where the group's fold answered. Null on a game-domain slot, whose own position is the answer.</param>
     /// <param name="role">Which of the three cards this is. A game-domain card on a mesh-edited edit is a
     /// stand-in; everything else the session addresses is the edit's own.</param>
+    /// <param name="noFacesUse">A stand-in under a material the replacement has no faces on (see
+    /// <see cref="EditMapCardVm.NoFacesUse"/>).</param>
     private EditMapCardVm BuildCard(IReadOnlyList<EditSlotState> all, EditRef edit, EditSlotState state,
-        int? gameMaterialPosition, EditCardRole role = EditCardRole.Edited)
+        int? gameMaterialPosition, EditCardRole role = EditCardRole.Edited, bool noFacesUse = false)
     {
         var reference = new EditSlotRef(edit, state.Slot.Id, state.Slot.Input, state.Slot.Domain,
             state.Slot.MaterialSlotIndex, state.Slot.Material?.Name, state.ProjectAsset?.File,
@@ -864,7 +931,7 @@ public sealed partial class EditPageVm : ObservableObject
             sharing.Kind,
             sharing.Uses,
             sharing.Read,
-            boundLabel: state.ProjectAsset?.Label);
+            boundLabel: state.ProjectAsset?.Label) { NoFacesUse = noFacesUse };
         AdoptThumb(card);
         return card;
     }
@@ -898,7 +965,11 @@ public sealed partial class EditPageVm : ObservableObject
 
     private static bool IsTextureInput(TargetInputKind input) => input is
         TargetInputKind.BaseColor or TargetInputKind.Normal or TargetInputKind.Rmo
-        or TargetInputKind.Blend or TargetInputKind.Ramp or TargetInputKind.Texture;
+        or TargetInputKind.Blend or TargetInputKind.Ramp or TargetInputKind.Texture or TargetInputKind.Image;
+
+    /// <summary>Whether a part has a mesh: every part names the renderer that draws it, except the one image
+    /// of a single image, which has none.</summary>
+    private static bool HasMesh(TargetPart part) => part.RendererSlot.Length > 0;
 
     private static bool HasDrawableCarrier(LegacyResolvedPart? resolved, int? materialPosition)
     {
@@ -916,7 +987,9 @@ public sealed partial class EditPageVm : ObservableObject
     private string PartTitle(TargetPart part)
     {
         string token = _shell.PartToken(part) ?? "";
-        return token.Length > 0 ? PartNames.Display(token) : part.RendererSlot;
+        // a part that names no renderer is its item's one image, called by the item's name
+        return token.Length > 0 ? PartNames.Display(token)
+            : HasMesh(part) ? part.RendererSlot : _shell.SubjectLabel(part.Subject, part.Outfit);
     }
 
     // A part the install refused, kept by part so the sentence survives the next status line. Cleared for a
@@ -969,6 +1042,68 @@ public sealed partial class EditPageVm : ObservableObject
         return answer;
     }
 
+    // What a replacement of a part warns about, by part, kept like the mesh-edit gate's answers: only a
+    // settled read is kept, since a part the game was holding answers nothing. The in-flight reads sit
+    // beside them.
+    private readonly Dictionary<string, PartReplaceNotes> _replaceNotes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task<PartReplaceNotes?>> _replaceNoteReads = new(StringComparer.Ordinal);
+
+    /// <summary>What a replacement of one part warns about: the settled answer, or the read the first ask
+    /// started. The answer lands on each of the part's edit rows that replaces its mesh.</summary>
+    private Task<PartReplaceNotes?> ReplaceNotesAsync(TargetPart part)
+    {
+        string key = Key(part);
+        if (_replaceNotes.TryGetValue(key, out var settled)) return Task.FromResult<PartReplaceNotes?>(settled);
+        if (_replaceNoteReads.TryGetValue(key, out var inFlight)) return inFlight;
+        var read = ReadReplaceNotesAsync(part, key);
+        if (!read.IsCompleted) _replaceNoteReads[key] = read;
+        return read;
+    }
+
+    private async Task<PartReplaceNotes?> ReadReplaceNotesAsync(TargetPart part, string key)
+    {
+        int epoch = _meshEditEpoch;
+        PartReplaceNotes? answer;
+        try { answer = await _shell.ReplaceNotesAsync(part); }
+        catch { answer = null; }   // an unreadable part warns of nothing; its build says what went wrong
+        if (epoch != _meshEditEpoch) return answer;   // another session took the page mid-read
+        _replaceNoteReads.Remove(key);
+        if (answer is null) return null;
+        _replaceNotes[key] = answer;
+        foreach (var node in Flatten(Nodes))
+            if (node.IsContentEdit && node.HasMeshEdit && node.Part is { } p && Key(p) == key)
+                ApplyReplaceNotes(node, answer);
+        return answer;
+    }
+
+    // The stray-weights warning of each edit's mesh file, by edit, with the file it was read for. A read in
+    // flight for the same edit and file is not started twice.
+    private readonly Dictionary<string, (string File, string? Warning)> _weightsWarnings = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _weightsReads = new(StringComparer.Ordinal);
+
+    private async Task ReadWeightsWarningAsync(TargetPart part, string editId, string meshFile)
+    {
+        string reading = editId + "\u001f" + meshFile;
+        if (!_weightsReads.Add(reading)) return;
+        int epoch = _meshEditEpoch;
+        string? warning;
+        try { warning = await _shell.ReplacementWeightsWarningAsync(part, meshFile); }
+        catch { warning = null; }   // an unreadable file warns of nothing here; its build says what went wrong
+        if (epoch != _meshEditEpoch) return;   // another session took the page mid-read
+        _weightsReads.Remove(reading);
+        _weightsWarnings[editId] = (meshFile, warning);
+        foreach (var node in Flatten(Nodes))
+            if (node.IsContentEdit && node.HasMeshEdit && node.EditDefinitionId == editId)
+                node.WeightsWarning = warning;
+    }
+
+    /// <summary>Put a part's replacement warnings on one of its edit rows that replaces its mesh.</summary>
+    private static void ApplyReplaceNotes(EditNodeVm node, PartReplaceNotes notes)
+    {
+        node.CompatibilityWarning = notes.CompatibilityRefusal is { } why ? Strings.EditCompatibilityWarning(why) : null;
+        node.ExpressionsWarning = notes.LosesExpressions ? Strings.EditExpressionsWarning : null;
+    }
+
     private Task<string?> MeshEditBlockAsync(TargetPart part)
     {
         string key = Key(part);
@@ -1007,6 +1142,8 @@ public sealed partial class EditPageVm : ObservableObject
     // it causes does not ask again and fail again in a loop — and kept apart from them because the two are
     // different news: one is an install without the part, the other is a read that can be run again.
     private readonly HashSet<string> _resolveFailures = new(StringComparer.Ordinal);
+    // The failures among those that were a file the running game holds, which the part's line names.
+    private readonly HashSet<string> _resolveHeld = new(StringComparer.Ordinal);
     private int _resolveEpoch;
     private int _resolveRebuildGeneration;
 
@@ -1021,6 +1158,7 @@ public sealed partial class EditPageVm : ObservableObject
             _resolvedParts.Clear();
             _resolveReads.Clear();
             _resolveFailures.Clear();
+            _resolveHeld.Clear();
             _resolveEpoch++;
             Interlocked.Increment(ref _resolveRebuildGeneration);
         }
@@ -1051,6 +1189,7 @@ public sealed partial class EditPageVm : ObservableObject
         {
             string key = Key(part);
             if (!_resolveFailures.Remove(key)) return false;
+            _resolveHeld.Remove(key);
             _resolvedParts.Remove(key);
         }
         Rebuild();
@@ -1080,9 +1219,9 @@ public sealed partial class EditPageVm : ObservableObject
         // as a plain null answer it would say the install does not have this part, which is a different
         // fact with no way out of it. What retires it is a force rescan or the modder coming back to the
         // row (RetryOriginalsRead) — the way out the card area's own line names.
-        bool threw = false;
+        bool threw = false, held = false;
         try { answer = await _shell.ResolvePartAsync(part); }
-        catch { threw = true; }
+        catch (Exception e) { threw = true; held = e is GameFileHeldException; }
         // Under the tree's own gate: the read can land on a worker while a redraw is reading these.
         lock (_changeGate)
         {
@@ -1090,6 +1229,7 @@ public sealed partial class EditPageVm : ObservableObject
             _resolveReads.Remove(key);
             _resolvedParts[key] = answer;
             if (threw) _resolveFailures.Add(key); else _resolveFailures.Remove(key);
+            if (held) _resolveHeld.Add(key); else _resolveHeld.Remove(key);
             // The cards this answer decides are built with the tree, so the tree is what redraws them. A
             // burst of answers shares one redraw; a rebuild that finds every part settled asks for nothing,
             // so the coalesced redraw cannot chase its own tail.
@@ -1456,6 +1596,9 @@ public sealed partial class EditPageVm : ObservableObject
     partial void OnSelectedNodeChanged(EditNodeVm? value)
     {
         if (value is null) return;
+        // Arriving on any row of an item whose last read the running game blocked reads the item again; the
+        // redraw that read lands on is what fills the row in.
+        if (!_restoringSelection && value.Subject.Length > 0) _shell.RetryHeldSubjectRead(value.Subject, value.Outfit);
         // Arriving on a bare part whose map read failed asks the install again — the retry its own line
         // sends the modder back to the row for. A rebuild's restore is not an arrival, so the retry's own
         // failure cannot start the next one.
@@ -1474,7 +1617,7 @@ public sealed partial class EditPageVm : ObservableObject
     {
         // Selecting a row with Blender opens also starts the mesh-edit gate's read, so the buttons settle
         // while the previews render; the answer lands on every row of the part.
-        if ((node.IsPart || node.IsContentEdit) && node.Part is { } gated)
+        if ((node.IsPart || node.IsContentEdit) && node.HasMesh && node.Part is { } gated)
         {
             _ = MeshEditBlockAsync(gated);
             _ = HiddenPartAsync(gated);
@@ -1487,7 +1630,7 @@ public sealed partial class EditPageVm : ObservableObject
 
     private async Task LoadMeshPreviewAsync(EditNodeVm node)
     {
-        if (node.NeedsMeshPreview && MeshSource(node) is { } source)
+        if (node.HasMesh && node.NeedsMeshPreview && MeshSource(node) is { } source)
         {
             int request = node.BeginMeshPreviewRequest();
             var (preview, threw) = await Guarded(source);
@@ -2284,7 +2427,8 @@ public sealed partial class EditPageVm : ObservableObject
         }
         if (card.Role == EditCardRole.StandIn)
         {
-            Status = Strings.CannotApplyHere(Path.GetFileName(path)) + " " + Strings.MapStandInNotDroppable;
+            Status = Strings.CannotApplyHere(Path.GetFileName(path)) + " "
+                + (card.NoFacesUse ? Strings.MapNoFacesUseMaterial : Strings.MapStandInNotDroppable);
             return;
         }
         if (card.Role == EditCardRole.FirstEdit)

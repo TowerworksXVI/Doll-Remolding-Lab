@@ -53,7 +53,8 @@ public sealed class SubjectModelCache
             // The old caller can finish, but its answer must not repopulate the new install's cache.
             if (generation != _generation) return made;
             var result = _models.GetOrAdd(key, made);
-            if (ReferenceEquals(result, made)) SignalChanged();
+            bool wasHeld = _held.TryRemove(key, out _);
+            if (ReferenceEquals(result, made) || wasHeld) SignalChanged();
             return result;
         }
     }
@@ -85,6 +86,35 @@ public sealed class SubjectModelCache
     private readonly ConcurrentDictionary<SubjectKey, byte> _unreadable =
         new(SubjectKeyComparer.Instance);
 
+    /// <summary>Drop a read that ended without a model, for a subject the install can now answer for in a way
+    /// it could not when the read ran: a game model found again once the game is searched.</summary>
+    public void ForgetUnreadable(string character, string stem)
+    {
+        if (_unreadable.TryRemove(new SubjectKey(character, stem), out _)) SignalChanged();
+    }
+
+    /// <summary>Record that the last read of one subject was blocked by a file the running game holds. Not
+    /// an answer about the install, so it is kept apart from <see cref="MarkUnreadable"/>: the next build of
+    /// the subject that succeeds drops it, and <see cref="TakeHeld"/> hands it to a retry.</summary>
+    public void MarkHeld(string character, string stem)
+    {
+        if (_held.TryAdd(new SubjectKey(character, stem), 0)) SignalChanged();
+    }
+
+    /// <summary>Whether the last read of this subject was blocked by a held file.</summary>
+    public bool IsHeld(string character, string stem) =>
+        _held.ContainsKey(new SubjectKey(character, stem));
+
+    /// <summary>Drop the held mark for a retry, answering whether there was one.</summary>
+    public bool TakeHeld(string character, string stem)
+    {
+        if (!_held.TryRemove(new SubjectKey(character, stem), out _)) return false;
+        SignalChanged();
+        return true;
+    }
+
+    private readonly ConcurrentDictionary<SubjectKey, byte> _held = new(SubjectKeyComparer.Instance);
+
     /// <summary>Drop every memoized model and every recorded failure, for a re-read of the game.</summary>
     public void Clear()
     {
@@ -93,6 +123,7 @@ public sealed class SubjectModelCache
             _generation++;
             _models.Clear();
             _unreadable.Clear();
+            _held.Clear();
             SignalChanged();
         }
     }

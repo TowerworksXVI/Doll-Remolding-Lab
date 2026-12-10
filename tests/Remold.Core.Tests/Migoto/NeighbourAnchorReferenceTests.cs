@@ -15,9 +15,10 @@ using Xunit;
 namespace Remold.Core.Tests.Migoto;
 
 /// <summary>
-/// A Replace whose new mesh weights none of the replaced part's own bones is drawn as part of a neighbouring
-/// part, and it still builds every bone where the Blender export of the replaced part showed it: the bind
-/// each bone is posed under is stated for the replaced part, never for the part the draw is hosted at.
+/// Compatibility mode's account of a Replace whose new mesh weights only a bone the replaced part lists and
+/// does not move: it is drawn as part of a neighbouring part that moves the bone, and it still poses every
+/// bone under the bind the replaced part's side states for it — the bind each bone is posed under is stated
+/// for the replaced part, never for the part the draw is hosted at.
 /// </summary>
 public class NeighbourAnchorReferenceTests : IDisposable
 {
@@ -38,7 +39,7 @@ public class NeighbourAnchorReferenceTests : IDisposable
     /// <summary>The neighbour's bones: the part the draw is hosted at.</summary>
     private static readonly uint[] BodyBones = { 0x00000101, 0x00000102 };
 
-    /// <summary>The replaced part's own bone. The new mesh weights none of it.</summary>
+    /// <summary>The bone the replaced part's mesh moves. The new mesh weights none of it.</summary>
     private static readonly uint[] AccBones = { 0x00000103 };
 
     /// <summary>The one bone the new mesh is weighted to, which only the neighbour moves.</summary>
@@ -74,10 +75,17 @@ public class NeighbourAnchorReferenceTests : IDisposable
     /// its rig, or why that can't be read. <paramref name="neighbourLyingDown"/> gives the neighbour a rig of
     /// its own that stands it a quarter turn up, which states the union in scene-rest space.
     /// <paramref name="lenderBind"/> adds a third part ahead of both in roster order, moving only the ridden
-    /// bone and binding it under that bind.</summary>
+    /// bone and binding it under that bind.
+    ///
+    /// <para>By default the accessory is the part replaced: it lists <see cref="Ridden"/> without moving it,
+    /// and comes ahead of the body in roster order, so the body, last of the parts listing every bone the new
+    /// mesh rides, hosts the draw. <paramref name="bodyReplaced"/> turns that around for a Replace of the
+    /// body: the body lists the accessory's bone without moving it, and the accessory comes last.</para></summary>
     private BuildEnv MakeEnv(Func<string, (Matrix4x4?, string?)> placementOf, bool neighbourLyingDown = false,
-        Matrix4x4? lenderBind = null)
+        Matrix4x4? lenderBind = null, bool bodyReplaced = false)
     {
+        uint[]? bodyListed = bodyReplaced ? AccBones : null;
+        uint[]? accListed = bodyReplaced ? null : new[] { Ridden };
         string bb = Path.Combine(_root, "sb.bundle");
         string ba = Path.Combine(_root, "sa.bundle");
         string bt = Path.Combine(_root, "st.bundle");
@@ -91,8 +99,10 @@ public class NeighbourAnchorReferenceTests : IDisposable
                     new SyntheticBundle.RigNode("chest", 0, 0f, 0f, 0f),
                 },
                 skinBones: new[] { 1, 2 });
-        else SyntheticBundle.BuildOneSkinnedMesh(bb, BodySlot, Cloud(32, 5), WrappedTris(32), BodyBones);
-        SyntheticBundle.BuildOneSkinnedMesh(ba, AccSlot, Cloud(20, 17), WrappedTris(20), AccBones);
+        else SyntheticBundle.BuildOneSkinnedMesh(bb, BodySlot, Cloud(32, 5), WrappedTris(32), BodyBones,
+            tabledOnlyBones: bodyListed);
+        SyntheticBundle.BuildOneSkinnedMesh(ba, AccSlot, Cloud(20, 17), WrappedTris(20), AccBones,
+            tabledOnlyBones: accListed);
         SyntheticBundle.BuildOneTexture(bt, "tex_doll_d", 8, 8, 200, 100, 50, 255, colorSpace: 1);
 
         var bytes = new Dictionary<string, byte[]>
@@ -102,11 +112,11 @@ public class NeighbourAnchorReferenceTests : IDisposable
             ["bundleT"] = File.ReadAllBytes(bt),
         };
         var albedo = new List<SubjectMap> { new("_BaseMap", "tex_doll_d", "bundleT") };
-        var parts = new List<SubjectPart>
-        {
-            new("body", BodySlot, "addr_body", new[] { new SubjectMaterial("m_body", 1, "cab-body", albedo) }),
-            new("acc", AccSlot, "addr_acc", new[] { new SubjectMaterial("m_acc", 1, "cab-acc", albedo) }),
-        };
+        var body = new SubjectPart("body", BodySlot, "addr_body",
+            new[] { new SubjectMaterial("m_body", 1, "cab-body", albedo) });
+        var acc = new SubjectPart("acc", AccSlot, "addr_acc",
+            new[] { new SubjectMaterial("m_acc", 1, "cab-acc", albedo) });
+        var parts = bodyReplaced ? new List<SubjectPart> { body, acc } : new List<SubjectPart> { acc, body };
         if (lenderBind is { } lent)
         {
             string bl = Path.Combine(_root, "sl.bundle");
@@ -228,7 +238,8 @@ public class NeighbourAnchorReferenceTests : IDisposable
         WriteDonorGlb(centre: centre);
         var stamped = ReleasedBuild.Build(NewProject("HiddenTarget"),
             MakeEnv(slot => slot == AccSlot ? (Shrunk, null) : (Matrix4x4.Identity, null)),
-            Path.Combine(_out, "stamped"), zip: false, adapted: Returned(centre));
+            Path.Combine(_out, "stamped"), zip: false, mode: BuildMode.Compatibility,
+            adapted: Returned(centre));
         var (union, space) = RecordedUnion(stamped.OutDir);
         Assert.Equal("anchor", space);
         Assert.True(BindReference.SameBind(Matrix4x4.CreateTranslation(-centre), union[Ridden]),
@@ -239,10 +250,10 @@ public class NeighbourAnchorReferenceTests : IDisposable
         WriteDonorGlb();
         var released = ReleasedBuild.Build(NewProject("HiddenTarget"),
             MakeEnv(slot => slot == AccSlot ? (Shrunk, null) : (Matrix4x4.Identity, null)),
-            Path.Combine(_out, "released"), zip: false);
+            Path.Combine(_out, "released"), zip: false, mode: BuildMode.Compatibility);
         Assert.Equal(Matrix4x4.Identity, RecordedUnion(released.OutDir).Binds[Ridden]);
         var together = ReleasedBuild.Build(NewProject("HiddenTarget"), MakeEnv(_ => (Matrix4x4.Identity, null)),
-            Path.Combine(_out, "together"), zip: false);
+            Path.Combine(_out, "together"), zip: false, mode: BuildMode.Compatibility);
         AssertSameOutput(together.OutDir, released.OutDir);
     }
 
@@ -257,7 +268,8 @@ public class NeighbourAnchorReferenceTests : IDisposable
         WriteDonorGlb(centre: recorded);
         var built = ReleasedBuild.Build(NewProject("HiddenTarget"),
             MakeEnv(slot => slot == AccSlot ? (Shrunk, null) : (Matrix4x4.Identity, null)),
-            Path.Combine(_out, "recorded"), zip: false, adapted: Returned(recorded));
+            Path.Combine(_out, "recorded"), zip: false, mode: BuildMode.Compatibility,
+            adapted: Returned(recorded));
 
         var union = RecordedUnion(built.OutDir).Binds;
         Assert.True(BindReference.SameBind(Matrix4x4.CreateTranslation(-recorded), union[Ridden]),
@@ -276,17 +288,18 @@ public class NeighbourAnchorReferenceTests : IDisposable
         uint hiddenBone = AccBones[0];
         WriteDonorGlb(bone: hiddenBone);
         var stamped = ReleasedBuild.Build(NewProject("HiddenSource", target: BodySlot, bundle: "bundleB"),
-            MakeEnv(slot => slot == AccSlot ? (Shrunk, null) : (Matrix4x4.Identity, null)),
-            Path.Combine(_out, "stamped"), zip: false, adapted: Returned(null));
+            MakeEnv(slot => slot == AccSlot ? (Shrunk, null) : (Matrix4x4.Identity, null), bodyReplaced: true),
+            Path.Combine(_out, "stamped"), zip: false, mode: BuildMode.Compatibility, adapted: Returned(null));
         Assert.True(BindReference.SameBind(Matrix4x4.CreateTranslation(centre),
             RecordedUnion(stamped.OutDir).Binds[hiddenBone]));
 
         var released = ReleasedBuild.Build(NewProject("HiddenSource", target: BodySlot, bundle: "bundleB"),
-            MakeEnv(slot => slot == AccSlot ? (Shrunk, null) : (Matrix4x4.Identity, null)),
-            Path.Combine(_out, "released"), zip: false);
+            MakeEnv(slot => slot == AccSlot ? (Shrunk, null) : (Matrix4x4.Identity, null), bodyReplaced: true),
+            Path.Combine(_out, "released"), zip: false, mode: BuildMode.Compatibility);
         Assert.Equal(Matrix4x4.Identity, RecordedUnion(released.OutDir).Binds[hiddenBone]);
         var together = ReleasedBuild.Build(NewProject("HiddenSource", target: BodySlot, bundle: "bundleB"),
-            MakeEnv(_ => (Matrix4x4.Identity, null)), Path.Combine(_out, "together"), zip: false);
+            MakeEnv(_ => (Matrix4x4.Identity, null), bodyReplaced: true), Path.Combine(_out, "together"),
+            zip: false, mode: BuildMode.Compatibility);
         AssertSameOutput(together.OutDir, released.OutDir);
     }
 
@@ -329,10 +342,10 @@ public class NeighbourAnchorReferenceTests : IDisposable
         var p = NewProject("NeighbourAnchor");
         WriteDonorGlb();
 
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
+        var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
         // the premise: the neighbour anchors, and the modder is told about its material
-        Assert.Contains($"pool (doll_acc): {BodySlot} (anchor {BodySlot})", r.Diagnostics);
+        Assert.Contains($"pool (doll_acc): {AccSlot}, {BodySlot} (anchor {BodySlot})", r.Diagnostics);
         Assert.Contains(r.Warnings,
             CatalogShape.Of(CoreStrings.BuildDrawnAsOtherPart(CatalogShape.Any, CatalogShape.Any)).IsMatch);
 
@@ -365,9 +378,9 @@ public class NeighbourAnchorReferenceTests : IDisposable
         var p = NewProject("NeighbourAnchorLying", recordedRest: QuarterTurnZ);
         WriteDonorGlb();
 
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
+        var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        Assert.Contains($"pool (doll_acc): {BodySlot} (anchor {BodySlot})", r.Diagnostics);
+        Assert.Contains($"pool (doll_acc): {AccSlot}, {BodySlot} (anchor {BodySlot})", r.Diagnostics);
         var (union, space) = RecordedUnion(r.OutDir);
         Assert.Equal("scene_rest", space);
         var expected = Matrix4x4.Transpose(QuarterTurnZ) * ExportStatement()[Ridden];
@@ -390,7 +403,7 @@ public class NeighbourAnchorReferenceTests : IDisposable
         var p = NewProject("NeighbourAnchorLender");
         WriteDonorGlb();
 
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
+        var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
         Assert.Contains(r.Diagnostics, d => d.StartsWith("pool (doll_acc): ", StringComparison.Ordinal)
             && d.EndsWith($"(anchor {BodySlot})", StringComparison.Ordinal));
@@ -410,7 +423,8 @@ public class NeighbourAnchorReferenceTests : IDisposable
         var p = NewProject("NeighbourAnchorUnplaced");
         WriteDonorGlb();
 
-        var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
+        var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false,
+            mode: BuildMode.Compatibility));
 
         Assert.Equal(CoreStrings.BuildUnplacedBonesTarget("acc"), ex.Message);
         Assert.Contains(BuildLogDiagnostics.From(ex), d => d.Contains("its skeleton can't be read"));
@@ -425,7 +439,8 @@ public class NeighbourAnchorReferenceTests : IDisposable
         var p = NewProject("NeighbourUnplaced");
         WriteDonorGlb();
 
-        var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
+        var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false,
+            mode: BuildMode.Compatibility));
 
         Assert.Equal(CoreStrings.BuildUnplacedBonesSource("acc", "body"), ex.Message);
         Assert.Contains(BuildLogDiagnostics.From(ex), d => d.Contains("'c_doll01_body_lod0': its skeleton can't be read"));

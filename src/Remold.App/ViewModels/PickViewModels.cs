@@ -74,6 +74,12 @@ public partial class OutfitVm : ObservableObject
         Label = layout.IsModular ? Strings.PickOutfitModular(kindAndName + trailStem) : kindAndName + trailStem;
     }
 
+    /// <summary>A search hit on this row: the query is in the outfit's own name or its stem. The kind word
+    /// the label leads with is left out, so a short query does not match every row of one kind.</summary>
+    public bool MatchesSearch(string query) =>
+        FriendlyNames.Label(Model).Contains(query, StringComparison.OrdinalIgnoreCase)
+        || Stem.Contains(query, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Set the checkbox WITHOUT running the add/remove path, for reflecting the ledger and for
     /// teardown. A user-driven toggle is the only add/remove.</summary>
     public void SetInModSilently(bool v)
@@ -114,9 +120,42 @@ public partial class CharacterVm : ObservableObject
     public bool IsSingleOutfit => Outfits.Count == 1;
 
     /// <summary>The outfit subject rows — except a single-outfit character collapses to a LEAF, so an enemy
-    /// with one model renders as one tickable line rather than a nested dropdown.</summary>
+    /// with one model renders as one tickable line rather than a nested dropdown. A row search narrows the
+    /// rows shown here and never <see cref="Outfits"/>: a hidden row keeps its checkbox state and still
+    /// counts, and the collapse decision stays on the full set, so a group cut to one row stays a group.</summary>
     public IReadOnlyList<object> TreeChildren =>
-        IsSingleOutfit ? System.Array.Empty<object>() : Outfits.Cast<object>().ToList();
+        IsSingleOutfit ? System.Array.Empty<object>() : ShownOutfits.Cast<object>().ToList();
+
+    /// <summary>The outfit rows on show: every one, unless a row search narrows them to its hits. The
+    /// group checkbox reads and acts on these, so it never reaches a row the search hides.</summary>
+    public IReadOnlyList<OutfitVm> ShownOutfits =>
+        _rowQuery is null ? Outfits : Outfits.Where(o => o.MatchesSearch(_rowQuery)).ToList();
+
+    private string? _rowQuery;
+
+    /// <summary>Show only the outfit rows <paramref name="query"/> hits, or every row when it is null.</summary>
+    public void ShowRowsMatching(string? query)
+    {
+        if (string.Equals(_rowQuery, query, StringComparison.Ordinal)) return;
+        _rowQuery = query;
+        OnPropertyChanged(nameof(TreeChildren));
+        OnPropertyChanged(nameof(CharacterInMod));
+    }
+
+    /// <summary>Whether a row-level search for <paramref name="query"/> keeps this group, and which of its
+    /// outfit rows it shows: every one when the query is empty or the group's own name matches, else only
+    /// the outfit rows that match.</summary>
+    public bool ApplyRowSearch(string query)
+    {
+        if (query.Length == 0 || NameMatches(query)) { ShowRowsMatching(null); return true; }
+        ShowRowsMatching(query);
+        return Outfits.Any(o => o.MatchesSearch(query));
+    }
+
+    /// <summary>The query hits the localized label OR the internal roster name, so either finds the row.</summary>
+    public bool NameMatches(string query) =>
+        DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || Name.Contains(query, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The collapsed row's outfit stem, shown only when it isn't already the row label.</summary>
     public string TreeDetail =>
@@ -179,23 +218,26 @@ public partial class CharacterVm : ObservableObject
     /// <see cref="ShowSubjectBox"/> and has nothing to aggregate.</summary>
     public bool ShowCharacterBox => !IsLoading && !IsSingleOutfit && HasOutfits;
 
-    /// <summary>Grab an entire character at once: checked when ALL outfits are in, unchecked when none,
-    /// indeterminate when mixed. The indeterminate state is DISPLAY-ONLY — a click from any state adds every
-    /// outfit, unless all are already in, which removes them all. Both branches run the NORMAL per-outfit
-    /// paths, the remove behind ONE composed confirm.</summary>
+    /// <summary>Grab an entire character at once: checked when ALL shown outfits are in, unchecked when
+    /// none, indeterminate when mixed. The indeterminate state is DISPLAY-ONLY — a click from any state adds
+    /// every shown outfit, unless all are already in, which removes them all. Both branches run the NORMAL
+    /// per-outfit paths, the remove behind ONE composed confirm. While a search narrows the rows, "shown" is
+    /// its hits (<see cref="ShownOutfits"/>) and a hidden row keeps its state.</summary>
     public bool? CharacterInMod
     {
         get
         {
             if (!ShowCharacterBox) return false;
-            int inCount = Outfits.Count(o => o.IsInMod);
-            return inCount == 0 ? false : inCount == Outfits.Count ? true : null;   // mixed = indeterminate display
+            var shown = ShownOutfits;
+            int inCount = shown.Count(o => o.IsInMod);
+            return inCount == 0 ? false : inCount == shown.Count ? true : null;   // mixed = indeterminate display
         }
         set
         {
             // IGNORE the checkbox's cycled `value` and drive off the current aggregate, so a click from
             // MIXED checks-all rather than the three-state default of stepping to unchecked.
-            bool addAll = !(Outfits.Count > 0 && Outfits.All(o => o.IsInMod));
+            var shown = ShownOutfits;
+            bool addAll = !(shown.Count > 0 && shown.All(o => o.IsInMod));
             _onCharacterToggle(this, addAll);
         }
     }

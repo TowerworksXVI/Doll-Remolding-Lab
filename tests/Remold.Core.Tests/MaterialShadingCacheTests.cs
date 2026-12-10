@@ -265,6 +265,25 @@ public sealed class MaterialShadingCacheTests
         Assert.Equal(2, reads);
     }
 
+    [Fact]
+    public void Two_materials_at_one_path_id_in_different_files_of_a_bundle_are_read_and_kept_apart()
+    {
+        var asked = new List<int>();
+        var cache = new MaterialShadingCache(material =>
+        {
+            asked.Add(material.File);
+            return Answer(material.File == 0 ? "first" : "other");
+        });
+        var first = Material();
+        var other = Material();
+        other.File = 1;
+
+        Assert.Equal("first", Assert.Single(cache.GetOrRead(first).PresentEffects!));
+        Assert.Equal("other", Assert.Single(cache.GetOrRead(other).PresentEffects!));
+        Assert.Equal("first", Assert.Single(cache.GetOrRead(first).PresentEffects!));
+        Assert.Equal(new[] { 0, 1 }, asked);
+    }
+
     private static EditShadingRead Answer(string effectId = "detail") => new(
         new EditShadingInfo(Array.Empty<EditShadingField>(), new[] { new EditShadingEffect(effectId, effectId) }),
         PresentEffects: new[] { effectId });

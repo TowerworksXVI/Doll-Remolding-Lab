@@ -16,6 +16,7 @@ using Remold.Core.Migoto;
 using Remold.Core.Project;
 using Remold.Core.Tests.Support;
 using Remold.Core.Text;
+using Remold.Core.Workbench;
 using Xunit;
 
 namespace Remold.Core.Tests;
@@ -66,9 +67,12 @@ public class BuildPageVmTests
         public string SubjectLabel(string subject, string outfit) => $"{subject} · {outfit}";
         public string PartToken(TargetPart part) => part.RendererSlot.Split('_')[2];
 
-        public async Task<BuildRunResult> RunBuildAsync(IProgress<string> progress)
+        public List<BuildMode> RunModes { get; } = new();
+
+        public async Task<BuildRunResult> RunBuildAsync(IProgress<string> progress, BuildMode mode)
         {
             RunCalls++;
+            RunModes.Add(mode);
             progress.Report("Building…");
             if (RunHold is not null) await RunHold.Task;
             if (RunResult is not null) return RunResult;
@@ -1640,6 +1644,35 @@ public class BuildPageVmTests
     }
 
     [UiFact]
+    public async Task A_build_that_stops_lists_its_reason_in_full_among_the_blocking_problems_until_the_next_run()
+    {
+        var (vm, session, shell) = await Page(AuthoredEditFixtures.Golden());
+        Assert.False(vm.HasStopped);
+        int before = vm.BlockedCount;
+        var ok = shell.RunResult;
+        shell.RunResult = new BuildRunResult(false, "encoder stopped", "", null, "test-mod",
+            "", Array.Empty<string>(), Array.Empty<string>(), session.Revision, "none");
+
+        await vm.BuildCommand.ExecuteAsync(null);
+
+        Assert.True(vm.HasStopped);
+        Assert.Equal($"{Strings.BuildStoppedLead} {vm.Footer.Text}", vm.StoppedLine);
+        Assert.Contains("encoder stopped", vm.StoppedLine);
+        // one more blocking problem in the count and the list, which the live plan's own gates do not read
+        Assert.Equal(before + 1, vm.BlockedCount);
+        Assert.True(vm.HasBlockingDiagnostics);
+        Assert.True(vm.HasDiagnostics);
+        Assert.Equal(before > 0, vm.HasBlocked);
+        Assert.Contains(Strings.BuildCountBlocked(before + 1), vm.DiagnosticCounts);
+
+        shell.RunResult = ok;
+        await vm.BuildCommand.ExecuteAsync(null);
+
+        Assert.False(vm.HasStopped);
+        Assert.Equal(before, vm.BlockedCount);
+    }
+
+    [UiFact]
     public async Task A_failed_rebuild_clears_the_result_when_the_new_run_starts()
     {
         var (vm, session, shell) = await Page(AuthoredEditFixtures.Golden());
@@ -1928,5 +1961,163 @@ public class BuildPageVmTests
         var token = vm.Groups.Single().States[0].Tokens.Single();
         Assert.False(token.IsBlocked);
         Assert.Equal("⚠", token.Mark);
+    }
+
+    // ---- the two build buttons ------------------------------------------------------------------------
+
+    private static readonly TargetPart SpringPart = new()
+    {
+        Subject = "Vesna", Outfit = "VesnaSSR01", RendererSlot = "c_vesna01_body_lod0",
+    };
+
+    private static BuildPlanningResult PlanWith(BuildModeFacts modes) => new(new AuthoredBuildPlan(), Modes: modes);
+
+    [UiFact]
+    public async Task Compatibility_mode_is_offered_for_a_mod_holding_a_part_the_game_skins()
+    {
+        var (vm, _, _) = await Page(AuthoredEditFixtures.Golden(),
+            shell => shell.Planning = PlanWith(new BuildModeFacts(true, false, null)));
+
+        Assert.True(vm.CanBuild);
+        Assert.True(vm.CanBuildCompatibility);
+        Assert.Null(vm.CompatibilityDisabledReason);
+        Assert.Equal(Strings.BuildCompatibilityReady, vm.CompatibilityButtonTip);
+        // and Build says the mod it makes needs the game's GPU skinning
+        Assert.Equal(Strings.BuildReadyNeedsGpuSkinning, vm.BuildButtonTip);
+    }
+
+    [UiFact]
+    public async Task Compatibility_mode_is_greyed_out_naming_the_first_part_it_cannot_build()
+    {
+        var (vm, _, _) = await Page(AuthoredEditFixtures.Golden(), shell => shell.Planning = PlanWith(
+            new BuildModeFacts(true, false, new CompatibilityBlock(SpringPart, StreamDump.CompatibilityRefusal.SpringChain))));
+
+        Assert.True(vm.CanBuild);
+        Assert.False(vm.CanBuildCompatibility);
+        string reason = Strings.BuildCompatibilityCantReplace("body", CoreStrings.CompatibilityReasonSpringBones);
+        Assert.Equal(reason, vm.CompatibilityDisabledReason);
+        Assert.Equal(reason, vm.CompatibilityButtonTip);
+        Assert.Equal(Strings.BuildReadyNeedsGpuSkinning, vm.BuildButtonTip);
+    }
+
+    [UiFact]
+    public async Task Compatibility_mode_is_greyed_out_naming_a_face_and_its_expressions()
+    {
+        var face = new TargetPart { Subject = "Vesna", Outfit = "VesnaSSR01", RendererSlot = "c_vesna01_face_lod0" };
+        var (vm, _, _) = await Page(AuthoredEditFixtures.Golden(), shell => shell.Planning = PlanWith(
+            new BuildModeFacts(true, false, new CompatibilityBlock(face, StreamDump.CompatibilityRefusal.BlendShapes))));
+
+        Assert.True(vm.CanBuild);
+        Assert.False(vm.CanBuildCompatibility);
+        string reason = Strings.BuildCompatibilityCantReplace("face", CoreStrings.CompatibilityReasonExpressions);
+        Assert.Equal(reason, vm.CompatibilityDisabledReason);
+        Assert.Equal(reason, vm.CompatibilityButtonTip);
+    }
+
+    /// <summary>A replaced face's lost expressions are a warning on that edit: it marks the edit and blocks
+    /// nothing.</summary>
+    [UiFact]
+    public async Task A_replaced_face_is_a_warning_on_its_edit_that_does_not_block()
+    {
+        string warning = CoreStrings.PlanReplaceLosesExpressions("face");
+        var plan = new AuthoredBuildPlan
+        {
+            Warnings = new[] { warning },
+            IssueEditIds = Owners((warning, new[] { "edit-long" })),
+        };
+        var (vm, _, _) = await Page(Keyed(), shell => shell.Planning = new BuildPlanningResult(plan));
+
+        Assert.False(vm.HasBlocked);
+        Assert.True(vm.CanBuild);
+        Assert.Equal(warning, Assert.Single(vm.WarningRows).Message);
+        Assert.Equal(warning, Edit(vm, "edit-long").Warning);
+        Assert.Equal("", Edit(vm, "edit-short").Warning);
+    }
+
+    [UiFact]
+    public async Task Compatibility_mode_is_greyed_out_for_a_mod_that_builds_the_same_in_both_modes()
+    {
+        var (vm, _, _) = await Page(AuthoredEditFixtures.Golden(), shell => shell.Planning = PlanWith(BuildModeFacts.None));
+
+        Assert.True(vm.CanBuild);
+        Assert.False(vm.CanBuildCompatibility);
+        Assert.Equal(Strings.BuildCompatibilitySame, vm.CompatibilityButtonTip);
+        // a mod without a part the game skins does not ask for GPU skinning
+        Assert.Equal(Strings.BuildReady, vm.BuildButtonTip);
+    }
+
+    [UiFact]
+    public async Task A_replacement_the_plan_could_not_read_leaves_compatibility_mode_offered()
+    {
+        var (vm, _, _) = await Page(AuthoredEditFixtures.Golden(),
+            shell => shell.Planning = PlanWith(new BuildModeFacts(false, true, null)));
+
+        Assert.True(vm.CanBuildCompatibility);
+        Assert.Equal(Strings.BuildCompatibilityReady, vm.CompatibilityButtonTip);
+        Assert.Equal(Strings.BuildReady, vm.BuildButtonTip);
+    }
+
+    [UiFact]
+    public async Task Compatibility_mode_shares_every_gate_of_Build()
+    {
+        var (empty, _, _) = await Page(new AuthoredProject(),
+            shell => shell.Planning = PlanWith(new BuildModeFacts(true, false, null)));
+        Assert.False(empty.CanBuild);
+        Assert.False(empty.CanBuildCompatibility);
+        Assert.Equal(empty.BuildDisabledReason, empty.CompatibilityButtonTip);
+
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (vm, _, _) = await Page(AuthoredEditFixtures.Golden(), shell =>
+        {
+            shell.Planning = PlanWith(new BuildModeFacts(true, false, null));
+            shell.RunHold = hold;
+        });
+        Task run = vm.BuildCommand.ExecuteAsync(null);
+        for (int i = 0; !vm.IsWorkInFlight && i < 100; i++) await Task.Yield();
+        Assert.False(vm.CanBuildCompatibility);
+        Assert.Equal(Strings.BuildRunning, vm.CompatibilityButtonTip);
+        hold.SetResult();
+        await run;
+        Assert.True(vm.CanBuildCompatibility);
+    }
+
+    [UiFact]
+    public async Task Each_build_button_builds_in_its_own_mode()
+    {
+        var (vm, _, shell) = await Page(AuthoredEditFixtures.Golden(),
+            recorder => recorder.Planning = PlanWith(new BuildModeFacts(true, false, null)));
+
+        await vm.BuildCompatibilityCommand.ExecuteAsync(null);
+        await vm.BuildCommand.ExecuteAsync(null);
+
+        Assert.Equal(new[] { BuildMode.Compatibility, BuildMode.GpuSkinning }, shell.RunModes);
+        Assert.True(vm.HasLastBuild);
+    }
+
+    [UiFact]
+    public async Task A_greyed_compatibility_button_builds_nothing_and_says_why()
+    {
+        var (vm, _, shell) = await Page(AuthoredEditFixtures.Golden(), recorder => recorder.Planning = PlanWith(BuildModeFacts.None));
+
+        await vm.BuildCompatibilityCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, shell.RunCalls);
+        Assert.Equal(Strings.BuildCompatibilitySame, vm.Status);
+    }
+
+    /// <summary>The footer's first row holds both build buttons beside Install, and the line that asks for a
+    /// rebuild is the one that gives up room at the window's minimum width.</summary>
+    [Fact]
+    public void The_compatibility_button_sits_directly_after_Build_and_the_rebuild_line_trims()
+    {
+        var view = XDocument.Load(Path.Combine(SourceHygieneTests.RepoRoot(), "src", "Remold.App", "Views",
+            "BuildPageView.axaml"));
+        var buttons = view.Descendants().Where(e => e.Name.LocalName == "Button")
+            .Select(e => (string?)e.Attribute("Command") ?? "").ToList();
+        int build = buttons.IndexOf("{Binding BuildCommand}");
+        Assert.True(build >= 0);
+        Assert.Equal("{Binding BuildCompatibilityCommand}", buttons[build + 1]);
+        var again = view.Descendants().Single(e => (string?)e.Attribute("Text") == "{Binding BuildAgainLine}");
+        Assert.Equal("CharacterEllipsis", (string?)again.Attribute("TextTrimming"));
     }
 }

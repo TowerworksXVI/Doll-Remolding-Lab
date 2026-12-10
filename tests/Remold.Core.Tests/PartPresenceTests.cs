@@ -135,11 +135,16 @@ public class PartPresenceTests
     }
 
     [Fact]
-    public void Presence_exclusions_name_the_part_in_an_orphan_bone_refusal()
+    public void Presence_exclusions_name_the_part_in_an_unposed_bone_refusal()
     {
-        // Hash 4 is owned only by wardrobe options. A body donor riding it is told which parts sat out
-        // and why, the same channel the narrow rule reports through.
-        var (candidates, excluded) = PoolDerive.PoolCandidates(Roster, "body");
+        // Hash 4 is posed only by wardrobe options; the body tables it and never moves it. A body donor
+        // riding it is told which parts sat out and why, the same channel the narrow rule reports through.
+        var roster = Roster.Select(p => p.Mesh != "body" ? p : p with
+        {
+            BoneHashes = p.BoneHashes.Append(4u).ToHashSet(),
+            PosedBones = p.BoneHashes,
+        }).ToList();
+        var (candidates, excluded) = PoolDerive.PoolCandidates(roster, "body");
         var e = Assert.Throws<System.IO.InvalidDataException>(() =>
             PoolDerive.Derive(Donor(1, 4), candidates, missingParts: excluded, replacedPart: "body"));
         Assert.Contains("'P1_body' · it is a wardrobe option", e.Message);

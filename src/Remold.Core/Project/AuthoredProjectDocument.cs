@@ -355,7 +355,7 @@ public sealed class AuthoredProjectDocument
     private static GameAssetRef Clone(GameAssetRef source) => new()
     {
         GameBuild = source.GameBuild, LogicalBundle = source.LogicalBundle,
-        PathId = source.PathId, Name = source.Name,
+        PathId = source.PathId, Name = source.Name, File = source.File,
     };
 }
 

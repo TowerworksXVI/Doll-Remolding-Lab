@@ -53,6 +53,10 @@ public enum EditTextureSharing
     /// the game is read again. Refused like the two above, and refused in its OWN sentence: a wait is what
     /// the modder is owed on <see cref="Unknown"/> and the one thing that cannot help here.</summary>
     Unreadable,
+
+    /// <summary>The item's read was blocked by a file the running game holds. Refused until a read after the
+    /// game closes answers.</summary>
+    Held,
 }
 
 /// <summary>The sharing answer a confirmation described: its classification and the position-grain count
@@ -123,6 +127,11 @@ public sealed partial class EditMapCardVm : ObservableObject
     /// <summary>Which of the three cards this is.</summary>
     public EditCardRole Role { get; }
 
+    /// <summary>A stand-in under a material the edit's replacement mesh has no faces on. It is a stand-in
+    /// in every gesture; what differs is the reason it gives, since here the build draws nothing under the
+    /// material at all rather than drawing the original maps.</summary>
+    public bool NoFacesUse { get; init; }
+
     /// <summary>This card shows the part's ORIGINAL map rather than anything the mod owns. A first-edit card
     /// can mint the edit its action needs; a stand-in remains display-only because its replacement draws
     /// maps of its own.</summary>
@@ -153,6 +162,7 @@ public sealed partial class EditMapCardVm : ObservableObject
         EditSubjectRead.Unavailable => GameFilesGate.Unavailable,
         EditSubjectRead.Reading => GameFilesGate.SubjectReading,
         EditSubjectRead.Unreadable => GameFilesGate.SubjectUnreadable,
+        EditSubjectRead.Held => GameFilesGate.Held,
         _ => null,
     };
 
@@ -184,6 +194,7 @@ public sealed partial class EditMapCardVm : ObservableObject
                 EditSubjectRead.Unavailable => EditTextureSharing.Unavailable,
                 EditSubjectRead.Reading => EditTextureSharing.Unknown,
                 EditSubjectRead.Unreadable => EditTextureSharing.Unreadable,
+                EditSubjectRead.Held => EditTextureSharing.Held,
                 _ => uses switch
                 {
                     null => EditTextureSharing.Unknown,
@@ -199,6 +210,7 @@ public sealed partial class EditMapCardVm : ObservableObject
         EditTextureSharing.Unavailable => GameFilesGate.Unavailable,
         EditTextureSharing.Unknown => GameFilesGate.SubjectReading,
         EditTextureSharing.Unreadable => GameFilesGate.SubjectUnreadable,
+        EditTextureSharing.Held => GameFilesGate.Held,
         _ => null,
     };
 
@@ -356,6 +368,7 @@ public sealed partial class EditMapCardVm : ObservableObject
     /// whichever the edit asks of it. Null on a game slot, whose texture name says it, and on a toon ramp,
     /// whose own state line does.</summary>
     public string? OriginNote => !Slot.HasDrawableCarrier ? Strings.MapNoDrawableCarrier
+        : NoFacesUse ? Strings.MapNoFacesUseMaterial
         : Role == EditCardRole.StandIn ? Strings.MapStandInOrigin
         : IsRamp || IsGameSlot ? null
         : Binding == BindingKind.InheritedLiveCarrier || TakesTheGamesOwnValue ? Strings.MapInheritedOrigin
@@ -443,6 +456,10 @@ public sealed partial class EditMapCardVm : ObservableObject
     public bool CanOpenUvGuide =>
         !IsRamp && !IsBusy && Role != EditCardRole.StandIn && Slot.HasDrawableCarrier
         && SubjectRead == EditSubjectRead.Answered;
+
+    /// <summary>A UV guide draws the mesh that samples the map. The one image of a part with no mesh is sampled
+    /// by no mesh of the item, so its card has no UV button at all.</summary>
+    public bool ShowsUvGuide => Slot.Input != TargetInputKind.Image;
 
     /// <summary>The button's own label: the effect overlay samples the mesh's second UV set, so its guide
     /// is that layout and the button says which. Every other map samples the first set, which stays the
@@ -661,6 +678,9 @@ public sealed partial class EditMapCardVm : ObservableObject
     /// install supplied no name, use the same positional material label the card group shows.</summary>
     internal static string MapOnMaterial(EditSlotRef slot, string? label = null, bool sentenceStart = true)
     {
+        // the one image of a part with no mesh sits on no material
+        if (slot.Input == TargetInputKind.Image)
+            return sentenceStart ? label ?? Label(slot.Input) : LabelInSentence(label ?? Label(slot.Input));
         string material = string.IsNullOrEmpty(slot.MaterialName)
             ? Strings.MaterialByPosition(slot.MaterialSlotIndex ?? slot.GameMaterialSlotIndex ?? slot.SubmeshIndex ?? 0)
             : slot.MaterialName;
@@ -691,9 +711,12 @@ public sealed class EditMapGroupVm
     /// <param name="note">Why this group has no cards, where it has none. A material position whose maps
     /// could not be read keeps its heading and says so, rather than leaving the material out of a list the
     /// modder counts positions in.</param>
+    /// <param name="isMaterial">The group is a material position. The one image of a part with no mesh is no
+    /// material: its card stands with no heading and no row of its own under the edit.</param>
     public EditMapGroupVm(string title, IReadOnlyList<EditMapSetVm> sets,
-        EditShadingRowVm? shading = null, string? note = null)
+        EditShadingRowVm? shading = null, string? note = null, bool isMaterial = true)
     {
+        IsMaterial = isMaterial;
         Title = title;
         Sets = new ObservableCollection<EditMapSetVm>(sets);
         Cards = new ObservableCollection<EditMapCardVm>(sets.SelectMany(set => set.Cards));
@@ -701,6 +724,7 @@ public sealed class EditMapGroupVm
         Note = note;
     }
 
+    public bool IsMaterial { get; }
     public string Title { get; }
     public ObservableCollection<EditMapSetVm> Sets { get; }
     public ObservableCollection<EditMapCardVm> Cards { get; }

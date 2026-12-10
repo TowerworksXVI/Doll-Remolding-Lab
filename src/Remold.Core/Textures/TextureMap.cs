@@ -167,6 +167,7 @@ public static class TextureMap
             TargetInputKind.Rmo => CoreStrings.MapRmo,
             TargetInputKind.Blend => CoreStrings.MapEffect,
             TargetInputKind.Ramp => CoreStrings.MapToonRamp,
+            TargetInputKind.Image => CoreStrings.MapImage,
             _ => input.ToString(),
         };
     }

@@ -120,6 +120,38 @@ public sealed record SubjectRoute
             ? throw new System.ArgumentException(
                 "a curated bundle route needs a bundle AND a root name", nameof(bundle))
             : new SubjectRoute(null, bundle, rootName, extraBundles);
+
+    /// <summary>On a direct-bundle route, the path id of the container root to read, where the route knows it;
+    /// 0 reads the first root of <see cref="RootName"/>. One bundle can file several roots of one name that
+    /// draw different things, and the name alone does not say which.</summary>
+    public long RootPathId { get; private init; }
+
+    /// <summary>This route, reading the container root at exactly <paramref name="pathId"/>.</summary>
+    public SubjectRoute AtRoot(long pathId) => this with { RootPathId = pathId };
+
+    /// <summary>True on a scene's route: <see cref="Bundle"/> is the scene's bundle, <see cref="RootName"/> the
+    /// scene's name, and <see cref="ExtraBundles"/> the bundles its renderers reach. A scene has no container
+    /// root: its parts are the distinct meshes its renderers draw.</summary>
+    public bool IsScene { get; private init; }
+
+    /// <summary>On a single mesh's route, the mesh itself: its path id in <see cref="Bundle"/> and the
+    /// serialized file holding it; <see cref="RootName"/> is the mesh's name. 0 on every other route.</summary>
+    public long MeshPathId { get; private init; }
+
+    /// <inheritdoc cref="MeshPathId"/>
+    public int MeshFile { get; private init; }
+
+    /// <summary>Route to one scene of a scene bundle.</summary>
+    public static SubjectRoute Scene(string bundle, string sceneName, params string[] extraBundles) =>
+        string.IsNullOrWhiteSpace(bundle) || string.IsNullOrWhiteSpace(sceneName)
+            ? throw new System.ArgumentException("a scene route needs a bundle and a scene name", nameof(bundle))
+            : new SubjectRoute(null, bundle, sceneName, extraBundles) { IsScene = true };
+
+    /// <summary>Route to one mesh, read as an item of one part.</summary>
+    public static SubjectRoute Mesh(string bundle, string meshName, long pathId, int file) =>
+        string.IsNullOrWhiteSpace(bundle) || string.IsNullOrWhiteSpace(meshName) || pathId == 0
+            ? throw new System.ArgumentException("a mesh route needs a bundle, a name and a path id", nameof(bundle))
+            : new SubjectRoute(null, bundle, meshName, null) { MeshPathId = pathId, MeshFile = file };
 }
 
 /// <summary>An outfit/model variant of a character. <see cref="Stem"/> is the model stem from
@@ -156,6 +188,11 @@ public sealed record Outfit(
     /// <summary>The weapon-tab rarity (3=R, 4=SR, 5=SSR), shown as the row's tier badge. Null on
     /// every non-weapon outfit, which carries no rarity.</summary>
     public int? WeaponRarity { get; init; }
+
+    /// <summary>The name an item the game search found is shown by, which its character key never is: that key is
+    /// an identity the mod minted for the item. Null on every roster outfit, shown by its character and
+    /// stem.</summary>
+    public string? ItemName { get; init; }
 
     /// <summary>True on weapon-family subjects, whose parts are separate game objects with no co-draw
     /// guarantee: every part pools alone, and no cross-part coverage group forms

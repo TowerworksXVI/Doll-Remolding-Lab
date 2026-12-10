@@ -32,8 +32,7 @@ namespace Remold.Core.Mesh;
 /// whatever the flag says. Two parts driven by
 /// different skeletons (a summoned creature beside its summoner) are animated apart, so their rest placements
 /// relate them only where the bones both weight agree under that relation, or, sharing no bone, where the rig
-/// places the two together; a bone crossing between two that don't has no reference. The Blender export places
-/// joints by this same rule.</para>
+/// places the two together; a bone crossing between two that don't has no reference.</para>
 /// </summary>
 public static class BindReference
 {

@@ -130,7 +130,12 @@ public sealed record BlenderPartTarget
 /// modder shows it. <see cref="HiddenBones"/> is the bones of the part's subject that only such parts
 /// weight, as eight-digit hex hashes, and <see cref="StockMixes"/> says the game's own part already weights
 /// one of them together with another bone; the bridge warns on a send that weights both kinds only where
-/// the game's own part does not.</para></summary>
+/// the game's own part does not.</para>
+///
+/// <para><see cref="OwnBones"/> is a writable skinned part's own full-detail bone table, as eight-digit hex
+/// hashes: the only bones a build lets its replacement weight. The bridge blocks a send in which the part
+/// weights any other bone, naming the bones and the vertices on each; absent, the bridge checks
+/// nothing.</para></summary>
 public readonly record struct SessionPart(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("edited")] bool Edited,
@@ -161,7 +166,10 @@ public readonly record struct SessionPart(
     IReadOnlyList<string>? HiddenBones = null,
     [property: JsonPropertyName("stockMixes")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    bool StockMixes = false)
+    bool StockMixes = false,
+    [property: JsonPropertyName("ownBones")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? OwnBones = null)
 {
     /// <summary>Whether the session may write this part back. Only an EXPLICIT false declares a part context;
     /// an absent flag is a session that said nothing about it, which reads the same as writable — matching the
@@ -882,7 +890,9 @@ public sealed class BlenderSendWatcher : IDisposable
             // Created fires while Blender's json.dump may still be mid-write, so wait until the sidecar
             // parses as complete JSON — not merely until it opens — then wait for the glb handle to
             // release. Neither completing throws, surfacing as an Error rather than a half-written read.
-            WaitUntilSidecarComplete(sidecarPath, attempts);
+            // One sidecar write raises several events, and one delivered after its send was taken finds
+            // no sidecar: there is no send left to read and nothing to report.
+            if (!WaitUntilSidecarComplete(sidecarPath, attempts)) return;
             WaitUntilReadable(glb, attempts);
             var edit = BlenderBridge.ReadSend(glb);   // reads the sidecar, so it is consumed after
             ConsumeSidecar(sidecarPath);
@@ -940,8 +950,9 @@ public sealed class BlenderSendWatcher : IDisposable
 
     /// <summary>Retry until the sidecar is a COMPLETE JSON object
     /// (<see cref="BlenderBridge.IsCompleteSidecar"/>). Throws if it never completes, so the send surfaces
-    /// as a loud Error rather than a silent read of a partial sentinel.</summary>
-    private static void WaitUntilSidecarComplete(string path, int attempts)
+    /// as a loud Error rather than a silent read of a partial sentinel. False when the sidecar is not
+    /// there: the sidecar is the unhandled marker, so its absence is a send already taken.</summary>
+    private static bool WaitUntilSidecarComplete(string path, int attempts)
     {
         Exception? last = null;
         for (int i = 0; i < attempts; i++)
@@ -949,8 +960,10 @@ public sealed class BlenderSendWatcher : IDisposable
             try
             {
                 using var r = new StreamReader(File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read));
-                if (BlenderBridge.IsCompleteSidecar(r.ReadToEnd())) return;
+                if (BlenderBridge.IsCompleteSidecar(r.ReadToEnd())) return true;
             }
+            catch (Exception gone) when (gone is FileNotFoundException or DirectoryNotFoundException)
+            { return false; }
             catch (IOException io) { last = io; }   // still locked by the writer — retry
             System.Threading.Thread.Sleep(50);
         }

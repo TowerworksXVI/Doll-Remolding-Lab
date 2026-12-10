@@ -193,6 +193,45 @@ public sealed class LegacyProjectAdapterTests : IDisposable
         Assert.True(adapted.Report.CanSave, string.Join("; ", adapted.Report.Items.Select(i => i.Detail)));
     }
 
+    [Fact]
+    public void A_converted_picture_records_what_its_file_holds_once_the_mod_opens()
+    {
+        string dir = Path.Combine(_root, "recorded");
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "mesh.glb"), new byte[] { 1 });
+        File.WriteAllBytes(Path.Combine(dir, "mesh-original.glb"), new byte[] { 2 });
+        File.WriteAllBytes(Path.Combine(dir, "paint.png"), new byte[] { 3, 4, 5 });
+        var legacy = new ModProject
+        {
+            RootDir = dir,
+            AuthoredAgainst = new AuthoredAgainst { CatalogVersion = "26109" },
+            Selection = new List<SelectionEntry>
+            {
+                new() { Character = "Vesna", Outfit = "VesnaSSR01" },
+            },
+            Targets = new List<ProjectTarget>
+            {
+                new()
+                {
+                    AssetType = "Mesh", Bundle = "old-body.bundle", ObjectName = "c_vesna_body_lod0",
+                    PathId = 73002, SubjectCharacter = "Vesna", SubjectOutfit = "VesnaSSR01",
+                    ReplaceFile = "mesh.glb", OriginalFile = "mesh-original.glb",
+                    DonorTextures = new List<SubmeshTextures> { new() { Submesh = 0, Albedo = "paint.png" } },
+                },
+            },
+        };
+
+        var adapted = LegacyProjectAdapter.Adapt(legacy, ResolveFixturePart);
+        var opened = new AuthoredEditSession(adapted.Project).Snapshot();
+
+        var picture = Assert.Single(opened.ProjectAssets,
+            a => a.Kind == ProjectAssetKind.Picture && a.File == "paint.png");
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(new byte[] { 3, 4, 5 })),
+            picture.ContentSha256);
+        Assert.All(opened.ProjectAssets.Where(a => a.Kind != ProjectAssetKind.Picture),
+            a => Assert.Null(a.ContentSha256));
+    }
+
     /// <summary>The pinned corpus project, adapted and planned end to end on the route a released mod
     /// actually takes. It is the one fixture standing on real recorded data rather than a hand-built one,
     /// so it is where a conversion that silently drops an input shows up.</summary>

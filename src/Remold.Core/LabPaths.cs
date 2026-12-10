@@ -118,6 +118,11 @@ public static class LabPaths
     public static string SharingIndexFile(string catalogVersion) =>
         Path.Combine(IndexRoot, $"sharing_{catalogVersion}.json");
 
+    /// <summary>The game-wide search index (<see cref="Search.GameSearchIndexStore"/>), keyed to the
+    /// asset-catalog version in the filename and re-checked inside against the file manifest.</summary>
+    public static string GameSearchIndexFile(string catalogVersion) =>
+        Path.Combine(IndexRoot, $"search_{catalogVersion}.bin");
+
     /// <summary>The sharing measurement's observation memo (<see cref="Workbench.AssetHashMemo"/>): the
     /// mesh and texture hashes it has already measured, keyed by the owning bundle's CONTENT identity plus
     /// the object selector. Deliberately NOT keyed by catalog version in the name, for the same reason as

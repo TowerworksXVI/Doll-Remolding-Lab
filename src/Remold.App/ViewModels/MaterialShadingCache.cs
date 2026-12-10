@@ -9,10 +9,11 @@ namespace Remold.App.ViewModels;
 /// to the edit session and are never stored here.</summary>
 internal sealed class MaterialShadingCache(Func<GameAssetRef, EditShadingRead> read)
 {
-    private readonly ConcurrentDictionary<(string Bundle, long PathId), Lazy<EditShadingRead>> _reads = new();
+    private readonly ConcurrentDictionary<(string Bundle, int File, long PathId), Lazy<EditShadingRead>> _reads = new();
 
-    private static (string Bundle, long PathId) Key(GameAssetRef material) =>
-        (material.LogicalBundle.ToUpperInvariant(), material.PathId);
+    // the file too: a scene keeps some materials outside its bundle's first file, where a path id is reused
+    private static (string Bundle, int File, long PathId) Key(GameAssetRef material) =>
+        (material.LogicalBundle.ToUpperInvariant(), material.File, material.PathId);
 
     /// <summary>Null means no completed answer yet. This never starts work or waits for a reader.</summary>
     public EditShadingRead? Peek(GameAssetRef material) =>

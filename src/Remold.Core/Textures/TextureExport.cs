@@ -68,10 +68,13 @@ public static class TextureExport
                 TextureCodec.IsSupported((AssetsTools.NET.Texture.TextureFormat)m.Format))
             : null;
 
-    /// <summary>Write a decoded texture to a PNG. Returns false if the texture wasn't found.</summary>
-    public static bool ExportPng(BundleReader reader, byte[] deobfuscatedBundle, string textureName, string outPath)
+    /// <summary>Write a decoded texture to a PNG, the one <paramref name="which"/> names: by its exact identity
+    /// where the caller holds it, since a bundle can ship several textures of one name. Returns false if the
+    /// texture wasn't found.</summary>
+    public static bool ExportPng(BundleReader reader, byte[] deobfuscatedBundle, BundleReader.TextureRef which,
+        string outPath)
     {
-        var tex = reader.GetTexture(deobfuscatedBundle, textureName);
+        var tex = reader.GetTexture(deobfuscatedBundle, which);
         if (tex is null) return false;
         WritePng(tex.Value, outPath);
         return true;

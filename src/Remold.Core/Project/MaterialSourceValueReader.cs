@@ -42,7 +42,7 @@ public sealed class MaterialSourceValueReader : IMaterialGameValueReader
         try
         {
             byte[]? bytes = _deobfuscate(material.LogicalBundle);
-            shading = bytes is null ? null : _reader.GetMaterialShading(bytes, material.PathId);
+            shading = bytes is null ? null : _reader.GetMaterialShading(bytes, material.PathId, material.File);
         }
         catch { shading = null; }
         if (shading is null)

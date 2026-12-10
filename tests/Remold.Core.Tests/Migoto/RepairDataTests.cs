@@ -71,17 +71,20 @@ public class RepairDataTests : IDisposable
 
     /// <summary>Body (the Replace target, two tiers) + an always-on mate that joins the pool.
     /// <paramref name="contextSiblings"/> adds the <c>_Fight</c>/<c>_Dorm</c> pair posing
-    /// <see cref="GroupBone"/>.</summary>
-    private BuildEnv MakeEnv(bool contextSiblings = false)
+    /// <see cref="GroupBone"/>. <paramref name="bodyTabledOnly"/> appends to the body lod0's bone table
+    /// hashes no vertex of it rides.</summary>
+    private BuildEnv MakeEnv(bool contextSiblings = false, uint[]? bodyTabledOnly = null)
     {
         var bytes = new Dictionary<string, byte[]>();
-        void Mesh(string bundleKey, string file, string mesh, int verts, int seed, uint[] bones)
+        void Mesh(string bundleKey, string file, string mesh, int verts, int seed, uint[] bones,
+            uint[]? tabledOnly = null)
         {
             string path = Path.Combine(_root, file);
-            SyntheticBundle.BuildOneSkinnedMesh(path, mesh, Cloud(verts, seed), WrappedTris(verts), bones);
+            SyntheticBundle.BuildOneSkinnedMesh(path, mesh, Cloud(verts, seed), WrappedTris(verts), bones,
+                tabledOnlyBones: tabledOnly);
             bytes[bundleKey] = File.ReadAllBytes(path);
         }
-        Mesh("bundle0", "s0.bundle", "c_vesna01_body_lod0", 32, 5, BodyBones);
+        Mesh("bundle0", "s0.bundle", "c_vesna01_body_lod0", 32, 5, BodyBones, bodyTabledOnly);
         Mesh("bundle1", "s1.bundle", "c_vesna01_body_lod1", 24, 9, BodyBones);
         Mesh("bundleM", "sm.bundle", "c_vesna01_mate_lod0", 20, 17, MateBones);
         string bt = Path.Combine(_root, "st.bundle");
@@ -193,8 +196,21 @@ public class RepairDataTests : IDisposable
         return changes[0];
     }
 
-    /// <summary>Every palette slot the shipped skin stream indexes at nonzero weight.</summary>
+    /// <summary>The bone-table slots the shipped full-detail skin data rides: four float weights then four
+    /// uint indices per vertex, the fixture's own skin shape.</summary>
     private static HashSet<uint> RiddenSlots(string outDir, string suffix)
+    {
+        var bytes = File.ReadAllBytes(Path.Combine(outDir, $"skin_data_{suffix}.buf"));
+        var slots = new HashSet<uint>();
+        for (int o = 0; o + 32 <= bytes.Length; o += 32)
+            for (int k = 0; k < 4; k++)
+                if (BitConverter.ToSingle(bytes, o + 4 * k) > 0) slots.Add(BitConverter.ToUInt32(bytes, o + 16 + 4 * k));
+        return slots;
+    }
+
+    /// <summary>The palette slots a compatibility build's shipped donor skin rides, read as palette
+    /// recovery reads it.</summary>
+    private static HashSet<uint> PooledRiddenSlots(string outDir, string suffix)
     {
         var (w, bi) = PoolMath.ParseSkin(
             File.ReadAllBytes(Path.Combine(outDir, $"combined_skin_{suffix}.buf")));
@@ -215,7 +231,7 @@ public class RepairDataTests : IDisposable
         // table their bytes are laid out by, so both have to survive in the folder.
         var env = MakeEnv();
         var p = NewProject();
-        WriteDonorGlb(BodyBones.Append(MateBones[0]).ToArray());
+        WriteDonorGlb(BodyBones);
         AddReplace(p, new List<SubmeshTextures> { new() { Submesh = 0 }, new() { Submesh = 1 } });
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
@@ -223,7 +239,7 @@ public class RepairDataTests : IDisposable
         var geo = change.GetProperty("geometry");
 
         Assert.Equal("replace", change.GetProperty("verb").GetString());
-        Assert.Equal("pooled", change.GetProperty("route").GetString());
+        Assert.Equal("skinned", change.GetProperty("route").GetString());
         Assert.Equal("bundle0", change.GetProperty("bundle").GetString());
         Assert.Equal("cafebabe", change.GetProperty("bundle_content").GetString());
         string sfx = change.GetProperty("suffix").GetString()!;
@@ -241,25 +257,22 @@ public class RepairDataTests : IDisposable
 
         // the project's own record of the change travels with it
         Assert.Equal(32, change.GetProperty("original_verts").GetInt32());
-        // The replacement's submesh LAYOUT, read off its own output slots — this app's export names, which
+        // The replacement's submesh LAYOUT, read off its own output slots: this app's export names, which
         // is what a round trip that leaves Blender's slot list alone brings back.
         Assert.Equal(new[] { "gf2_submesh0", "gf2_submesh1" },
             change.GetProperty("donor_materials").EnumerateArray().Select(e => e.GetString()).ToArray());
 
-        // the recorded order IS the one the emission states to the runtime, and the recorded pose count
-        // pairs with it one for one
+        // the recorded order IS the part's own bone table, which the shipped full-detail skin indexes, and
+        // the recorded pose count pairs with it one for one
         var union = geo.GetProperty("union");
         var recorded = union.GetProperty("bones").EnumerateArray().Select(e => uint.Parse(e.GetString()!)).ToList();
-        using var unionJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(r.OutDir, $"union_{sfx}.json")));
-        var emitted = unionJson.RootElement.GetProperty("order").EnumerateArray()
-            .Select(e => uint.Parse(e.GetString()!)).ToList();
-        Assert.Equal(emitted, recorded);
+        Assert.Equal(BodyBones, recorded);
         Assert.Equal(recorded.Count * 16 * sizeof(float),
             Convert.FromBase64String(union.GetProperty("bind_poses").GetString()!).Length);
         Assert.Equal("anchor", union.GetProperty("space").GetString());
         Assert.Equal("c_vesna01_body_lod0", geo.GetProperty("anchor").GetString());
-        Assert.Contains("c_vesna01_mate_lod0",
-            geo.GetProperty("pool").EnumerateArray().Select(e => e.GetString()));
+        Assert.False(geo.TryGetProperty("pool", out _));
+        Assert.Equal($"skin_data_{sfx}.buf", streamFiles[2]);
 
         // and every slot the shipped skin rides is one the record can name
         foreach (uint slot in RiddenSlots(r.OutDir, sfx))
@@ -274,41 +287,6 @@ public class RepairDataTests : IDisposable
         Assert.Equal(2, geo.GetProperty("submeshes").GetArrayLength());
         Assert.Equal(6, geo.GetProperty("verts").GetInt32());
         Assert.Equal("R16_UINT", geo.GetProperty("index_format").GetString());
-    }
-
-    [Fact]
-    public void A_coverage_groups_bones_are_recorded_at_the_palette_slots_the_shipped_skin_uses()
-    {
-        // A group bone's blend index is NOT a union index: the emission moves it onto a slot it reserved
-        // past the union and past the witness slots, and only it knows where that region sits. Read back
-        // against the union alone, those vertices would name the wrong bone — so the record has to carry
-        // the slot, and this joins it to the bytes that use it.
-        var env = MakeEnv(contextSiblings: true);
-        var p = NewProject("Group");
-        WriteDonorGlb(BodyBones.Append(GroupBone).ToArray());
-        AddReplace(p);
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-        var geo = OneChange(r.OutDir).GetProperty("geometry");
-        string sfx = OneChange(r.OutDir).GetProperty("suffix").GetString()!;
-
-        var union = geo.GetProperty("union").GetProperty("bones").EnumerateArray()
-            .Select(e => uint.Parse(e.GetString()!)).ToList();
-        Assert.DoesNotContain(GroupBone, union);   // the premise: no pool part tables it
-
-        var groupSlots = geo.GetProperty("group_slots").EnumerateArray()
-            .Select(e => (Slot: e.GetProperty("slot").GetUInt32(), Bone: uint.Parse(e.GetProperty("bone").GetString()!)))
-            .ToList();
-        var forBone = Assert.Single(groupSlots, g => g.Bone == GroupBone);
-        Assert.True(forBone.Slot >= union.Count, "a group slot sits past the union");
-
-        // the join that matters: the donor's group-weighted vertices ride exactly that slot, and every
-        // other slot they ride is a union one
-        var ridden = RiddenSlots(r.OutDir, sfx);
-        Assert.Contains(forBone.Slot, ridden);
-        foreach (uint slot in ridden)
-            Assert.True(slot < union.Count || groupSlots.Any(g => g.Slot == slot),
-                $"slot {slot} is named by neither the union nor the group slots");
     }
 
     [Fact]
@@ -607,6 +585,113 @@ public class RepairDataTests : IDisposable
         var loaded = ModProject.Load(dir);
 
         Assert.True(loaded.Info.IncludeRepairData);
+    }
+
+    [Fact]
+    public void A_replace_records_the_bone_order_its_shipped_skin_indices_address_in_compatibility_mode()
+    {
+        // The one thing a mod does not otherwise say about its own geometry. The shipped streams ARE the
+        // donor; they are readable only against the bone order their blend indices index and the channel
+        // table their bytes are laid out by, so both have to survive in the folder. The body lists the
+        // mate's bone and never moves it, so the donor weighting it pools the mate.
+        var env = MakeEnv(bodyTabledOnly: new[] { MateBones[0] });
+        var p = NewProject();
+        WriteDonorGlb(BodyBones.Append(MateBones[0]).ToArray());
+        AddReplace(p, new List<SubmeshTextures> { new() { Submesh = 0 }, new() { Submesh = 1 } });
+
+        var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
+        var change = OneChange(r.OutDir);
+        var geo = change.GetProperty("geometry");
+
+        Assert.Equal("replace", change.GetProperty("verb").GetString());
+        Assert.Equal("pooled", change.GetProperty("route").GetString());
+        Assert.Equal("bundle0", change.GetProperty("bundle").GetString());
+        Assert.Equal("cafebabe", change.GetProperty("bundle_content").GetString());
+        string sfx = change.GetProperty("suffix").GetString()!;
+
+        // every named file is a file the mod actually ships, and every channel's stream has one
+        var streamFiles = geo.GetProperty("streams").EnumerateArray()
+            .ToDictionary(e => e.GetProperty("stream").GetInt32(), e => e.GetProperty("file").GetString()!);
+        foreach (var file in streamFiles.Values.Append(geo.GetProperty("index_file").GetString()!))
+            Assert.True(File.Exists(Path.Combine(r.OutDir, file)),
+                $"repair data names '{file}', which the mod does not ship");
+        foreach (var c in geo.GetProperty("channels").EnumerateArray())
+            if (c.GetProperty("dimension").GetInt32() > 0)
+                Assert.True(streamFiles.ContainsKey(c.GetProperty("stream").GetInt32()),
+                    "a live channel names a stream the record ships no buffer for");
+
+        // the project's own record of the change travels with it
+        Assert.Equal(32, change.GetProperty("original_verts").GetInt32());
+        // The replacement's submesh LAYOUT, read off its own output slots — this app's export names, which
+        // is what a round trip that leaves Blender's slot list alone brings back.
+        Assert.Equal(new[] { "gf2_submesh0", "gf2_submesh1" },
+            change.GetProperty("donor_materials").EnumerateArray().Select(e => e.GetString()).ToArray());
+
+        // the recorded order IS the one the emission states to the runtime, and the recorded pose count
+        // pairs with it one for one
+        var union = geo.GetProperty("union");
+        var recorded = union.GetProperty("bones").EnumerateArray().Select(e => uint.Parse(e.GetString()!)).ToList();
+        using var unionJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(r.OutDir, $"union_{sfx}.json")));
+        var emitted = unionJson.RootElement.GetProperty("order").EnumerateArray()
+            .Select(e => uint.Parse(e.GetString()!)).ToList();
+        Assert.Equal(emitted, recorded);
+        Assert.Equal(recorded.Count * 16 * sizeof(float),
+            Convert.FromBase64String(union.GetProperty("bind_poses").GetString()!).Length);
+        Assert.Equal("anchor", union.GetProperty("space").GetString());
+        Assert.Equal("c_vesna01_body_lod0", geo.GetProperty("anchor").GetString());
+        Assert.Contains("c_vesna01_mate_lod0",
+            geo.GetProperty("pool").EnumerateArray().Select(e => e.GetString()));
+
+        // and every slot the shipped skin rides is one the record can name
+        foreach (uint slot in PooledRiddenSlots(r.OutDir, sfx))
+            Assert.True(slot < recorded.Count, $"slot {slot} is past the recorded bone order");
+
+        // the shape the streams are sliced in: enough channels to cover all three streams, and the
+        // submesh table the ib is split by
+        var streams = geo.GetProperty("channels").EnumerateArray()
+            .Where(c => c.GetProperty("dimension").GetInt32() > 0)
+            .Select(c => c.GetProperty("stream").GetInt32()).Distinct().Order().ToList();
+        Assert.Equal(new[] { 0, 1, 2 }, streams);
+        Assert.Equal(2, geo.GetProperty("submeshes").GetArrayLength());
+        Assert.Equal(6, geo.GetProperty("verts").GetInt32());
+        Assert.Equal("R16_UINT", geo.GetProperty("index_format").GetString());
+    }
+
+    [Fact]
+    public void A_coverage_groups_bones_are_recorded_at_the_palette_slots_the_shipped_skin_uses()
+    {
+        // A group bone's blend index is NOT a union index: the emission moves it onto a slot it reserved
+        // past the union and past the witness slots, and only it knows where that region sits. Read back
+        // against the union alone, those vertices would name the wrong bone — so the record has to carry
+        // the slot, and this joins it to the bytes that use it. The body lists the group bone and never
+        // moves it, which is what lets its Replace weight it.
+        var env = MakeEnv(contextSiblings: true, bodyTabledOnly: new[] { GroupBone });
+        var p = NewProject("Group");
+        WriteDonorGlb(BodyBones.Append(GroupBone).ToArray());
+        AddReplace(p);
+
+        var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
+        var geo = OneChange(r.OutDir).GetProperty("geometry");
+        string sfx = OneChange(r.OutDir).GetProperty("suffix").GetString()!;
+
+        var union = geo.GetProperty("union").GetProperty("bones").EnumerateArray()
+            .Select(e => uint.Parse(e.GetString()!)).ToList();
+        // the premise: no pool part moves it, so the union the record states keeps no row for it
+        Assert.DoesNotContain(GroupBone, union);
+
+        var groupSlots = geo.GetProperty("group_slots").EnumerateArray()
+            .Select(e => (Slot: e.GetProperty("slot").GetUInt32(), Bone: uint.Parse(e.GetProperty("bone").GetString()!)))
+            .ToList();
+        var forBone = Assert.Single(groupSlots, g => g.Bone == GroupBone);
+        Assert.True(forBone.Slot >= union.Count, "a group slot sits past the union");
+
+        // the join that matters: the donor's group-weighted vertices ride exactly that slot, and every
+        // other slot they ride is a union one
+        var ridden = PooledRiddenSlots(r.OutDir, sfx);
+        Assert.Contains(forBone.Slot, ridden);
+        foreach (uint slot in ridden)
+            Assert.True(slot < union.Count || groupSlots.Any(g => g.Slot == slot),
+                $"slot {slot} is named by neither the union nor the group slots");
     }
 
     [Fact]

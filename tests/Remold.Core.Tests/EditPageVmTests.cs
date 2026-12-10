@@ -228,6 +228,21 @@ public class EditPageVmTests
 
         public Task<bool> HiddenPartAsync(TargetPart part) => Task.FromResult(Hidden(part));
 
+        /// <summary>Why compatibility mode cannot build a replacement of a part. Null is "nothing stops it".</summary>
+        public Func<TargetPart, string?> CompatibilityRefusal = _ => null;
+
+        /// <summary>Whether a replacement of a part loses the game's expressions.</summary>
+        public Func<TargetPart, bool> LosesExpressions = _ => false;
+
+        public Task<PartReplaceNotes?> ReplaceNotesAsync(TargetPart part) =>
+            Task.FromResult<PartReplaceNotes?>(new PartReplaceNotes(CompatibilityRefusal(part), LosesExpressions(part)));
+
+        /// <summary>The warning for a replacement mesh file weighted outside its part's own bones.</summary>
+        public Func<TargetPart, string, string?> WeightsWarning = (_, _) => null;
+
+        public Task<string?> ReplacementWeightsWarningAsync(TargetPart part, string meshFile) =>
+            Task.FromResult(WeightsWarning(part, meshFile));
+
         public async Task OpenPartInBlenderAsync(TargetPart part, bool withReferences,
             IProgress<string> status)
         {
@@ -404,6 +419,17 @@ public class EditPageVmTests
 
         public void ShowSubjectFolder(string subject, string outfit) =>
             SubjectVerbs.Add($"show-folder {subject}/{outfit}");
+
+        public string? ItemProblem(string subject, string outfit) => null;
+        /// <summary>What the shell says about other items using a part, and how often it was asked.</summary>
+        public Func<TargetPart, EditSharingNote?> Sharing = _ => null;
+        public int SharingAsked;
+
+        public EditSharingNote? PartSharing(TargetPart part)
+        {
+            SharingAsked++;
+            return Sharing(part);
+        }
 
         public async Task RemoveSubjectAsync(string subject, string outfit)
         {
@@ -1717,6 +1743,23 @@ public class EditPageVmTests
         Assert.Equal(Strings.EditPositionOn(2, 2, "c_vesna_body_lod0"), part.Children[1].InspectorDetail);
         Assert.DoesNotContain("F6", part.Children.SelectMany(row => new[] { row.Detail, row.InspectorDetail }));
         Assert.DoesNotContain("F7", part.Children.SelectMany(row => new[] { row.Detail, row.InspectorDetail }));
+    }
+
+    [Fact]
+    public void A_row_asks_for_its_sharing_note_when_it_is_read_not_when_the_tree_is_built()
+    {
+        var (vm, _, shell) = Page(AuthoredEditFixtures.Golden(),
+            s => s.Sharing = _ => new EditSharingNote("shared", null));
+
+        // building the tree, and building it again, asks nothing: an item can hold a thousand parts
+        vm.Rebuild();
+        Assert.Equal(0, shell.SharingAsked);
+
+        // the inspector reading the row asks once, however often it reads
+        var part = PartRow(vm);
+        Assert.True(part.HasSharing);
+        Assert.Equal("shared", part.Sharing!.Line);
+        Assert.Equal(1, shell.SharingAsked);
     }
 
     [Fact]
@@ -3038,6 +3081,10 @@ public class EditPageVmTests
             Task.FromResult<EditMeshPreview?>(null);
         public virtual Task<string?> MeshEditBlockAsync(TargetPart part) => Task.FromResult<string?>(null);
         public virtual Task<bool> HiddenPartAsync(TargetPart part) => Task.FromResult(false);
+        public virtual Task<PartReplaceNotes?> ReplaceNotesAsync(TargetPart part) =>
+            Task.FromResult<PartReplaceNotes?>(new PartReplaceNotes(null, false));
+        public virtual Task<string?> ReplacementWeightsWarningAsync(TargetPart part, string meshFile) =>
+            Task.FromResult<string?>(null);
         public virtual Task OpenPartInBlenderAsync(TargetPart part, bool withReferences,
             IProgress<string> status) => Task.CompletedTask;
         public virtual Task OpenInBlenderAsync(EditRef edit, bool withReferences, IProgress<string> status) =>
@@ -3071,6 +3118,8 @@ public class EditPageVmTests
             IProgress<string> status) => Task.CompletedTask;
         public virtual void ShowSubjectFolder(string subject, string outfit) { }
         public virtual Task RemoveSubjectAsync(string subject, string outfit) => Task.CompletedTask;
+        public virtual string? ItemProblem(string subject, string outfit) => null;
+        public virtual EditSharingNote? PartSharing(TargetPart part) => null;
         public virtual void GoToBuild(EditRef? edit) { }
         public virtual void ProjectChanged(long revision) { }
     }
@@ -4310,6 +4359,46 @@ public class EditPageVmTests
         Assert.Null(shell.LastDropSlot);
     }
 
+    /// <summary>A replacement whose first material holds no faces draws nothing under that material, so
+    /// its cards are the original maps, saying no faces use the material and taking nothing. The second
+    /// material, which the replacement does draw, keeps the edit's own cards. The materials are listed in
+    /// the game's order, the unused one first, and each row counts its place in that order.</summary>
+    [Fact]
+    public async Task A_material_the_replacement_has_no_faces_on_keeps_its_place_and_says_so()
+    {
+        var resolved = Installed(Body, 2, new[] { 3, 3 });
+        var session = new AuthoredEditSession(AuthoredEditFixtures.Golden());
+        session.EnsurePartSlots(Body, _ => resolved);
+        session.RecordReplacementOutputs("edit-long", 2, emptySubmeshes: new[] { 0 });
+        var (vm, shell) = On(session, s => s.Resolve = _ => resolved);
+
+        var edit = PartRow(vm).Children.Single(node => node.EditDefinitionId == "edit-long");
+        Assert.Equal(new[] { "mat0", "mat1" }, edit.MapGroups.Select(group => group.Title).ToArray());
+        string label = session.Snapshot().EditDefinitions.Single(e => e.Id == "edit-long").Label;
+        Assert.Equal(new[]
+            {
+                Strings.EditMaterialPositionOn(1, 2, label), Strings.EditMaterialPositionOn(2, 2, label),
+            },
+            edit.Children.Select(row => row.InspectorDetail).ToArray());
+        Assert.Equal(new[] { "mat0", "mat1" },
+            edit.Children.Select(row => row.MapGroups.Single().Title).ToArray());
+
+        var empty = edit.MapGroups[0];
+        var drawn = edit.MapGroups[1];
+        Assert.NotEmpty(empty.Cards);
+        Assert.All(empty.Cards, card => Assert.Equal(EditCardRole.StandIn, card.Role));
+        Assert.All(empty.Cards, card => Assert.Equal(Strings.MapNoFacesUseMaterial, card.OriginNote));
+        Assert.NotEmpty(drawn.Cards);
+        Assert.All(drawn.Cards, card => Assert.Equal(EditCardRole.Edited, card.Role));
+        Assert.All(drawn.Cards, card => Assert.Equal(1, card.Slot.SubmeshIndex));
+
+        var standIn = empty.Cards.First(card => card.Slot.Input == TargetInputKind.BaseColor);
+        Assert.False(vm.CanAcceptDrop(standIn));
+        await vm.HandleDropAsync(new[] { @"C:\in\dropped.png" }, standIn);
+        Assert.Contains(Strings.MapNoFacesUseMaterial, vm.Status);
+        Assert.Null(shell.LastDropSlot);
+    }
+
     [Fact]
     public async Task An_edited_ramp_card_with_no_drawable_carrier_disables_Choose_with_the_same_gate()
     {
@@ -4679,6 +4768,122 @@ public class EditPageVmTests
 
         Assert.Equal(2, shell.MapPreviewCompletions);
         Assert.Equal("new.png", card.MissingFile);
+    }
+
+    /// <summary>A replacement on a part compatibility mode cannot build says so on its own row, from the part
+    /// alone and without a build or a selection, as its own warning beside any return warning. An edit on the
+    /// same part that keeps the original mesh says nothing.</summary>
+    [Fact]
+    public async Task A_replacement_compatibility_mode_cannot_build_carries_its_own_warning()
+    {
+        string reason = CoreStrings.CompatibilityReasonSpringBones;
+        var project = AuthoredEditFixtures.Golden();
+        project.EditDefinitions.Single(edit => edit.Id == "edit-long").ReturnWarning = "Blender kept an extra UV layer.";
+        var session = new AuthoredEditSession(project);
+        session.RecordReplacementOutputs("edit-long", 1);
+        var (vm, _) = On(session, s => s.CompatibilityRefusal = _ => reason);
+
+        EditNodeVm Row(string id) => PartRow(vm).Children.Single(node => node.EditDefinitionId == id);
+        for (int i = 0; i < 200 && !Row("edit-long").HasCompatibilityWarning; i++) await Task.Delay(5);
+
+        var replaced = Row("edit-long");
+        Assert.True(replaced.HasMeshEdit);
+        Assert.Equal(Strings.EditCompatibilityWarning(reason), replaced.CompatibilityWarning);
+        // its own warning: the return warning is untouched, and the row's one mark carries both
+        Assert.Equal("Blender kept an extra UV layer.", replaced.ReturnWarning);
+        Assert.Equal(string.Join("\n", "Blender kept an extra UV layer.",
+            Strings.EditCompatibilityWarning(reason)), replaced.RowWarning);
+        // a rebuild keeps it
+        vm.Rebuild();
+        Assert.Equal(Strings.EditCompatibilityWarning(reason), Row("edit-long").CompatibilityWarning);
+        foreach (var other in PartRow(vm).Children.Where(node => !node.HasMeshEdit))
+            Assert.False(other.HasCompatibilityWarning);
+    }
+
+    /// <summary>A replacement whose mesh file is weighted outside its part's own bones says so on its own
+    /// row, read off the file and without a build. The last answer shows at once after a rebuild, each
+    /// rebuild asks again, and a file that comes back clean drops the warning.</summary>
+    [Fact]
+    public async Task A_replacement_weighted_outside_its_parts_bones_warns_on_its_row_until_the_file_is_clean()
+    {
+        var session = new AuthoredEditSession(AuthoredEditFixtures.Golden());
+        session.RecordReplacementOutputs("edit-long", 1);
+        string? answer = Strings.EditOffTableWarning("'Hip' (2 vertices)");
+        var asked = new List<string>();
+        var (vm, _) = On(session, s => s.WeightsWarning = (_, file) =>
+        {
+            asked.Add(file);
+            return answer;
+        });
+
+        EditNodeVm Row(string id) => PartRow(vm).Children.Single(node => node.EditDefinitionId == id);
+        for (int i = 0; i < 200 && !Row("edit-long").HasWeightsWarning; i++) await Task.Delay(5);
+
+        Assert.Equal(answer, Row("edit-long").WeightsWarning);
+        Assert.Equal(answer, Row("edit-long").RowWarning);
+        // asked once per edit that replaces a mesh, about that edit's own file, and of no edit that keeps
+        // the original mesh
+        Assert.Equal(PartRow(vm).Children.Count(node => node.HasMeshEdit), asked.Distinct().Count());
+        foreach (var other in PartRow(vm).Children.Where(node => !node.HasMeshEdit))
+            Assert.False(other.HasWeightsWarning);
+        // a rebuild shows the last answer on the new row and asks again
+        int before = asked.Count;
+        vm.Rebuild();
+        Assert.Equal(answer, Row("edit-long").WeightsWarning);
+        Assert.True(asked.Count > before);
+        // the file sent back with its weights moved answers clean, and the warning goes
+        answer = null;
+        vm.Rebuild();
+        for (int i = 0; i < 200 && Row("edit-long").HasWeightsWarning; i++) await Task.Delay(5);
+        Assert.False(Row("edit-long").HasWeightsWarning);
+        Assert.Null(Row("edit-long").RowWarning);
+    }
+
+    /// <summary>A replacement of a face carries its own warning that the game's expressions do not show on
+    /// it, beside the return warning and the face's compatibility warning, read off the part alone and kept
+    /// across rebuilds. An edit on the face that keeps the original mesh says nothing.</summary>
+    [Fact]
+    public async Task A_replaced_face_carries_its_own_warning_that_it_loses_the_games_expressions()
+    {
+        string reason = CoreStrings.CompatibilityReasonExpressions;
+        var project = AuthoredEditFixtures.Golden();
+        project.EditDefinitions.Single(edit => edit.Id == "edit-long").ReturnWarning = "Blender kept an extra UV layer.";
+        var session = new AuthoredEditSession(project);
+        session.RecordReplacementOutputs("edit-long", 1);
+        var (vm, _) = On(session, s =>
+        {
+            s.CompatibilityRefusal = _ => reason;
+            s.LosesExpressions = _ => true;
+        });
+
+        EditNodeVm Row(string id) => PartRow(vm).Children.Single(node => node.EditDefinitionId == id);
+        for (int i = 0; i < 200 && !Row("edit-long").HasExpressionsWarning; i++) await Task.Delay(5);
+
+        var replaced = Row("edit-long");
+        Assert.Equal(Strings.EditExpressionsWarning, replaced.ExpressionsWarning);
+        Assert.Equal(Strings.EditCompatibilityWarning(reason), replaced.CompatibilityWarning);
+        Assert.Equal("Blender kept an extra UV layer.", replaced.ReturnWarning);
+        // the row's one mark carries all three, one per line
+        Assert.Equal(string.Join("\n", "Blender kept an extra UV layer.", Strings.EditExpressionsWarning,
+            Strings.EditCompatibilityWarning(reason)), replaced.RowWarning);
+        vm.Rebuild();
+        Assert.Equal(Strings.EditExpressionsWarning, Row("edit-long").ExpressionsWarning);
+        foreach (var other in PartRow(vm).Children.Where(node => !node.HasMeshEdit))
+            Assert.False(other.HasExpressionsWarning);
+    }
+
+    [Fact]
+    public void A_replacement_compatibility_mode_can_build_carries_no_such_warning()
+    {
+        var session = new AuthoredEditSession(AuthoredEditFixtures.Golden());
+        session.RecordReplacementOutputs("edit-long", 1);
+        var (vm, _) = On(session);
+
+        var replaced = PartRow(vm).Children.Single(node => node.EditDefinitionId == "edit-long");
+        Assert.True(replaced.HasMeshEdit);
+        Assert.False(replaced.HasCompatibilityWarning);
+        Assert.False(replaced.HasExpressionsWarning);
+        Assert.False(replaced.HasRowWarning);
     }
 
     [Fact]

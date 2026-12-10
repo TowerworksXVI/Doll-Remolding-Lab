@@ -18,10 +18,10 @@ namespace Remold.Core.Tests.Migoto;
 /// <summary>
 /// The RIGID replace route: a draw with no per-vertex influences at all takes a direct geometry swap. The
 /// vanilla draw is suppressed and the compiled donor is drawn in its place — no capture, no palette
-/// recovery, no compute pass. Only a STATIC mesh lands here: a part storing influences at ANY width is
-/// posed per vertex like any other skinned one and goes through palette recovery as a single-part pool.
+/// recovery, no compute pass. Only a STATIC mesh lands here: a part storing one, two or four influences
+/// is posed per vertex, and the game's own skinning pass skins its replacement.
 /// </summary>
-public class RigidReplaceTests : IDisposable
+public partial class RigidReplaceTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "gf2-rigid-" + Guid.NewGuid().ToString("N"));
     private readonly string _proj;
@@ -35,7 +35,13 @@ public class RigidReplaceTests : IDisposable
         Directory.CreateDirectory(_out);
     }
 
-    public void Dispose() { try { Directory.Delete(_root, recursive: true); } catch { } }
+    /// <summary>Every build this test left behind is scanned for what would make the host check every draw
+    /// again after it, then removed.</summary>
+    public void Dispose()
+    {
+        try { PostCheckScan.AssertNoneUnder(_root); }
+        finally { try { Directory.Delete(_root, recursive: true); } catch { } }
+    }
 
     /// <summary>The replaced part's token and its lod0 and lod1 mesh names; every test but
     /// <see cref="AmbiguousPartWarnings"/> keeps the frame.</summary>
@@ -103,7 +109,7 @@ public class RigidReplaceTests : IDisposable
 
     /// <summary>The subject: one part with a lod1 sibling, drawn from bundles the caller shapes.
     /// <paramref name="skinWidth"/> of 0 builds a mesh with no skin channels at all (the prop shape, the
-    /// only one this route takes); 1 and 2 the below-four widths that go pooled.
+    /// only one this route takes); 1 and 2 the below-four widths the game skins.
     /// <paramref name="implicitWeights"/> picks the one-influence spelling the game's own weapon parts
     /// ship: indices alone, each weight implicitly 1.</summary>
     /// <param name="twin">Adds a second static part on the frame's exact index buffer with geometry of
@@ -117,7 +123,7 @@ public class RigidReplaceTests : IDisposable
         bool implicitWeights = false, bool twin = false, bool effect = false,
         bool tierBindsAnotherMaterial = false, bool tierOrdersTwoMaterialsItsOwnWay = false,
         bool tierTwin = false, bool ambiguousTarget = false, bool ambiguousOtherPart = false,
-        bool unnamedMaterial = false, bool secondFlaggedPart = false)
+        bool unnamedMaterial = false, bool secondFlaggedPart = false, bool tierLacksTheSecondMaterial = false)
     {
         string b0 = Path.Combine(_root, "r0.bundle");
         string b1 = Path.Combine(_root, "r1.bundle");
@@ -132,6 +138,14 @@ public class RigidReplaceTests : IDisposable
             SyntheticBundle.BuildOneMesh(b0, Part, Regions(Region(5, 0f), Region(7, 10f)), RegionTris(),
                 submeshIndexCounts: new[] { RegionIndices, RegionIndices });
             SyntheticBundle.BuildOneMesh(b1, Tier, Regions(Region(7, 10f), Region(5, 0f)),
+                RegionTris(span: 3), submeshIndexCounts: new[] { RegionIndices, RegionIndices });
+        }
+        else if (tierLacksTheSecondMaterial)
+        {
+            // the same two regions at both levels, in the same order
+            SyntheticBundle.BuildOneMesh(b0, Part, Regions(Region(5, 0f), Region(7, 10f)), RegionTris(),
+                submeshIndexCounts: new[] { RegionIndices, RegionIndices });
+            SyntheticBundle.BuildOneMesh(b1, Tier, Regions(Region(5, 0f), Region(7, 10f)),
                 RegionTris(span: 3), submeshIndexCounts: new[] { RegionIndices, RegionIndices });
         }
         else if (skinWidth == 0)
@@ -271,6 +285,26 @@ public class RigidReplaceTests : IDisposable
                 },
             };
         }
+        if (tierLacksTheSecondMaterial)
+        {
+            // the tier binds the first material where lod0 does and something of its own in place of the
+            // second, so only the second position has no place at the tier
+            frameMaterials = new[]
+            {
+                new SubjectMaterial("m_frame", 1, "cab-frame", Array.Empty<SubjectMap>(),
+                    Bundle: "bundleMat"),
+                new SubjectMaterial("m_trim", 2, "cab-frame", Array.Empty<SubjectMap>(),
+                    Bundle: "bundleMat"),
+            };
+            tierSlot = tierSlot with
+            {
+                Materials = new[]
+                {
+                    new TierMaterialRef("bundleMat", 1, true),
+                    new TierMaterialRef("bundleMat", 7, true),
+                },
+            };
+        }
         if (tierBindsAnotherMaterial)
         {
             frameMaterials = new[]
@@ -307,7 +341,7 @@ public class RigidReplaceTests : IDisposable
 
     /// <summary>A donor with two submeshes. Its skin rides one bone; the geometry-only compile a skinless
     /// target takes drops it, which is the point.</summary>
-    private void WriteDonorGlb(string file = "donor.glb")
+    private void WriteDonorGlb(string file = "donor.glb", int seed = 11, List<int[]>? submeshes = null)
     {
         const int verts = 6;
         var mesh = new UnityMesh
@@ -316,7 +350,7 @@ public class RigidReplaceTests : IDisposable
             VertexCount = verts,
             Channels = new Dictionary<string, float[]>
             {
-                ["Vertex"] = Cloud(verts, 11),
+                ["Vertex"] = Cloud(verts, seed),
                 ["Normal"] = Enumerable.Range(0, verts).SelectMany(_ => new float[] { 0, 1, 0 }).ToArray(),
                 ["Tangent"] = Enumerable.Range(0, verts).SelectMany(_ => new float[] { 1, 0, 0, 1 }).ToArray(),
                 ["TexCoord0"] = Enumerable.Range(0, verts).SelectMany(v => new float[] { v / 8f, v / 8f }).ToArray(),
@@ -328,7 +362,7 @@ public class RigidReplaceTests : IDisposable
                 ["Vertex"] = 3, ["Normal"] = 3, ["Tangent"] = 4, ["TexCoord0"] = 2,
                 ["BlendWeight"] = 4, ["BlendIndices"] = 4,
             },
-            Submeshes = new List<int[]> { new[] { 0, 1, 2 }, new[] { 3, 4, 5 } },
+            Submeshes = submeshes ?? new List<int[]> { new[] { 0, 1, 2 }, new[] { 3, 4, 5 } },
         };
         var skin = new MeshSkin
         {
@@ -376,6 +410,46 @@ public class RigidReplaceTests : IDisposable
 
         ModBuilderTests.AssertNoDuplicateSections(ini);
         BuildWatermarkTests.AssertStamped(r);
+    }
+
+    /// <summary>A replacement whose first material holds no faces, on a part drawn once per material: the
+    /// second range draws under the second material, and the first material's draw has no section and no
+    /// list of its own. Nothing draws zero indices.</summary>
+    [Fact]
+    public void A_rigid_range_with_no_triangles_holds_its_material_position_and_draws_nothing()
+    {
+        var env = MakeEnv(out _, out _, tierOrdersTwoMaterialsItsOwnWay: true);
+        var p = NewProject();
+        WriteDonorGlb(submeshes: new List<int[]> { Array.Empty<int>(), new[] { 0, 1, 2, 3, 4, 5 } });
+        AddReplaceTarget(p);
+
+        var r = ReleasedBuild.Build(p, env, _out, zip: false);
+
+        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        Assert.Contains("run = CommandListRigidS1_crate_frame\n",
+            TierSection(ini, "[TextureOverride_Rigid_crate_frame_DrawS1]"));
+        Assert.DoesNotContain("[TextureOverride_Rigid_crate_frame_DrawS0]", ini);
+        Assert.DoesNotContain("CommandListRigidS0_crate_frame", ini);
+        Assert.DoesNotContain("drawindexed = 0,", ini);
+        ModBuilderTests.AssertNoDuplicateSections(ini);
+    }
+
+    /// <summary>The same replacement on a part the game draws in one call: the one list draws the range
+    /// that holds triangles and nothing for the one that does not.</summary>
+    [Fact]
+    public void A_rigid_whole_mesh_list_skips_a_range_with_no_triangles()
+    {
+        var env = MakeEnv(out _, out _, skinWidth: 0);
+        var p = NewProject();
+        WriteDonorGlb(submeshes: new List<int[]> { Array.Empty<int>(), new[] { 0, 1, 2, 3, 4, 5 } });
+        AddReplaceTarget(p);
+
+        var r = ReleasedBuild.Build(p, env, _out, zip: false);
+
+        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        Assert.Contains("run = CommandListRigid_crate_frame\n", ini);
+        Assert.Equal(1, ini.Split("drawindexed = ").Length - 1);
+        Assert.DoesNotContain("drawindexed = 0,", ini);
     }
 
     /// <summary>The tier binds a material the lod0 renderer never had, so there is nowhere at that detail
@@ -445,6 +519,40 @@ public class RigidReplaceTests : IDisposable
             TierSection(ini, "[TextureOverride_Rigid_crate_frame_DrawS1]"));
         Assert.Contains($"hash = {lod1Hash}", ini);
         ModBuilderTests.AssertNoDuplicateSections(ini);
+    }
+
+    /// <summary>A material the tier has no place for costs a draw only where a range of the new mesh lands
+    /// on it. A new mesh with one range draws under the first material alone, which the tier binds, so the
+    /// tier loses nothing and the build has nothing to say about the second material.</summary>
+    [Fact]
+    public void A_tier_with_no_place_for_a_material_no_range_lands_on_says_nothing()
+    {
+        var env = MakeEnv(out _, out _, tierLacksTheSecondMaterial: true);
+        var p = NewProject();
+        WriteDonorGlb(submeshes: new List<int[]> { new[] { 0, 1, 2, 3, 4, 5 } });
+        AddReplaceTarget(p);
+
+        var r = ReleasedBuild.Build(p, env, _out, zip: false);
+
+        Assert.Contains(r.Diagnostics, d => d.Contains($"{Tier}: 0→0 identity, 1→none unresolved"));
+        Assert.DoesNotContain(r.Warnings, NoPlace.IsMatch);
+    }
+
+    /// <summary>The same tier under a new mesh with a range for each material: the second range lands on
+    /// the material the tier has no place for, and the build says so.</summary>
+    [Fact]
+    public void A_tier_with_no_place_for_a_material_a_range_lands_on_says_so()
+    {
+        var env = MakeEnv(out _, out _, tierLacksTheSecondMaterial: true);
+        var p = NewProject();
+        WriteDonorGlb();
+        AddReplaceTarget(p);
+
+        var r = ReleasedBuild.Build(p, env, _out, zip: false);
+
+        var warning = Assert.Single(r.Warnings, NoPlace.IsMatch);
+        Assert.Matches(CatalogShape.Of(CoreStrings.BuildTierNoPlace(CoreStrings.BuildDetailLevelFurthest,
+            CatalogShape.Any, CoreStrings.BuildMaterialNamed("m_trim"))), warning);
     }
 
     /// <summary>A material the read could not name is named by its position instead — in the same words
@@ -629,12 +737,11 @@ public class RigidReplaceTests : IDisposable
     [Theory]
     [InlineData(false)]   // BlendWeight x1 + BlendIndices x1
     [InlineData(true)]    // BlendIndices alone, each weight implicitly 1
-    public void A_one_influence_part_takes_the_pooled_route_as_a_single_part_pool(bool implicitWeights)
+    public void A_one_influence_part_is_skinned_by_the_game_at_every_level(bool implicitWeights)
     {
         // Its one bone poses every vertex, so the draw the game issues IS posed and the direct swap would
-        // freeze it. The part is its own pool and its own anchor: capture, recover, convert, then the
-        // donor drawn through the palette — and no direct buffer swap anywhere. Both narrow spellings
-        // carry the same skin, so both reach the same emission.
+        // freeze it. The game's own pass skins the replacement at each level, and no direct buffer swap
+        // happens anywhere. Both narrow spellings reach the same emission, each skin data in its own shape.
         var env = MakeEnv(out string lod0Hash, out string lod1Hash, skinWidth: 1, implicitWeights);
         var p = NewProject();
         WriteDonorGlb();
@@ -643,31 +750,25 @@ public class RigidReplaceTests : IDisposable
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
 
-        Assert.Contains($"[TextureOverride_Cap_crate_frame]\nhash = {lod0Hash}\nmatch_priority = 0\n{ModBuilderTests.DrawGuard(ini, lod0Hash)}", ini);
-        Assert.Contains($"[TextureOverride_Cap_crate_frame_lod1]\nhash = {lod1Hash}\nmatch_priority = 0\n", ini);
-        // its own pool and its own anchor: the per-copy pose passes recover and skin it at each level
-        Assert.Contains("CustomShaderPosePalette_crate_frame_crate_frame", ini);
-        Assert.Contains("CustomShaderPosePalette_crate_frame_lod1_crate_frame", ini);
+        Assert.Contains($"[TextureOverride_Skin_crate_frame]\nhash = {lod0Hash}\nmatch_priority = 0\n{ModBuilderTests.DrawGuard(ini, lod0Hash)}", ini);
+        Assert.Contains($"[TextureOverride_Skin_crate_frame_1]\nhash = {lod1Hash}\nmatch_priority = 0\n", ini);
+        Assert.Contains("[TextureOverride_SkinPass_crate_frame]", ini);
+        Assert.Contains("[TextureOverride_SkinPass_crate_frame_1]", ini);
         Assert.DoesNotContain("Rigid", ini);
         Assert.Empty(Directory.GetFiles(r.OutDir, "rigid_*"));
-        // the pool is the part alone, so the union is its own one-bone table
-        string union = File.ReadAllText(Path.Combine(r.OutDir, "union_crate_frame.json"));
-        Assert.Contains("\"unionBones\": 1", union);
-        Assert.Equal(1, union.Split("\"part\":").Length - 1);
-        // the compiled donor's skin ships in the canonical shape the compute pass reads: 6 verts x 32 bytes,
-        // which is what the narrow anchor layout would otherwise have cut to one influence
-        Assert.Equal(6 * 32, new FileInfo(Path.Combine(r.OutDir, "combined_skin_crate_frame.buf")).Length);
+        // the skin data keeps the part's own one-influence shape: 6 vertices of an index (and a weight)
+        int stride = implicitWeights ? 4 : 8;
+        Assert.Equal(6 * stride, new FileInfo(Path.Combine(r.OutDir, "skin_data_crate_frame.buf")).Length);
+        Assert.Equal(6 * stride, new FileInfo(Path.Combine(r.OutDir, "skin_data_crate_frame_1.buf")).Length);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, r.OutDir);
-        HlslCheck.EveryShaderCompilesClean(ini, r.OutDir);
     }
 
     [Fact]
-    public void A_two_influence_part_takes_the_pooled_route_as_a_single_part_pool()
+    public void A_two_influence_part_is_skinned_by_the_game()
     {
         // The stored pair is the mesh's whole skin: the game poses the draw by exactly those influences,
-        // so the part goes through capture and recovery like the one-influence case — and never the direct
-        // swap, which would freeze it at its bind pose.
+        // so its own pass skins the replacement, never the direct swap that would freeze it at its bind pose.
         var env = MakeEnv(out string lod0Hash, out _, skinWidth: 2);
         var p = NewProject();
         WriteDonorGlb();
@@ -676,15 +777,14 @@ public class RigidReplaceTests : IDisposable
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
 
-        Assert.Contains($"[TextureOverride_Cap_crate_frame]\nhash = {lod0Hash}\nmatch_priority = 0\n{ModBuilderTests.DrawGuard(ini, lod0Hash)}", ini);
-        Assert.Contains("CustomShaderPosePalette_crate_frame_crate_frame", ini);
+        Assert.Contains($"[TextureOverride_Skin_crate_frame]\nhash = {lod0Hash}\nmatch_priority = 0\n{ModBuilderTests.DrawGuard(ini, lod0Hash)}", ini);
+        Assert.Contains("[TextureOverride_SkinPass_crate_frame]", ini);
         Assert.DoesNotContain("Rigid", ini);
         Assert.Empty(Directory.GetFiles(r.OutDir, "rigid_*"));
-        // the compiled donor's skin ships in the canonical shape the compute pass reads
-        Assert.Equal(6 * 32, new FileInfo(Path.Combine(r.OutDir, "combined_skin_crate_frame.buf")).Length);
+        // two weights and two indices per vertex, the part's own skin shape
+        Assert.Equal(6 * 16, new FileInfo(Path.Combine(r.OutDir, "skin_data_crate_frame.buf")).Length);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, r.OutDir);
-        HlslCheck.EveryShaderCompilesClean(ini, r.OutDir);
     }
 
     [Fact]
@@ -737,7 +837,7 @@ public class RigidReplaceTests : IDisposable
     }
 
     [Fact]
-    public void A_pooled_and_a_rigid_replace_ship_in_one_mod()
+    public void A_skinned_and_a_rigid_replace_ship_in_one_mod()
     {
         // Two routes, one ini: one header says what both replacements do, each owns its own sections and
         // shipped files, and no hash or resource name is claimed twice.
@@ -757,20 +857,21 @@ public class RigidReplaceTests : IDisposable
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
 
         Assert.StartsWith("; Generated by Doll Remolding Lab test-1.0.\n; Replaces the meshes of 2 parts.\n"
-            + "; At each draw of a replaced mesh, custom shader passes read the game's posed vertices,\n"
-            + "; recover that draw's bone matrices (CustomShaderGather_*, CustomShaderPosePalette_*),\n"
-            + "; skin the replacement with them (CustomShaderPoseSkin_*) and draw it in place of the\n"
-            + "; original (CommandListDraw_*), so each copy of the part on screen is posed from its own draw.\n"
             + "; crate_frame's replacement is drawn in place of the original without per-vertex\n"
-            + "; posing (CommandListRigid_*).\n",
+            + "; posing (CommandListRigid_*).\n"
+            + "; vesna_body's replacement is skinned by the game's own pass for the part, into a buffer of the\n"
+            + "; mod's own for each copy on screen (TextureOverride_SkinPass_*, PoolSkin_*), and drawn in place\n"
+            + "; of the original wherever that copy's buffer was written (CommandListSkin_*).\n",
             ini.Replace("\r\n", "\n"), StringComparison.Ordinal);
         Assert.Contains("[CommandListRigid_crate_frame]", ini);
-        Assert.Contains("[CommandListDraw_vesna_body]", ini);
-        Assert.Contains("[CustomShaderPosePalette_vesna_body_vesna_body]", ini);
+        Assert.Contains("[CommandListSkin_vesna_body]", ini);
+        Assert.Contains("[TextureOverride_SkinPass_vesna_body]", ini);
+        Assert.Contains("[Resource_SaveVB2]", ini);
         ModBuilderTests.AssertNoDuplicateSections(ini);
+        ModBuilderTests.AssertEveryReferencedFileShips(ini, r.OutDir);
     }
 
-    /// <summary>The rigid world plus a second, SKINNED subject whose Replace takes the pooled route.</summary>
+    /// <summary>The rigid world plus a second, SKINNED subject whose Replace the game skins.</summary>
     private BuildEnv MixedEnv()
     {
         var rigid = MakeEnv(out _, out _, skinWidth: 0);
@@ -848,18 +949,22 @@ public class RigidReplaceTests : IDisposable
         // the tag ships, and the scoped retexture minted no section of its own
         Assert.Contains($"[TextureOverride_RetexTag_{stock}]", ini);
         Assert.DoesNotContain("[TextureOverride_RetexScope_", ini);
-        // both roles in ONE section per hash, in the pooled twin's order: skip + donor draw, then the block
+        // both roles in ONE section per hash, in the pooled twin's order: skip + donor draw, then the block.
+        // The skip says so, so where the replacement draws in the game's place the block draws nothing.
         Assert.Contains("[TextureOverride_Rigid_crate_frame]\nhash = aaaa0001\nmatch_priority = 0\n"
-            + "handling = skip\nrun = CommandListRigid_crate_frame\n"
+            + "$zz_skip = 0\nhandling = skip\n$zz_skip = 1\nrun = CommandListRigid_crate_frame\n"
             + "local $zz_bt0 = 0\n", ini);
         Assert.Contains("[TextureOverride_Rigid_crate_frame_1]\nhash = aaaa0002\nmatch_priority = 0\n"
-            + "handling = skip\nrun = CommandListRigid_crate_frame\n"
+            + "$zz_skip = 0\nhandling = skip\n$zz_skip = 1\nrun = CommandListRigid_crate_frame\n"
             + "local $zz_bt0 = 0\n", ini);
         Assert.Equal(2, CountOf(ini, "Resource_RtxSave0 = ref ps-t0\n"));
         // the probe/bind/restore shape rides along whole, once per anchored hash
         Assert.Equal(2, CountOf(ini, $"if $zz_rt == {MigotoEmitter.RetexTag(stock)}\n$zz_rslot = 0\nendif\n"));
         Assert.Equal(2, CountOf(ini, "if $zz_rslot == 0\nps-t0 = Resource_Rtx0\n$zz_bt0 = 1\nendif\n"));
-        Assert.Equal(2, CountOf(ini, "post ps-t0 = Resource_RtxSave0\n"));
+        Assert.Equal(2, CountOf(ini, "\nif $zz_skip == 0 && ($zz_bt0 == 1"));
+        Assert.Equal(2, CountOf(ini,
+            "handling = skip\ndraw = from_caller\nendif\nif $zz_bt0 == 1\nps-t0 = Resource_RtxSave0\nendif\n"));
+        Assert.DoesNotContain("post ", ini);
         Assert.Equal(1, CountOf(ini, "hash = aaaa0001"));
         Assert.Equal(1, CountOf(ini, "hash = aaaa0002"));
         ModBuilderTests.AssertNoDuplicateSections(ini);

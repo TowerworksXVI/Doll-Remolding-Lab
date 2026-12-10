@@ -137,7 +137,7 @@ public class SessionRiggedGlbCacheTests
 
         var failed = new AssetExporter.RiggedBuildDiagnostics();
         using (File.Open(install.BodyFile, FileMode.Open, FileAccess.Read, FileShare.None))
-            Assert.Throws<IOException>(() => AssetExporter.BuildRiggedGlbs(g.Root, install.Vfs, Outfit,
+            Assert.Throws<GameFileHeldException>(() => AssetExporter.BuildRiggedGlbs(g.Root, install.Vfs, Outfit,
                 "Vesna", Specs(g, "busy"), g.At(Path.Combine("busy", "textures")), diagnostics: failed));
         Assert.True(failed.HadTransientFailures);
         Assert.False(failed.Completed);
@@ -177,7 +177,7 @@ public class SessionRiggedGlbCacheTests
         var result = Build(g, install, specs, "authored");
         var cache = new RiggedGlbCache(g.At("rigs"));
         var identity = MainWindowViewModel.SessionRiggedCacheIdentity(install.Vfs, Outfit, "Vesna", null,
-            specs, wardrobeUnreadable: false);
+            specs);
 
         MainWindowViewModel.PublishSessionRiggedParts(cache, identity, install.Vfs,
             new StockTextureCache(g.At("stocktex")), result.Diagnostics,
@@ -199,7 +199,7 @@ public class SessionRiggedGlbCacheTests
         var cache = new RiggedGlbCache(g.At("rigs"));
         var stock = new StockTextureCache(g.At("stocktex"));
         var identity = MainWindowViewModel.SessionRiggedCacheIdentity(install.Vfs, Outfit, "Vesna", null,
-            specs, wardrobeUnreadable: false);
+            specs);
         MainWindowViewModel.PublishSessionRiggedParts(cache, identity, install.Vfs, stock,
             result.Diagnostics, new[] { Plan(g) }, result.Built);
 
@@ -312,7 +312,7 @@ public class SessionRiggedGlbCacheTests
         var cache = new RiggedGlbCache(g.At("rigs"));
         var stock = new StockTextureCache(stockRoot);
         var identity = MainWindowViewModel.SessionRiggedCacheIdentity(install.Vfs, Outfit, "Vesna", null,
-            allSpecs, wardrobeUnreadable: false);
+            allSpecs);
         Assert.True(File.Exists(composition));
         Assert.NotEmpty(combined.Diagnostics.RequiredBundleReads);
         Assert.All(combined.Diagnostics.StockTextures, dependency =>
@@ -448,7 +448,7 @@ public class SessionRiggedGlbCacheTests
         var rejectedCache = new RiggedGlbCache(g.At("rejected-rigs"));
         var stock = new StockTextureCache(stockRoot);
         var identity = MainWindowViewModel.SessionRiggedCacheIdentity(install.Vfs, Outfit, "Vesna", null,
-            allSpecs, wardrobeUnreadable: false);
+            allSpecs);
         Assert.False(MainWindowViewModel.PublishSessionStockCombined(rejectedCache, identity, install.Vfs,
             stock, authored.Diagnostics, plans, authored.Built, authoredPath));
         Assert.False(Directory.Exists(rejectedCache.ArtifactDirectoryFor(identity,
@@ -732,32 +732,33 @@ public class SessionRiggedGlbCacheTests
         using var g = new TempGame();
         var a = Specs(g, "run-a");
         var b = Specs(g, "run-b");
-        var sameA = AssetExporter.RiggedBuildFingerprint(Outfit, "Vesna", null, a, false);
-        var sameB = AssetExporter.RiggedBuildFingerprint(Outfit, "Vesna", null, b, false);
+        var sameA = AssetExporter.RiggedBuildFingerprint(Outfit, "Vesna", null, a);
+        var sameB = AssetExporter.RiggedBuildFingerprint(Outfit, "Vesna", null, b);
         Assert.Equal(sameA, sameB);
 
         var sibling = b[1];
         b[1] = (sibling.Part, sibling.SourceBundle, sibling.MeshName,
             g.At("now-visible.glb"), sibling.BakedRest, sibling.Which, sibling.EditedGlb);
-        Assert.NotEqual(sameA, AssetExporter.RiggedBuildFingerprint(Outfit, "Vesna", null, b, false));
+        Assert.NotEqual(sameA, AssetExporter.RiggedBuildFingerprint(Outfit, "Vesna", null, b));
         var roster = new AssetExporter.SubjectRoster(new[]
         {
-            new AssetExporter.RosterPart(BodyMesh, "body", BodyLogical, 0, true, VisibilityOverride.None),
+            new AssetExporter.RosterPart(BodyMesh, BodyLogical, 0),
         });
-        Assert.NotEqual(sameA, AssetExporter.RiggedBuildFingerprint(Outfit, "Vesna", roster, a, false));
+        Assert.NotEqual(sameA, AssetExporter.RiggedBuildFingerprint(Outfit, "Vesna", roster, a));
     }
 
-    /// <summary>Where a roster part sits in its rig decides where a joint it lends stands, so what places it
-    /// (its renderer and the saved rest pose its rig names) is part of the identity — and a rig with no saved
-    /// pose is not the same as one whose saved pose couldn't be read.</summary>
+    /// <summary>Where a roster part sits in its rig decides whether it opens centred and whether the bones it
+    /// weights are hidden ones, so what places it (its renderer and the saved rest pose its rig names) is part
+    /// of the identity — and a rig with no saved pose is not the same as one whose saved pose couldn't be
+    /// read.</summary>
     [Fact]
     public void Canonical_spec_fingerprint_changes_with_what_places_a_roster_part()
     {
         using var g = new TempGame();
         var specs = Specs(g, "run-a");
         string Of(AssetExporter.RosterPart row) => AssetExporter.RiggedBuildFingerprint(Outfit, "Vesna",
-            new AssetExporter.SubjectRoster(new[] { row }), specs, false);
-        var plain = new AssetExporter.RosterPart(BodyMesh, "body", BodyLogical, 0, true, VisibilityOverride.None);
+            new AssetExporter.SubjectRoster(new[] { row }), specs);
+        var plain = new AssetExporter.RosterPart(BodyMesh, BodyLogical, 0);
 
         var fingerprints = new[]
         {

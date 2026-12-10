@@ -19,7 +19,13 @@ public class MigotoEmitterGoldenTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "gf2-golden-" + Guid.NewGuid().ToString("N"));
 
     public MigotoEmitterGoldenTests() => Directory.CreateDirectory(_root);
-    public void Dispose() { try { Directory.Delete(_root, recursive: true); } catch { } }
+    /// <summary>Every build this test left behind is scanned for what would make the host check every draw
+    /// again after it, then removed.</summary>
+    public void Dispose()
+    {
+        try { PostCheckScan.AssertNoneUnder(_root); }
+        finally { try { Directory.Delete(_root, recursive: true); } catch { } }
+    }
 
     private static string GoldenDir([System.Runtime.CompilerServices.CallerFilePath] string self = "") =>
         Path.Combine(Path.GetDirectoryName(self)!, "golden");

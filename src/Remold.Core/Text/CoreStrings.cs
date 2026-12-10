@@ -42,16 +42,18 @@ public static class CoreStrings
     public static string BlenderUnchangedNotSent(object? mapName, object? partName) => Catalog.Format(Rm, nameof(BlenderUnchangedNotSent), mapName, partName);
     /// <summary>error · ③ Build issue list, a build warning · "'{0}': This part has more than one stock material configuration in the game files. The edit was built against the most common one; on the others, colors may sit on the wrong pieces." · {0}=part name</summary>
     public static string BuildAmbiguousMaterials(object? partName) => Catalog.Format(Rm, nameof(BuildAmbiguousMaterials), partName);
-    /// <summary>error · ③ Build issue list, a build warning · "Couldn't read the original {0} map '{1}' for '{2}'. The edited {0} may show with the wrong colours." · {0}=kind of map; {1}=texture name; {2}=mesh name</summary>
-    public static string BuildAnchorMapUnreadable(object? kindOfMap, object? textureName, object? meshName) => Catalog.Format(Rm, nameof(BuildAnchorMapUnreadable), kindOfMap, textureName, meshName);
-    /// <summary>error · ③ Build issue list, a build warning · "The original {0} maps for '{1}' disagree. '{2}' is {3} and '{4}' is {5}, so the edited {0} is written as {3} and shows with the wrong colours wherever it replaces '{4}'." · {0}=kind of map; {1}=mesh name; {2}=first texture name; {3}=first texture's colour encoding; {4}=second texture name; {5}=second texture's colour encoding</summary>
-    public static string BuildAnchorMapsDisagree(object? kindOfMap, object? meshName, object? firstTextureName, object? firstTextureSColourEncoding, object? secondTextureName, object? secondTextureSColourEncoding) => Catalog.Format(Rm, nameof(BuildAnchorMapsDisagree), kindOfMap, meshName, firstTextureName, firstTextureSColourEncoding, secondTextureName, secondTextureSColourEncoding);
+    /// <summary>error · ③ Build issue list, a build warning · "Couldn't read the original {0} map '{1}' for '{2}'. The edited {0} may show with the wrong colours." · {0}=kind of map; {1}=texture name; {2}=part name</summary>
+    public static string BuildAnchorMapUnreadable(object? kindOfMap, object? textureName, object? partName) => Catalog.Format(Rm, nameof(BuildAnchorMapUnreadable), kindOfMap, textureName, partName);
+    /// <summary>error · ③ Build issue list, a build warning · "The original {0} maps for '{1}' disagree. '{2}' is {3} and '{4}' is {5}, so the edited {0} is written as {3} and shows with the wrong colours wherever it replaces '{4}'." · {0}=kind of map; {1}=part name; {2}=first texture name; {3}=first texture's colour encoding; {4}=second texture name; {5}=second texture's colour encoding</summary>
+    public static string BuildAnchorMapsDisagree(object? kindOfMap, object? partName, object? firstTextureName, object? firstTextureSColourEncoding, object? secondTextureName, object? secondTextureSColourEncoding) => Catalog.Format(Rm, nameof(BuildAnchorMapsDisagree), kindOfMap, partName, firstTextureName, firstTextureSColourEncoding, secondTextureName, secondTextureSColourEncoding);
     /// <summary>status · ③ Build status line while a build runs, and the build log · "Assembling the mod files…"</summary>
     public static string BuildAssembling => Catalog.Get(Rm, nameof(BuildAssembling));
     /// <summary>error · ③ Build, Build stopped: line · "'{0}' is not a supported asset" · {0}=asset name</summary>
     public static string BuildAssetNotSupported(object? assetName) => Catalog.Format(Rm, nameof(BuildAssetNotSupported), assetName);
-    /// <summary>error · ③ Build, Build stopped: line · "'{0}' can't be replaced: {1}. Remove this mesh edit" · {0}=mesh name; {1}=the reason, a clause</summary>
-    public static string BuildCantBeReplaced(object? meshName, object? theReasonAClause) => Catalog.Format(Rm, nameof(BuildCantBeReplaced), meshName, theReasonAClause);
+    /// <summary>error · ③ Build, Build stopped: line · "'{0}' can't be replaced: {1}. Remove this mesh edit" · {0}=part name; {1}=the reason, a clause</summary>
+    public static string BuildCantBeReplaced(object? partName, object? theReasonAClause) => Catalog.Format(Rm, nameof(BuildCantBeReplaced), partName, theReasonAClause);
+    /// <summary>label · ③ Build, Build stopped: line, one change named inside a sentence by its part and its outfit · "'{0}' on {1}" · {0}=part name; {1}=outfit</summary>
+    public static string BuildClaimant(object? partName, object? outfit) => Catalog.Format(Rm, nameof(BuildClaimant), partName, outfit);
     /// <summary>error · ③ Build, Build stopped: line · "'{0}' and '{1}' can't be told apart in game, so this mesh edit can't be built" · {0}=first outfit and part; {1}=second outfit and part</summary>
     public static string BuildClaimantsNotTellableApart(object? firstOutfitAndPart, object? secondOutfitAndPart) => Catalog.Format(Rm, nameof(BuildClaimantsNotTellableApart), firstOutfitAndPart, secondOutfitAndPart);
     /// <summary>label · ③ Build warnings, a map's colour encoding · "linear"</summary>
@@ -68,46 +70,52 @@ public static class CoreStrings
     public static string BuildDetailLevelMiddle => Catalog.Get(Rm, nameof(BuildDetailLevelMiddle));
     /// <summary>status · ③ Build status line while a build runs, and the build log, when the build finishes · "Built {0}." · {0}=mod folder path</summary>
     public static string BuildDone(object? modFolderPath) => Catalog.Format(Rm, nameof(BuildDone), modFolderPath);
-    /// <summary>error · ③ Build issue list, a build warning · "The new mesh for '{0}' uses no bone that part moves, so it is drawn as part of '{1}' and shows that part's original material. To use the edited part's own material, weight the new mesh to bones that '{0}' moves." · {0}=mesh name; {1}=part it is drawn as</summary>
-    public static string BuildDrawnAsOtherPart(object? meshName, object? partItIsDrawnAs) => Catalog.Format(Rm, nameof(BuildDrawnAsOtherPart), meshName, partItIsDrawnAs);
-    /// <summary>error · ③ Build, Build stopped: line · "'{0}' and '{1}' can't be told apart in game, so changing one would change the other. This mesh edit can't be built" · {0}=edited mesh; {1}=the mesh it is drawn like</summary>
-    public static string BuildEditTwinOfMesh(object? editedMesh, object? theMeshItIsDrawnLike) => Catalog.Format(Rm, nameof(BuildEditTwinOfMesh), editedMesh, theMeshItIsDrawnLike);
-    /// <summary>error · ③ Build issue list, a build warning · "Couldn't apply the edited base color map on '{0}'. No usable original base color map was found to replace." · {0}=mesh name</summary>
-    public static string BuildEditedMapUnappliedBaseColor(object? meshName) => Catalog.Format(Rm, nameof(BuildEditedMapUnappliedBaseColor), meshName);
-    /// <summary>error · ③ Build issue list, a build warning · "Couldn't apply the edited effect map on '{0}'. No usable original effect map was found to replace." · {0}=mesh name</summary>
-    public static string BuildEditedMapUnappliedEffect(object? meshName) => Catalog.Format(Rm, nameof(BuildEditedMapUnappliedEffect), meshName);
-    /// <summary>error · ③ Build issue list, a build warning · "Couldn't apply the edited normal map on '{0}'. No usable original normal map was found to replace." · {0}=mesh name</summary>
-    public static string BuildEditedMapUnappliedNormal(object? meshName) => Catalog.Format(Rm, nameof(BuildEditedMapUnappliedNormal), meshName);
-    /// <summary>error · ③ Build issue list, a build warning · "Couldn't apply the edited toon ramp on '{0}'. No usable original toon ramp was found to replace." · {0}=mesh name</summary>
-    public static string BuildEditedMapUnappliedRamp(object? meshName) => Catalog.Format(Rm, nameof(BuildEditedMapUnappliedRamp), meshName);
-    /// <summary>error · ③ Build issue list, a build warning · "Couldn't apply the edited RMO map on '{0}'. No usable original RMO map was found to replace." · {0}=mesh name</summary>
-    public static string BuildEditedMapUnappliedRmo(object? meshName) => Catalog.Format(Rm, nameof(BuildEditedMapUnappliedRmo), meshName);
+    /// <summary>error · ③ Build issue list, a build warning · "The new mesh for '{0}' uses no bone that part moves, so it is drawn as part of '{1}' and shows that part's original material. To use the edited part's own material, weight the new mesh to bones that '{0}' moves." · {0}=part name; {1}=part it is drawn as</summary>
+    public static string BuildDrawnAsOtherPart(object? partName, object? partItIsDrawnAs) => Catalog.Format(Rm, nameof(BuildDrawnAsOtherPart), partName, partItIsDrawnAs);
+    /// <summary>error · ③ Build, Build stopped: line · "'{0}' and '{1}' can't be told apart in game, so changing one would change the other. This mesh edit can't be built" · {0}=edited part; {1}=the part it is drawn like</summary>
+    public static string BuildEditTwinOfMesh(object? editedPart, object? thePartItIsDrawnLike) => Catalog.Format(Rm, nameof(BuildEditTwinOfMesh), editedPart, thePartItIsDrawnLike);
+    /// <summary>error · ③ Build issue list, a build warning · "Couldn't apply the edited base color map on '{0}'. No usable original base color map was found to replace." · {0}=part name</summary>
+    public static string BuildEditedMapUnappliedBaseColor(object? partName) => Catalog.Format(Rm, nameof(BuildEditedMapUnappliedBaseColor), partName);
+    /// <summary>error · ③ Build issue list, a build warning · "Couldn't apply the edited effect map on '{0}'. No usable original effect map was found to replace." · {0}=part name</summary>
+    public static string BuildEditedMapUnappliedEffect(object? partName) => Catalog.Format(Rm, nameof(BuildEditedMapUnappliedEffect), partName);
+    /// <summary>error · ③ Build issue list, a build warning · "Couldn't apply the edited normal map on '{0}'. No usable original normal map was found to replace." · {0}=part name</summary>
+    public static string BuildEditedMapUnappliedNormal(object? partName) => Catalog.Format(Rm, nameof(BuildEditedMapUnappliedNormal), partName);
+    /// <summary>error · ③ Build issue list, a build warning · "Couldn't apply the edited toon ramp on '{0}'. No usable original toon ramp was found to replace." · {0}=part name</summary>
+    public static string BuildEditedMapUnappliedRamp(object? partName) => Catalog.Format(Rm, nameof(BuildEditedMapUnappliedRamp), partName);
+    /// <summary>error · ③ Build issue list, a build warning · "Couldn't apply the edited RMO map on '{0}'. No usable original RMO map was found to replace." · {0}=part name</summary>
+    public static string BuildEditedMapUnappliedRmo(object? partName) => Catalog.Format(Rm, nameof(BuildEditedMapUnappliedRmo), partName);
     /// <summary>status · ③ Build status line while a build runs, and the build log, while a texture is encoded · "Encoding {0} ({1}×{2})…" · {0}=file name; {1}=width in pixels; {2}=height in pixels</summary>
     public static string BuildEncodingTexture(object? fileName, object? widthInPixels, object? heightInPixels) => Catalog.Format(Rm, nameof(BuildEncodingTexture), fileName, widthInPixels, heightInPixels);
-    /// <summary>other · ③ Build, Build stopped: line, one missing file in a list · "{0}: {1}" · {0}=mesh name; {1}=file path</summary>
-    public static string BuildFileOfMesh(object? meshName, object? filePath) => Catalog.Format(Rm, nameof(BuildFileOfMesh), meshName, filePath);
-    /// <summary>error · ③ Build, Build stopped: line · "these files are missing from the mod folder: {0}" · {0}=files, each after its mesh name, joined</summary>
-    public static string BuildFilesMissing(object? filesEachAfterItsMeshNameJoined) => Catalog.Format(Rm, nameof(BuildFilesMissing), filesEachAfterItsMeshNameJoined);
-    /// <summary>status · ③ Build status line while a build runs, and the build log · "Fitting {0} to the game's mesh layout…" · {0}=mesh name</summary>
-    public static string BuildFittingLayout(object? meshName) => Catalog.Format(Rm, nameof(BuildFittingLayout), meshName);
-    /// <summary>status · ③ Build status line while a build runs, and the build log · "Fitting {0} to the shared skeleton…" · {0}=mesh name</summary>
-    public static string BuildFittingShared(object? meshName) => Catalog.Format(Rm, nameof(BuildFittingShared), meshName);
+    /// <summary>error · ③ Build, Build stopped: line, after Build in compatibility mode · "'{0}' can only be replaced with GPU skinning: it uses expressions" · {0}=part name</summary>
+    public static string BuildExpressionsUnreplaceable(object? partName) => Catalog.Format(Rm, nameof(BuildExpressionsUnreplaceable), partName);
+    /// <summary>other · ③ Build, Build stopped: line, one missing or changed file in a list · "{0}: {1}" · {0}=part name; {1}=file path</summary>
+    public static string BuildFileOfMesh(object? partName, object? filePath) => Catalog.Format(Rm, nameof(BuildFileOfMesh), partName, filePath);
+    /// <summary>error · ③ Build, Build stopped: line · "these files are missing from the mod folder: {0}" · {0}=files, each after its part name, joined</summary>
+    public static string BuildFilesMissing(object? filesEachAfterItsPartNameJoined) => Catalog.Format(Rm, nameof(BuildFilesMissing), filesEachAfterItsPartNameJoined);
+    /// <summary>status · ③ Build status line while a build runs, and the build log · "Fitting {0} to the game's mesh layout…" · {0}=part name</summary>
+    public static string BuildFittingLayout(object? partName) => Catalog.Format(Rm, nameof(BuildFittingLayout), partName);
+    /// <summary>status · ③ Build status line while a build runs, and the build log · "Fitting {0} to the shared skeleton…" · {0}=part name</summary>
+    public static string BuildFittingShared(object? partName) => Catalog.Format(Rm, nameof(BuildFittingShared), partName);
     /// <summary>error · ③ Build, Build stopped: line · "the game files no longer hold the mesh '{0}'. Rescan, then build again" · {0}=mesh name</summary>
     public static string BuildGameFilesNoLongerHoldMesh(object? meshName) => Catalog.Format(Rm, nameof(BuildGameFilesNoLongerHoldMesh), meshName);
-    /// <summary>error · ③ Build issue list, a build warning · "Hiding '{0}' also hides '{1}' because their draws cannot be told apart." · {0}=hidden mesh; {1}=the other mesh</summary>
-    public static string BuildHideAlsoHides(object? hiddenMesh, object? theOtherMesh) => Catalog.Format(Rm, nameof(BuildHideAlsoHides), hiddenMesh, theOtherMesh);
-    /// <summary>error · ③ Build, Build stopped: line · "'{0}' is hidden by a key group and is also captured by a replacement on this outfit. One draw takes one override section, so the build can't emit both. Drop one of the two" · {0}=mesh name</summary>
-    public static string BuildHideAndCapture(object? meshName) => Catalog.Format(Rm, nameof(BuildHideAndCapture), meshName);
-    /// <summary>error · ③ Build, Build stopped: line · "'{0}' is hidden by a key group, and nothing in this build carries that hide: no replacement pools the part, and this install renders no tier of it to put the gate on. Replace the part, or drop the hide" · {0}=mesh name</summary>
-    public static string BuildHideNothingCarries(object? meshName) => Catalog.Format(Rm, nameof(BuildHideNothingCarries), meshName);
-    /// <summary>error · ③ Build issue list, a build warning · "'{0}' is also drawn by {1}, on screen together with {2}. The hide applies to them too." · {0}=mesh name; {1}=other outfits, joined; {2}=outfit</summary>
-    public static string BuildHideOnSiblings(object? meshName, object? otherOutfitsJoined, object? outfit) => Catalog.Format(Rm, nameof(BuildHideOnSiblings), meshName, otherOutfitsJoined, outfit);
-    /// <summary>note · ③ Build issue list, a build notice · "'{0}' is also drawn by {1}. The hide applies while {2} is on screen." · {0}=mesh name; {1}=other outfits, joined; {2}=outfit</summary>
-    public static string BuildHideSharedDrawn(object? meshName, object? otherOutfitsJoined, object? outfit) => Catalog.Format(Rm, nameof(BuildHideSharedDrawn), meshName, otherOutfitsJoined, outfit);
-    /// <summary>error · ③ Build, Build stopped: line · "'{0}' is hidden by a key group, and its only change is a texture edit. That leaves the part's own draw to gate, and this install renders no tier of it to put the gate on. Replace the part, or drop the hide" · {0}=mesh name</summary>
-    public static string BuildHideTextureOnlyNoTier(object? meshName) => Catalog.Format(Rm, nameof(BuildHideTextureOnlyNoTier), meshName);
-    /// <summary>note · ③ Build issue list, a build notice · "'{0}' keeps an original map that this mod also edits elsewhere. Submeshes with no edited map keep the original image." · {0}=mesh name</summary>
-    public static string BuildKeepsOriginalMap(object? meshName) => Catalog.Format(Rm, nameof(BuildKeepsOriginalMap), meshName);
+    /// <summary>error · ③ Build issue list, a build warning · "Hiding '{0}' also hides '{1}' because their draws cannot be told apart." · {0}=hidden part; {1}=the other part</summary>
+    public static string BuildHideAlsoHides(object? hiddenPart, object? theOtherPart) => Catalog.Format(Rm, nameof(BuildHideAlsoHides), hiddenPart, theOtherPart);
+    /// <summary>error · ③ Build, Build stopped: line · "'{0}' is hidden by a key group and is also captured by a replacement on this outfit. One draw takes one override section, so the build can't emit both. Drop one of the two" · {0}=part name</summary>
+    public static string BuildHideAndCapture(object? partName) => Catalog.Format(Rm, nameof(BuildHideAndCapture), partName);
+    /// <summary>error · ③ Build, Build stopped: line · "'{0}' is hidden by a key group, and nothing in this build carries that hide: no replacement pools the part, and this install renders no tier of it to put the gate on. Replace the part, or drop the hide" · {0}=part name</summary>
+    public static string BuildHideNothingCarries(object? partName) => Catalog.Format(Rm, nameof(BuildHideNothingCarries), partName);
+    /// <summary>error · ③ Build issue list, a build warning · "'{0}' is also drawn by {1}, on screen together with {2}. The hide applies to them too." · {0}=part name; {1}=other outfits, joined; {2}=outfit</summary>
+    public static string BuildHideOnSiblings(object? partName, object? otherOutfitsJoined, object? outfit) => Catalog.Format(Rm, nameof(BuildHideOnSiblings), partName, otherOutfitsJoined, outfit);
+    /// <summary>note · ③ Build issue list, a build notice · "'{0}' is also drawn by {1}. The hide applies while {2} is on screen." · {0}=part name; {1}=other outfits, joined; {2}=outfit</summary>
+    public static string BuildHideSharedDrawn(object? partName, object? otherOutfitsJoined, object? outfit) => Catalog.Format(Rm, nameof(BuildHideSharedDrawn), partName, otherOutfitsJoined, outfit);
+    /// <summary>error · ③ Build, Build stopped: line · "'{0}' is hidden by a key group, and its only change is a texture edit. That leaves the part's own draw to gate, and this install renders no tier of it to put the gate on. Replace the part, or drop the hide" · {0}=part name</summary>
+    public static string BuildHideTextureOnlyNoTier(object? partName) => Catalog.Format(Rm, nameof(BuildHideTextureOnlyNoTier), partName);
+    /// <summary>error · ③ Build, Build stopped: line, when an edit's single image is not in the install the build reads · "The image '{0}' isn't in the current game install. Rescan, then build again" · {0}=image name</summary>
+    public static string BuildImageNotInstalled(object? imageName) => Catalog.Format(Rm, nameof(BuildImageNotInstalled), imageName);
+    /// <summary>note · ③ Build issue list, a build notice · "'{0}' keeps an original map that this mod also edits elsewhere. Submeshes with no edited map keep the original image." · {0}=part name</summary>
+    public static string BuildKeepsOriginalMap(object? partName) => Catalog.Format(Rm, nameof(BuildKeepsOriginalMap), partName);
+    /// <summary>label · ③ Build, Build stopped: line, one part the build left out, inside the list of BuildUnposedBonesLeftOut_One and BuildUnposedBonesLeftOut_Other · "'{0}' · {1}" · {0}=part name; {1}=why it was left out</summary>
+    public static string BuildLeftOutPart(object? partName, object? whyItWasLeftOut) => Catalog.Format(Rm, nameof(BuildLeftOutPart), partName, whyItWasLeftOut);
     /// <summary>label · ③ Build warnings, the kind of map a sentence is about · "base color"</summary>
     public static string BuildMapKindBaseColor => Catalog.Get(Rm, nameof(BuildMapKindBaseColor));
     /// <summary>label · ③ Build warnings, the kind of map a sentence is about, before the word map · "effect"</summary>
@@ -118,22 +126,28 @@ public static class CoreStrings
     public static string BuildMapKindNormal => Catalog.Get(Rm, nameof(BuildMapKindNormal));
     /// <summary>label · ③ Build warnings, the kind of map a sentence is about · "RMO"</summary>
     public static string BuildMapKindRmo => Catalog.Get(Rm, nameof(BuildMapKindRmo));
-    /// <summary>error · ③ Build issue list, a build warning · "Material '{0}' on submesh {1} of '{2}' has no {3} map, so the edited one has nothing to replace. It is skipped." · {0}=material name; {1}=submesh number; {2}=mesh name; {3}=kind of map</summary>
-    public static string BuildMaterialLacksMap(object? materialName, object? submeshNumber, object? meshName, object? kindOfMap) => Catalog.Format(Rm, nameof(BuildMaterialLacksMap), materialName, submeshNumber, meshName, kindOfMap);
+    /// <summary>error · ③ Build, Build stopped: line · "{0} on '{1}' can't take a picture of its own: {2} uses the same original texture, '{3}'. Leave this picture out" · {0}=map name; {1}=part name; {2}=the other map name; {3}=texture name</summary>
+    public static string BuildMapSharesTexture(object? mapName, object? partName, object? theOtherMapName, object? textureName) => Catalog.Format(Rm, nameof(BuildMapSharesTexture), mapName, partName, theOtherMapName, textureName);
+    /// <summary>error · ③ Build issue list, a build warning · "Material '{0}' on submesh {1} of '{2}' has no {3} map, so the edited one has nothing to replace. It is skipped." · {0}=material name; {1}=submesh number; {2}=part name; {3}=kind of map</summary>
+    public static string BuildMaterialLacksMap(object? materialName, object? submeshNumber, object? partName, object? kindOfMap) => Catalog.Format(Rm, nameof(BuildMaterialLacksMap), materialName, submeshNumber, partName, kindOfMap);
     /// <summary>label · ③ Build warnings and Build stopped: line, a named material inside a sentence · "'{0}'" · {0}=material name</summary>
     public static string BuildMaterialNamed(object? materialName) => Catalog.Format(Rm, nameof(BuildMaterialNamed), materialName);
     /// <summary>label · ③ Build warnings and Build stopped: line, an unnamed material inside a sentence · "material {0}" · {0}=material position</summary>
     public static string BuildMaterialNumbered(object? materialPosition) => Catalog.Format(Rm, nameof(BuildMaterialNumbered), materialPosition);
     /// <summary>error · ③ Build, Build stopped: line · "key '{0}' switches the whole mod and also cycles {1} states of a key group. The whole-mod key toggles the mod on and off; a key cycling N states needs its own key" · {0}=key; {1}=count of states, three or more</summary>
     public static string BuildModKeyCycles(object? key, object? countOfStatesThreeOrMore) => Catalog.Format(Rm, nameof(BuildModKeyCycles), key, countOfStatesThreeOrMore);
+    /// <summary>error · ③ Build, Build stopped: line · "'{0}' never shows: it is only used in states where key '{1}' turns the whole mod off. Use it in a state where the mod is on, or give the key group its own key" · {0}=part name; {1}=key</summary>
+    public static string BuildNeverShows(object? partName, object? key) => Catalog.Format(Rm, nameof(BuildNeverShows), partName, key);
     /// <summary>note · ③ Build issue list, a build notice · "{0} has no mesh of its own, so the mod cannot tell when it is on screen. Edits on its shared meshes apply wherever those meshes draw." · {0}=outfit</summary>
     public static string BuildNoOwnMesh(object? outfit) => Catalog.Format(Rm, nameof(BuildNoOwnMesh), outfit);
     /// <summary>error · ③ Build, Build stopped: line · "this mod isn't ready to build yet"</summary>
     public static string BuildNotReady => Catalog.Get(Rm, nameof(BuildNotReady));
     /// <summary>error · ③ Build, Build stopped: line · "this mod hasn't been saved yet. Save it, then build"</summary>
     public static string BuildNotSaved => Catalog.Get(Rm, nameof(BuildNotSaved));
-    /// <summary>error · ③ Build, Build stopped: line · "the mesh edit on '{0}' has nothing sent back from Blender yet" · {0}=mesh name</summary>
-    public static string BuildNothingSentBack(object? meshName) => Catalog.Format(Rm, nameof(BuildNothingSentBack), meshName);
+    /// <summary>error · ③ Build issue list, a build warning or notice about one of several replacements of one part · "{0}: {1}" · {0}=edit name; {1}=the warning or notice</summary>
+    public static string BuildNoteOfEdit(object? editName, object? theWarningOrNotice) => Catalog.Format(Rm, nameof(BuildNoteOfEdit), editName, theWarningOrNotice);
+    /// <summary>error · ③ Build, Build stopped: line · "the mesh edit on '{0}' has nothing sent back from Blender yet" · {0}=part name</summary>
+    public static string BuildNothingSentBack(object? partName) => Catalog.Format(Rm, nameof(BuildNothingSentBack), partName);
     /// <summary>error · ③ Build, Build stopped: line · "nothing survived to build: every change in this mod was held back on this install. The warnings above say which, and why"</summary>
     public static string BuildNothingSurvived => Catalog.Get(Rm, nameof(BuildNothingSurvived));
     /// <summary>error · ③ Build, Build stopped: line · "nothing to build. No edited meshes, edited textures, toon ramp picks, shading changes, or hidden meshes"</summary>
@@ -142,30 +156,40 @@ public static class CoreStrings
     public static string BuildOriginalMapUnmatched(object? textureName, object? partName) => Catalog.Format(Rm, nameof(BuildOriginalMapUnmatched), textureName, partName);
     /// <summary>error · ③ Build issue list, a build warning · "The original mesh of '{0}' has changed since this edit was sent back from Blender, so the new mesh may not appear where Blender showed it." · {0}=part name</summary>
     public static string BuildOriginalMeshChanged(object? partName) => Catalog.Format(Rm, nameof(BuildOriginalMeshChanged), partName);
-    /// <summary>error · ③ Build, Build stopped: line · "'{0} · {1}' isn't in the current game install. Rescan, then build again" · {0}=character; {1}=outfit</summary>
-    public static string BuildOutfitNotInstalled(object? character, object? outfit) => Catalog.Format(Rm, nameof(BuildOutfitNotInstalled), character, outfit);
+    /// <summary>error · ③ Build, Build stopped: line · "'{0}' isn't in the current game install. Rescan, then build again" · {0}=item as shown</summary>
+    public static string BuildOutfitNotInstalled(object? itemAsShown) => Catalog.Format(Rm, nameof(BuildOutfitNotInstalled), itemAsShown);
     /// <summary>error · ③ Build, Build stopped: line · "two mesh edits use the part name '{0}' for different meshes ('{1}' and '{2}'), so they can't be in one mod. Remove one of the two mesh edits" · {0}=part name; {1}=first mesh name; {2}=second mesh name</summary>
     public static string BuildPartNameTwoMeshes(object? partName, object? firstMeshName, object? secondMeshName) => Catalog.Format(Rm, nameof(BuildPartNameTwoMeshes), partName, firstMeshName, secondMeshName);
     /// <summary>error · ③ Build, Build stopped: line · "'{0}' and '{1}' can't be told apart in game, and this mesh edit needs '{0}' on its own. It can't be built" · {0}=part name; {1}=the part it is drawn like</summary>
     public static string BuildPartNeededAlone(object? partName, object? thePartItIsDrawnLike) => Catalog.Format(Rm, nameof(BuildPartNeededAlone), partName, thePartItIsDrawnLike);
-    /// <summary>error · ③ Build, Build stopped: line · "'{0}' isn't part of '{1} · {2}' in the current game install. Rescan, then build again" · {0}=part name; {1}=character; {2}=outfit</summary>
-    public static string BuildPartNotInInstall(object? partName, object? character, object? outfit) => Catalog.Format(Rm, nameof(BuildPartNotInInstall), partName, character, outfit);
-    /// <summary>error · ③ Build, Build stopped: line · "'{0}' is no longer a part of {1} · {2}. The game may have changed since this edit was made" · {0}=part name; {1}=character; {2}=outfit</summary>
-    public static string BuildPartNotInOutfit(object? partName, object? character, object? outfit) => Catalog.Format(Rm, nameof(BuildPartNotInOutfit), partName, character, outfit);
+    /// <summary>error · ③ Build, Build stopped: line · "'{0}' isn't part of '{1}' in the current game install. Rescan, then build again" · {0}=part name; {1}=item as shown</summary>
+    public static string BuildPartNotInInstall(object? partName, object? itemAsShown) => Catalog.Format(Rm, nameof(BuildPartNotInInstall), partName, itemAsShown);
+    /// <summary>error · ③ Build, Build stopped: line · "'{0}' is no longer a part of {1}. The game may have changed since this edit was made" · {0}=part name; {1}=item as shown</summary>
+    public static string BuildPartNotInOutfit(object? partName, object? itemAsShown) => Catalog.Format(Rm, nameof(BuildPartNotInOutfit), partName, itemAsShown);
+    /// <summary>error · ③ Build, Build stopped: line · "{1} can't change the original texture '{2}' for its own outfit only: {0} already changes it for every outfit. Remove one of the two changes" · {0}=first change, from BuildClaimant; {1}=second change, from BuildClaimant; {2}=texture name</summary>
+    public static string BuildPictureAlreadyEverywhere(object? firstChangeFromBuildClaimant, object? secondChangeFromBuildClaimant, object? textureName) => Catalog.Format(Rm, nameof(BuildPictureAlreadyEverywhere), firstChangeFromBuildClaimant, secondChangeFromBuildClaimant, textureName);
     /// <summary>error · ③ Build, Build stopped: line · "two pictures in this mod share the file name '{0}'. Rename one, then build again" · {0}=file name</summary>
     public static string BuildPictureFileNameShared(object? fileName) => Catalog.Format(Rm, nameof(BuildPictureFileNameShared), fileName);
-    /// <summary>error · ③ Build, Build stopped: line · "{0} on '{1}' cannot be applied. The installed mesh has no material for this picture. Refresh the part, or leave it out." · {0}=map name; {1}=mesh name</summary>
-    public static string BuildPictureNoMaterial(object? mapName, object? meshName) => Catalog.Format(Rm, nameof(BuildPictureNoMaterial), mapName, meshName);
-    /// <summary>error · ③ Build, Build stopped: line · "{0} on '{1}' cannot be applied. No measured texture-register coverage exists for {2}. Update the app's game data, or leave this picture out." · {0}=map name; {1}=mesh name; {2}=shader property</summary>
-    public static string BuildPictureNoRegisters(object? mapName, object? meshName, object? shaderProperty) => Catalog.Format(Rm, nameof(BuildPictureNoRegisters), mapName, meshName, shaderProperty);
-    /// <summary>error · ③ Build, Build stopped: line · "{0} on '{1}' cannot be applied. The installed material no longer binds {2}. Refresh the part, or leave this picture out." · {0}=map name; {1}=mesh name; {2}=shader property</summary>
-    public static string BuildPictureSlotGone(object? mapName, object? meshName, object? shaderProperty) => Catalog.Format(Rm, nameof(BuildPictureSlotGone), mapName, meshName, shaderProperty);
-    /// <summary>error · ③ Build issue list, a build warning · "Couldn't match {0} on '{1}' to a texture slot, so that picture may not show in game." · {0}=map name; {1}=mesh name</summary>
-    public static string BuildPictureUnmatched(object? mapName, object? meshName) => Catalog.Format(Rm, nameof(BuildPictureUnmatched), mapName, meshName);
-    /// <summary>error · ③ Build, Build stopped: line · "{0} on '{1}' cannot be changed safely. No measured texture-register coverage exists for {2}. Update the app's game data, or leave this picture out." · {0}=map name; {1}=mesh name; {2}=shader property</summary>
-    public static string BuildPictureUnsafe(object? mapName, object? meshName, object? shaderProperty) => Catalog.Format(Rm, nameof(BuildPictureUnsafe), mapName, meshName, shaderProperty);
-    /// <summary>error · ③ Build issue list, a build warning · "Couldn't read the position '{0}' was moved to so it opened centred in Blender. The new mesh is built where Blender showed it." · {0}=mesh name</summary>
-    public static string BuildPositionUnreadable(object? meshName) => Catalog.Format(Rm, nameof(BuildPositionUnreadable), meshName);
+    /// <summary>error · ③ Build, Build stopped: line · "{0} on '{1}' cannot be applied. The installed mesh has no material for this picture. Refresh the part, or leave it out." · {0}=map name; {1}=part name</summary>
+    public static string BuildPictureNoMaterial(object? mapName, object? partName) => Catalog.Format(Rm, nameof(BuildPictureNoMaterial), mapName, partName);
+    /// <summary>error · ③ Build, Build stopped: line · "{0} on '{1}' cannot be applied. No measured texture-register coverage exists for {2}. Update the app's game data, or leave this picture out." · {0}=map name; {1}=part name; {2}=shader property</summary>
+    public static string BuildPictureNoRegisters(object? mapName, object? partName, object? shaderProperty) => Catalog.Format(Rm, nameof(BuildPictureNoRegisters), mapName, partName, shaderProperty);
+    /// <summary>error · ③ Build, Build stopped: line · "{0} on '{1}' cannot be applied. The installed material no longer binds {2}. Refresh the part, or leave this picture out." · {0}=map name; {1}=part name; {2}=shader property</summary>
+    public static string BuildPictureSlotGone(object? mapName, object? partName, object? shaderProperty) => Catalog.Format(Rm, nameof(BuildPictureSlotGone), mapName, partName, shaderProperty);
+    /// <summary>error · ③ Build issue list, a build warning · "Couldn't match {0} on '{1}' to a texture slot, so that picture may not show in game." · {0}=map name; {1}=part name</summary>
+    public static string BuildPictureUnmatched(object? mapName, object? partName) => Catalog.Format(Rm, nameof(BuildPictureUnmatched), mapName, partName);
+    /// <summary>error · ③ Build, Build stopped: line · "{0} on '{1}' cannot be changed safely. No measured texture-register coverage exists for {2}. Update the app's game data, or leave this picture out." · {0}=map name; {1}=part name; {2}=shader property</summary>
+    public static string BuildPictureUnsafe(object? mapName, object? partName, object? shaderProperty) => Catalog.Format(Rm, nameof(BuildPictureUnsafe), mapName, partName, shaderProperty);
+    /// <summary>error · ③ Build, Build stopped: line · "these pictures were changed outside Doll Remolding Lab: {0}. Put the original files back, or drop each changed picture on its map in ② Edit" · {0}=files, each after its part name, joined</summary>
+    public static string BuildPicturesChanged(object? filesEachAfterItsPartNameJoined) => Catalog.Format(Rm, nameof(BuildPicturesChanged), filesEachAfterItsPartNameJoined);
+    /// <summary>error · ③ Build, Build stopped: line · "{0} and {1} can't give the original texture '{2}' two different pictures: only one can show. Give both the same picture" · {0}=first change, from BuildClaimant; {1}=second change, from BuildClaimant; {2}=texture name</summary>
+    public static string BuildPicturesCollide(object? firstChangeFromBuildClaimant, object? secondChangeFromBuildClaimant, object? textureName) => Catalog.Format(Rm, nameof(BuildPicturesCollide), firstChangeFromBuildClaimant, secondChangeFromBuildClaimant, textureName);
+    /// <summary>error · ③ Build, Build stopped: line · "'{0}' on {1} can't take two different pictures for the original texture '{2}': '{3}' and '{4}'. Give both changes the same picture" · {0}=part name; {1}=outfit; {2}=texture name; {3}=first picture file; {4}=second picture file</summary>
+    public static string BuildPicturesCollideOnPart(object? partName, object? outfit, object? textureName, object? firstPictureFile, object? secondPictureFile) => Catalog.Format(Rm, nameof(BuildPicturesCollideOnPart), partName, outfit, textureName, firstPictureFile, secondPictureFile);
+    /// <summary>error · ③ Build, Build stopped: line · "{0} and {1} both draw '{2}', so they can't give its original texture '{3}' two different pictures. Give both changes the same picture" · {0}=first outfit; {1}=second outfit; {2}=part name; {3}=texture name</summary>
+    public static string BuildPicturesCollideOnSharedPart(object? firstOutfit, object? secondOutfit, object? partName, object? textureName) => Catalog.Format(Rm, nameof(BuildPicturesCollideOnSharedPart), firstOutfit, secondOutfit, partName, textureName);
+    /// <summary>error · ③ Build issue list, a build warning · "Couldn't read the position '{0}' was moved to so it opened centred in Blender. The new mesh is built where Blender showed it." · {0}=part name</summary>
+    public static string BuildPositionUnreadable(object? partName) => Catalog.Format(Rm, nameof(BuildPositionUnreadable), partName);
     /// <summary>error · ③ Build, Build stopped: line · "the toon ramp picked on '{0}' · {1} can't be built: {2}" · {0}=part name; {1}=material; {2}=the reason, a clause</summary>
     public static string BuildRampCantBeBuilt(object? partName, object? material, object? theReasonAClause) => Catalog.Format(Rm, nameof(BuildRampCantBeBuilt), partName, material, theReasonAClause);
     /// <summary>error · ③ Build, Build stopped: line · "the toon ramp picked on '{0}' · '{1}' can't be built: the part no longer has that material. Rescan, then pick the toon ramp again" · {0}=part name; {1}=material name</summary>
@@ -182,22 +206,24 @@ public static class CoreStrings
     public static string BuildRampSharedMesh(object? partName, object? otherOutfitsJoined, object? outfit) => Catalog.Format(Rm, nameof(BuildRampSharedMesh), partName, otherOutfitsJoined, outfit);
     /// <summary>error · ③ Build, Build stopped: line · "the toon ramp on submesh {0} can't be built: {1}" · {0}=submesh number; {1}=the reason</summary>
     public static string BuildRampUnbuildable(object? submeshNumber, object? theReason) => Catalog.Format(Rm, nameof(BuildRampUnbuildable), submeshNumber, theReason);
-    /// <summary>status · ③ Build status line while a build runs, and the build log · "Reading the mesh for {0}…" · {0}=mesh name</summary>
-    public static string BuildReadingMesh(object? meshName) => Catalog.Format(Rm, nameof(BuildReadingMesh), meshName);
+    /// <summary>status · ③ Build status line while a build runs, and the build log · "Reading the mesh for {0}…" · {0}=part name</summary>
+    public static string BuildReadingMesh(object? partName) => Catalog.Format(Rm, nameof(BuildReadingMesh), partName);
     /// <summary>error · ③ Build, Build stopped: line, the reason after can't be built: · "'{0}' doesn't draw that material at any detail level. Remove the change" · {0}=part name</summary>
     public static string BuildReasonNoDraw(object? partName) => Catalog.Format(Rm, nameof(BuildReasonNoDraw), partName);
     /// <summary>error · ③ Build, Build stopped: line, the reason after can't be built: · "two detail levels of '{0}' draw the same mesh with their materials in a different order, so the change can't be kept to this material" · {0}=part name</summary>
     public static string BuildReasonTierOrderDiffers(object? partName) => Catalog.Format(Rm, nameof(BuildReasonTierOrderDiffers), partName);
     /// <summary>error · ③ Build, Build stopped: line, the reason after can't be built: · "'{0}' and '{1}' can't be told apart in game, so changing one would change the other" · {0}=part name; {1}=the part it is drawn like</summary>
     public static string BuildReasonTwins(object? partName, object? thePartItIsDrawnLike) => Catalog.Format(Rm, nameof(BuildReasonTwins), partName, thePartItIsDrawnLike);
-    /// <summary>error · ③ Build issue list, a build warning · "'{0}' is also worn by {1}, on screen together with {2}. The replacement shows on them too." · {0}=mesh name; {1}=other outfits, joined; {2}=outfit</summary>
-    public static string BuildReplacementOnSiblings(object? meshName, object? otherOutfitsJoined, object? outfit) => Catalog.Format(Rm, nameof(BuildReplacementOnSiblings), meshName, otherOutfitsJoined, outfit);
-    /// <summary>note · ③ Build issue list, a build notice · "'{0}' shares meshes with {1}. The replacement applies while {2} is on screen." · {0}=mesh name; {1}=other outfits, joined; {2}=outfit</summary>
-    public static string BuildReplacementSharesMeshes(object? meshName, object? otherOutfitsJoined, object? outfit) => Catalog.Format(Rm, nameof(BuildReplacementSharesMeshes), meshName, otherOutfitsJoined, outfit);
+    /// <summary>error · ③ Build, Build stopped: line · "'{0}' and '{1}' draw the same mesh, so a replacement of '{0}' would show on '{1}' too. Remove the mesh edit on '{0}'" · {0}=outfit and part whose mesh edit is refused; {1}=outfit and part that draws the same mesh</summary>
+    public static string BuildReplacementOnOtherPart(object? outfitAndPartWhoseMeshEditIsRefused, object? outfitAndPartThatDrawsTheSameMesh) => Catalog.Format(Rm, nameof(BuildReplacementOnOtherPart), outfitAndPartWhoseMeshEditIsRefused, outfitAndPartThatDrawsTheSameMesh);
+    /// <summary>error · ③ Build issue list, a build warning · "'{0}' is also worn by {1}, on screen together with {2}. The replacement shows on them too." · {0}=part name; {1}=other outfits, joined; {2}=outfit</summary>
+    public static string BuildReplacementOnSiblings(object? partName, object? otherOutfitsJoined, object? outfit) => Catalog.Format(Rm, nameof(BuildReplacementOnSiblings), partName, otherOutfitsJoined, outfit);
+    /// <summary>note · ③ Build issue list, a build notice · "'{0}' shares meshes with {1}. The replacement applies while {2} is on screen." · {0}=part name; {1}=other outfits, joined; {2}=outfit</summary>
+    public static string BuildReplacementSharesMeshes(object? partName, object? otherOutfitsJoined, object? outfit) => Catalog.Format(Rm, nameof(BuildReplacementSharesMeshes), partName, otherOutfitsJoined, outfit);
     /// <summary>error · ③ Build, Build stopped: line · "'{0}' and '{1}' replace one mesh they share, and only one replacement could show. Remove one of the two mesh edits, or switch them with one key" · {0}=first outfit and part; {1}=second outfit and part</summary>
     public static string BuildReplacementsShareMesh(object? firstOutfitAndPart, object? secondOutfitAndPart) => Catalog.Format(Rm, nameof(BuildReplacementsShareMesh), firstOutfitAndPart, secondOutfitAndPart);
-    /// <summary>error · ③ Build issue list, a build warning · "The rest pose recorded for '{0}' can't be applied, so the new mesh is built without it." · {0}=mesh name</summary>
-    public static string BuildRestPoseUnapplied(object? meshName) => Catalog.Format(Rm, nameof(BuildRestPoseUnapplied), meshName);
+    /// <summary>error · ③ Build issue list, a build warning · "The rest pose recorded for '{0}' can't be applied, so the new mesh is built without it." · {0}=part name</summary>
+    public static string BuildRestPoseUnapplied(object? partName) => Catalog.Format(Rm, nameof(BuildRestPoseUnapplied), partName);
     /// <summary>error · ③ Build, Build stopped: line · "the shading change on '{0}' · {1} can't be built: {2}" · {0}=part name; {1}=material; {2}=the reason, a clause</summary>
     public static string BuildShadingCantBeBuilt(object? partName, object? material, object? theReasonAClause) => Catalog.Format(Rm, nameof(BuildShadingCantBeBuilt), partName, material, theReasonAClause);
     /// <summary>error · ③ Build issue list, a build warning · "'{0}' is on a mesh also drawn by {1}, on screen together with {2}. This shading change applies to them too." · {0}=part name; {1}=other outfits, joined; {2}=outfit</summary>
@@ -208,52 +234,100 @@ public static class CoreStrings
     public static string BuildSharingUnmeasured => Catalog.Get(Rm, nameof(BuildSharingUnmeasured));
     /// <summary>note · ③ Build issue list, a build notice · "Shared meshes and textures haven't been measured for {0}. Its edits apply wherever those meshes and textures draw in game." · {0}=outfit</summary>
     public static string BuildSharingUnmeasuredFor(object? outfit) => Catalog.Format(Rm, nameof(BuildSharingUnmeasuredFor), outfit);
+    /// <summary>label · ③ Build, Build stopped: line, a named bone inside the bone list of BuildSkinnedRestateUnsolvable · "'{0}'" · {0}=bone name</summary>
+    public static string BuildSkinnedBoneNamed(object? boneName) => Catalog.Format(Rm, nameof(BuildSkinnedBoneNamed), boneName);
+    /// <summary>error · ③ Build issue list, a build warning, one vertex moved to a parent bone · "At {0}, '{1}' doesn't have the bone '{2}', so {3} vertex of the new mesh follows '{4}' there." · {0}=level of detail; {1}=part name; {2}=bone the new mesh is weighted to; {3}=count of vertices, 1; {4}=the parent bone it follows instead</summary>
+    public static string BuildSkinnedFold_One(object? levelOfDetail, object? partName, object? boneTheNewMeshIsWeightedTo, object? countOfVertices1, object? theParentBoneItFollowsInstead) => Catalog.Format(Rm, nameof(BuildSkinnedFold_One), levelOfDetail, partName, boneTheNewMeshIsWeightedTo, countOfVertices1, theParentBoneItFollowsInstead);
+    /// <summary>error · ③ Build issue list, a build warning, several vertices moved to a parent bone · "At {0}, '{1}' doesn't have the bone '{2}', so {3} vertices of the new mesh follow '{4}' there." · {0}=level of detail; {1}=part name; {2}=bone the new mesh is weighted to; {3}=count of vertices; {4}=the parent bone they follow instead</summary>
+    public static string BuildSkinnedFold_Other(object? levelOfDetail, object? partName, object? boneTheNewMeshIsWeightedTo, object? countOfVertices, object? theParentBoneTheyFollowInstead) => Catalog.Format(Rm, nameof(BuildSkinnedFold_Other), levelOfDetail, partName, boneTheNewMeshIsWeightedTo, countOfVertices, theParentBoneTheyFollowInstead);
+    /// <summary>error · ③ Build, Build stopped: line, a detail level with no bone to move a weight to · "the new mesh on '{0}' is weighted to the bone '{1}'. At {2} the part has neither that bone nor any of its parents. Weight those vertices to another bone in Blender, then send the mesh back" · {0}=part name; {1}=bone name; {2}=level of detail</summary>
+    public static string BuildSkinnedNoAncestor(object? partName, object? boneName, object? levelOfDetail) => Catalog.Format(Rm, nameof(BuildSkinnedNoAncestor), partName, boneName, levelOfDetail);
+    /// <summary>error · ③ Build, Build stopped: line · "the new mesh on '{0}' is weighted to bones the part doesn't have: {1}. Weight those vertices to the part's own bones in Blender, then send the mesh back" · {0}=part name; {1}=the bones, each with its vertex count, as a list</summary>
+    public static string BuildSkinnedOffTable(object? partName, object? theBonesEachWithItsVertexCountAsAList) => Catalog.Format(Rm, nameof(BuildSkinnedOffTable), partName, theBonesEachWithItsVertexCountAsAList);
+    /// <summary>error · ③ Build, Build stopped: line, one entry of the bone list inside BuildSkinnedOffTable, one vertex · "'{0}' ({1} vertex)" · {0}=bone name; {1}=count of vertices, 1</summary>
+    public static string BuildSkinnedOffTableBone_One(object? boneName, object? countOfVertices1) => Catalog.Format(Rm, nameof(BuildSkinnedOffTableBone_One), boneName, countOfVertices1);
+    /// <summary>error · ③ Build, Build stopped: line, one entry of the bone list inside BuildSkinnedOffTable, several vertices · "'{0}' ({1} vertices)" · {0}=bone name; {1}=count of vertices</summary>
+    public static string BuildSkinnedOffTableBone_Other(object? boneName, object? countOfVertices) => Catalog.Format(Rm, nameof(BuildSkinnedOffTableBone_Other), boneName, countOfVertices);
+    /// <summary>error · ③ Build issue list, a build warning, one vertex over a detail level's weight limit · "At {0}, '{1}' uses {2} per vertex, so {3} vertex of the new mesh keeps only its strongest weights there." · {0}=level of detail; {1}=part name; {2}=weights per vertex, from BuildSkinnedWeights_One or BuildSkinnedWeights_Other; {3}=count of vertices, 1</summary>
+    public static string BuildSkinnedReduced_One(object? levelOfDetail, object? partName, object? weightsPerVertexFromBuildSkinnedWeightsOneOrBuildSkinnedWeightsOther, object? countOfVertices1) => Catalog.Format(Rm, nameof(BuildSkinnedReduced_One), levelOfDetail, partName, weightsPerVertexFromBuildSkinnedWeightsOneOrBuildSkinnedWeightsOther, countOfVertices1);
+    /// <summary>error · ③ Build issue list, a build warning, several vertices over a detail level's weight limit · "At {0}, '{1}' uses {2} per vertex, so {3} vertices of the new mesh keep only their strongest weights there." · {0}=level of detail; {1}=part name; {2}=weights per vertex, from BuildSkinnedWeights_One or BuildSkinnedWeights_Other; {3}=count of vertices</summary>
+    public static string BuildSkinnedReduced_Other(object? levelOfDetail, object? partName, object? weightsPerVertexFromBuildSkinnedWeightsOneOrBuildSkinnedWeightsOther, object? countOfVertices) => Catalog.Format(Rm, nameof(BuildSkinnedReduced_Other), levelOfDetail, partName, weightsPerVertexFromBuildSkinnedWeightsOneOrBuildSkinnedWeightsOther, countOfVertices);
+    /// <summary>error · ③ Build, Build stopped: line, a detail level whose bones the new mesh can't be moved to match · "the new mesh on '{0}' can't be drawn at {1}: the part places the bones {2} so differently there that vertices weighted to all of them can't be moved to match. Weight those vertices to fewer of these bones in Blender, then send the mesh back" · {0}=part name; {1}=level of detail; {2}=the bones, each from BuildSkinnedBoneNamed, joined as a list</summary>
+    public static string BuildSkinnedRestateUnsolvable(object? partName, object? levelOfDetail, object? theBonesEachFromBuildSkinnedBoneNamedJoinedAsAList) => Catalog.Format(Rm, nameof(BuildSkinnedRestateUnsolvable), partName, levelOfDetail, theBonesEachFromBuildSkinnedBoneNamedJoinedAsAList);
+    /// <summary>error · ③ Build issue list, the second sentence of BuildSkinnedRestated_One or BuildSkinnedRestated_Other, starting with the space that separates it from the first · " {0} of them is weighted to bones that moved by different amounts and may sit slightly off while the character moves." · {0}=count of those vertices, 1</summary>
+    public static string BuildSkinnedRestatedBlended_One(object? countOfThoseVertices1) => Catalog.Format(Rm, nameof(BuildSkinnedRestatedBlended_One), countOfThoseVertices1);
+    /// <summary>error · ③ Build issue list, the second sentence of BuildSkinnedRestated_One or BuildSkinnedRestated_Other, starting with the space that separates it from the first · " {0} of them are weighted to bones that moved by different amounts and may sit slightly off while the character moves." · {0}=count of those vertices</summary>
+    public static string BuildSkinnedRestatedBlended_Other(object? countOfThoseVertices) => Catalog.Format(Rm, nameof(BuildSkinnedRestatedBlended_Other), countOfThoseVertices);
+    /// <summary>error · ③ Build issue list, a build warning, one vertex moved to match a detail level · "At {0}, '{1}' places some bones differently from the closest detail level, so {2} vertex of the new mesh was moved there to match.{3}" · {0}=level of detail; {1}=part name; {2}=count of vertices moved, 1; {3}=empty, or the sentence BuildSkinnedRestatedBlended_One or BuildSkinnedRestatedBlended_Other</summary>
+    public static string BuildSkinnedRestated_One(object? levelOfDetail, object? partName, object? countOfVerticesMoved1, object? emptyOrTheSentenceBuildSkinnedRestatedBlendedOneOrBuildSkinnedRestatedBlendedOther) => Catalog.Format(Rm, nameof(BuildSkinnedRestated_One), levelOfDetail, partName, countOfVerticesMoved1, emptyOrTheSentenceBuildSkinnedRestatedBlendedOneOrBuildSkinnedRestatedBlendedOther);
+    /// <summary>error · ③ Build issue list, a build warning, several vertices moved to match a detail level · "At {0}, '{1}' places some bones differently from the closest detail level, so {2} vertices of the new mesh were moved there to match.{3}" · {0}=level of detail; {1}=part name; {2}=count of vertices moved; {3}=empty, or the sentence BuildSkinnedRestatedBlended_One or BuildSkinnedRestatedBlended_Other</summary>
+    public static string BuildSkinnedRestated_Other(object? levelOfDetail, object? partName, object? countOfVerticesMoved, object? emptyOrTheSentenceBuildSkinnedRestatedBlendedOneOrBuildSkinnedRestatedBlendedOther) => Catalog.Format(Rm, nameof(BuildSkinnedRestated_Other), levelOfDetail, partName, countOfVerticesMoved, emptyOrTheSentenceBuildSkinnedRestatedBlendedOneOrBuildSkinnedRestatedBlendedOther);
+    /// <summary>error · ③ Build issue list, the weights per vertex inside BuildSkinnedReduced_One and BuildSkinnedReduced_Other, one weight · "{0} bone weight" · {0}=count of weights, 1</summary>
+    public static string BuildSkinnedWeights_One(object? countOfWeights1) => Catalog.Format(Rm, nameof(BuildSkinnedWeights_One), countOfWeights1);
+    /// <summary>error · ③ Build issue list, the weights per vertex inside BuildSkinnedReduced_One and BuildSkinnedReduced_Other, several weights · "{0} bone weights" · {0}=count of weights</summary>
+    public static string BuildSkinnedWeights_Other(object? countOfWeights) => Catalog.Format(Rm, nameof(BuildSkinnedWeights_Other), countOfWeights);
     /// <summary>error · ③ Build, Build stopped: line · "the toon ramp on '{0}' can't be built: this app's texture slot data names no toon ramp slot. Reinstall the app to restore it" · {0}=part name</summary>
     public static string BuildSlotDataNoRamp(object? partName) => Catalog.Format(Rm, nameof(BuildSlotDataNoRamp), partName);
     /// <summary>error · ③ Build issue list, a build warning · "This app can't read its texture slot data. Some maps won't show on replaced meshes, though the mesh swap itself still works. Reinstall the app to restore it."</summary>
     public static string BuildSlotDataUnreadable => Catalog.Get(Rm, nameof(BuildSlotDataUnreadable));
-    /// <summary>error · ③ Build, Build stopped: line · "'{0}' can't be replaced: it moves on the game's own spring bones. Remove this mesh edit" · {0}=mesh name</summary>
-    public static string BuildSpringBonesUnreplaceable(object? meshName) => Catalog.Format(Rm, nameof(BuildSpringBonesUnreplaceable), meshName);
+    /// <summary>error · ③ Build, Build stopped: line, after Build in compatibility mode · "'{0}' can only be replaced with GPU skinning: it moves on the game's spring bones" · {0}=part name</summary>
+    public static string BuildSpringBonesUnreplaceable(object? partName) => Catalog.Format(Rm, nameof(BuildSpringBonesUnreplaceable), partName);
     /// <summary>error · ③ Build issue list, a build warning · "'{0}' doesn't use {1} at {2}. The change to {1} doesn't show there." · {0}=part name; {1}=material; {2}=level of detail</summary>
     public static string BuildStockMaterialUnused(object? partName, object? material, object? levelOfDetail) => Catalog.Format(Rm, nameof(BuildStockMaterialUnused), partName, material, levelOfDetail);
     /// <summary>error · ③ Build issue list, a build warning · "Couldn't read which materials '{0}' uses at {1}. The change to {2} doesn't show there. Rescan, then build again." · {0}=part name; {1}=level of detail; {2}=material</summary>
     public static string BuildStockMaterialsUnreadable(object? partName, object? levelOfDetail, object? material) => Catalog.Format(Rm, nameof(BuildStockMaterialsUnreadable), partName, levelOfDetail, material);
     /// <summary>status · ③ Build status line while a build runs, and the build log, when an encoded texture is reused · "texture cache: reusing {0}" · {0}=file name</summary>
     public static string BuildTextureCacheReuse(object? fileName) => Catalog.Format(Rm, nameof(BuildTextureCacheReuse), fileName);
-    /// <summary>error · ③ Build, Build stopped: line · "the texture edit on '{0}' names submesh {1}, which does not exist" · {0}=mesh name; {1}=submesh number</summary>
-    public static string BuildTextureEditBadSubmesh(object? meshName, object? submeshNumber) => Catalog.Format(Rm, nameof(BuildTextureEditBadSubmesh), meshName, submeshNumber);
-    /// <summary>error · ③ Build, Build stopped: line · "the texture edit on '{0}' has no material to work on, so there is no original texture to replace" · {0}=mesh name</summary>
-    public static string BuildTextureEditNoMaterial(object? meshName) => Catalog.Format(Rm, nameof(BuildTextureEditNoMaterial), meshName);
-    /// <summary>error · ③ Build, Build stopped: line · "the texture edit on '{0}' has no pictures yet" · {0}=mesh name</summary>
-    public static string BuildTextureEditNoPictures(object? meshName) => Catalog.Format(Rm, nameof(BuildTextureEditNoPictures), meshName);
+    /// <summary>error · ③ Build, Build stopped: line · "the texture edit on '{0}' names submesh {1}, which does not exist" · {0}=part name; {1}=submesh number</summary>
+    public static string BuildTextureEditBadSubmesh(object? partName, object? submeshNumber) => Catalog.Format(Rm, nameof(BuildTextureEditBadSubmesh), partName, submeshNumber);
+    /// <summary>error · ③ Build, Build stopped: line · "the texture edit on '{0}' has no material to work on, so there is no original texture to replace" · {0}=part name</summary>
+    public static string BuildTextureEditNoMaterial(object? partName) => Catalog.Format(Rm, nameof(BuildTextureEditNoMaterial), partName);
+    /// <summary>error · ③ Build, Build stopped: line · "the texture edit on '{0}' has no pictures yet" · {0}=part name</summary>
+    public static string BuildTextureEditNoPictures(object? partName) => Catalog.Format(Rm, nameof(BuildTextureEditNoPictures), partName);
     /// <summary>error · ③ Build issue list, a build warning · "'{0}' is on a mesh also drawn by {1}, on screen together with {2}. This edit shows on them too." · {0}=texture name; {1}=other outfits, joined; {2}=outfit</summary>
     public static string BuildTextureOnSiblings(object? textureName, object? otherOutfitsJoined, object? outfit) => Catalog.Format(Rm, nameof(BuildTextureOnSiblings), textureName, otherOutfitsJoined, outfit);
-    /// <summary>error · ③ Build, Build stopped: line · "a texture set on '{0}' names submesh {1}, but the new mesh has {2}" · {0}=mesh name; {1}=submesh number; {2}=count of submeshes</summary>
-    public static string BuildTextureSetSubmeshOutOfRange(object? meshName, object? submeshNumber, object? countOfSubmeshes) => Catalog.Format(Rm, nameof(BuildTextureSetSubmeshOutOfRange), meshName, submeshNumber, countOfSubmeshes);
+    /// <summary>error · ③ Build, Build stopped: line · "a texture set on '{0}' names submesh {1}, but the new mesh has {2}" · {0}=part name; {1}=submesh number; {2}=count of submeshes</summary>
+    public static string BuildTextureSetSubmeshOutOfRange(object? partName, object? submeshNumber, object? countOfSubmeshes) => Catalog.Format(Rm, nameof(BuildTextureSetSubmeshOutOfRange), partName, submeshNumber, countOfSubmeshes);
     /// <summary>note · ③ Build issue list, a build notice · "'{0}' is on a mesh shared with {1}. While {2} is on screen, theirs shows this edit too." · {0}=texture name; {1}=other outfits, joined; {2}=outfit</summary>
     public static string BuildTextureSharedMesh(object? textureName, object? otherOutfitsJoined, object? outfit) => Catalog.Format(Rm, nameof(BuildTextureSharedMesh), textureName, otherOutfitsJoined, outfit);
-    /// <summary>error · ③ Build issue list, a build warning · "'{0}' can't be told apart from '{1}' in game, so it keeps its original mesh." · {0}=mesh name; {1}=the mesh it is drawn like</summary>
-    public static string BuildTierKeepsOriginal(object? meshName, object? theMeshItIsDrawnLike) => Catalog.Format(Rm, nameof(BuildTierKeepsOriginal), meshName, theMeshItIsDrawnLike);
+    /// <summary>error · ③ Build issue list, a build warning · "'{1}' shows its original mesh at {0}: it can't be told apart from '{2}' in game there." · {0}=level of detail; {1}=part name; {2}=the part it is drawn like</summary>
+    public static string BuildTierKeepsOriginal(object? levelOfDetail, object? partName, object? thePartItIsDrawnLike) => Catalog.Format(Rm, nameof(BuildTierKeepsOriginal), levelOfDetail, partName, thePartItIsDrawnLike);
     /// <summary>error · ③ Build issue list, a build warning · "At {0}, '{1}' has no place to draw the part of the new mesh that uses {2}, so that part of it is not drawn there." · {0}=level of detail; {1}=part name; {2}=material</summary>
     public static string BuildTierNoPlace(object? levelOfDetail, object? partName, object? material) => Catalog.Format(Rm, nameof(BuildTierNoPlace), levelOfDetail, partName, material);
     /// <summary>error · ③ Build issue list, a build warning · "At {0}, '{1}' can't be told apart from another mesh in game, so each part of the new mesh keeps the original material it was drawn under there. Some of it may show under the wrong material." · {0}=level of detail; {1}=part name</summary>
     public static string BuildTierTwinGuarded(object? levelOfDetail, object? partName) => Catalog.Format(Rm, nameof(BuildTierTwinGuarded), levelOfDetail, partName);
-    /// <summary>error · ③ Build issue list, a build warning · "Couldn't prepare '{0}': {1}. It keeps its original mesh." · {0}=mesh name; {1}=the reason</summary>
-    public static string BuildTierUnprepared(object? meshName, object? theReason) => Catalog.Format(Rm, nameof(BuildTierUnprepared), meshName, theReason);
+    /// <summary>error · ③ Build issue list, a build warning · "'{1}' shows its original mesh at {0}: {2}." · {0}=level of detail; {1}=part name; {2}=the reason</summary>
+    public static string BuildTierUnprepared(object? levelOfDetail, object? partName, object? theReason) => Catalog.Format(Rm, nameof(BuildTierUnprepared), levelOfDetail, partName, theReason);
     /// <summary>error · ③ Build, Build stopped: line · "'{0}' and '{1}' can only be told apart by '{0}'s base color, which this mod repaints. Once repainted, neither can be recognized, so this mod can't be built" · {0}=part name; {1}=the part it is drawn like</summary>
     public static string BuildTwinBaseColorRepainted(object? partName, object? thePartItIsDrawnLike) => Catalog.Format(Rm, nameof(BuildTwinBaseColorRepainted), partName, thePartItIsDrawnLike);
     /// <summary>error · ③ Build, Build stopped: line · "'{0}' uses the same base color that tells '{1}' apart, and this mod repaints it. The repaint would change '{0}' too, so this mod can't be built" · {0}=other part; {1}=part name</summary>
     public static string BuildTwinBaseColorShared(object? otherPart, object? partName) => Catalog.Format(Rm, nameof(BuildTwinBaseColorShared), otherPart, partName);
-    /// <summary>error · ③ Build, Build stopped: line · "{0} and {1} on '{2}' change the same original texture '{3}' and cannot take two different pictures through this route. Give both slots the same picture, or leave one unchanged." · {0}=first map name; {1}=second map name; {2}=mesh name; {3}=texture name</summary>
-    public static string BuildTwoPicturesOneTexture(object? firstMapName, object? secondMapName, object? meshName, object? textureName) => Catalog.Format(Rm, nameof(BuildTwoPicturesOneTexture), firstMapName, secondMapName, meshName, textureName);
-    /// <summary>error · ③ Build, Build stopped: line · "the mesh edit on '{0}' has two texture sets for submesh {1}" · {0}=mesh name; {1}=submesh number</summary>
-    public static string BuildTwoTextureSets(object? meshName, object? submeshNumber) => Catalog.Format(Rm, nameof(BuildTwoTextureSets), meshName, submeshNumber);
+    /// <summary>error · ③ Build, Build stopped: line · "'{0}' and '{1}' can't be told apart in game, so only one of them can be changed. Remove the edits on one of them" · {0}=part name; {1}=the part it is drawn like</summary>
+    public static string BuildTwinsBothChanged(object? partName, object? thePartItIsDrawnLike) => Catalog.Format(Rm, nameof(BuildTwinsBothChanged), partName, thePartItIsDrawnLike);
+    /// <summary>error · ③ Build, Build stopped: line · "'{0}' and '{1}' can't be told apart in game, so changing one would change the other. Remove the change on '{0}'" · {0}=changed part; {1}=the part it is drawn like</summary>
+    public static string BuildTwinsCantBeChanged(object? changedPart, object? thePartItIsDrawnLike) => Catalog.Format(Rm, nameof(BuildTwinsCantBeChanged), changedPart, thePartItIsDrawnLike);
+    /// <summary>error · ③ Build, Build stopped: line · "{0} and {1} on '{2}' change the same original texture '{3}' and cannot take two different pictures through this route. Give both slots the same picture, or leave one unchanged." · {0}=first map name; {1}=second map name; {2}=part name; {3}=texture name</summary>
+    public static string BuildTwoPicturesOneTexture(object? firstMapName, object? secondMapName, object? partName, object? textureName) => Catalog.Format(Rm, nameof(BuildTwoPicturesOneTexture), firstMapName, secondMapName, partName, textureName);
+    /// <summary>error · ③ Build, Build stopped: line · "the mesh edit on '{0}' has two texture sets for submesh {1}" · {0}=part name; {1}=submesh number</summary>
+    public static string BuildTwoTextureSets(object? partName, object? submeshNumber) => Catalog.Format(Rm, nameof(BuildTwoTextureSets), partName, submeshNumber);
     /// <summary>error · ③ Build, Build stopped: line · "'{0}' can't be built: the new mesh is weighted to bones only '{1}' uses. Different skeletons move '{1}' and '{0}', and the game files don't say how the two relate. Remove those weights in Blender" · {0}=replaced part; {1}=the other part</summary>
     public static string BuildUnplacedBonesSkeletons(object? replacedPart, object? theOtherPart) => Catalog.Format(Rm, nameof(BuildUnplacedBonesSkeletons), replacedPart, theOtherPart);
     /// <summary>error · ③ Build, Build stopped: line · "'{0}' can't be built: the new mesh is weighted to bones only '{1}' uses. The game files don't say where '{1}' is relative to '{0}'. Remove those weights in Blender" · {0}=replaced part; {1}=the other part</summary>
     public static string BuildUnplacedBonesSource(object? replacedPart, object? theOtherPart) => Catalog.Format(Rm, nameof(BuildUnplacedBonesSource), replacedPart, theOtherPart);
     /// <summary>error · ③ Build, Build stopped: line · "'{0}' can't be built: the new mesh is weighted to bones only other parts use. The game files don't say where '{0}' sits in its skeleton, so those bones can't be placed. In Blender, weight the new mesh to bones '{0}' uses, or remove those weights" · {0}=replaced part</summary>
     public static string BuildUnplacedBonesTarget(object? replacedPart) => Catalog.Format(Rm, nameof(BuildUnplacedBonesTarget), replacedPart);
+    /// <summary>error · ③ Build, Build stopped: line, after Build in compatibility mode, one bone, when some parts were left out · "'{0}' can't be built without GPU skinning: the new mesh is weighted to {1} bone that no part in the build moves. These parts were left out and may move it: {2}" · {0}=part name; {1}=count of bones, 1; {2}=the parts left out, each from BuildLeftOutPart, as a list</summary>
+    public static string BuildUnposedBonesLeftOut_One(object? partName, object? countOfBones1, object? thePartsLeftOutEachFromBuildLeftOutPartAsAList) => Catalog.Format(Rm, nameof(BuildUnposedBonesLeftOut_One), partName, countOfBones1, thePartsLeftOutEachFromBuildLeftOutPartAsAList);
+    /// <summary>error · ③ Build, Build stopped: line, after Build in compatibility mode, several bones, when some parts were left out · "'{0}' can't be built without GPU skinning: the new mesh is weighted to {1} bones that no part in the build moves. These parts were left out and may move them: {2}" · {0}=part name; {1}=count of bones; {2}=the parts left out, each from BuildLeftOutPart, as a list</summary>
+    public static string BuildUnposedBonesLeftOut_Other(object? partName, object? countOfBones, object? thePartsLeftOutEachFromBuildLeftOutPartAsAList) => Catalog.Format(Rm, nameof(BuildUnposedBonesLeftOut_Other), partName, countOfBones, thePartsLeftOutEachFromBuildLeftOutPartAsAList);
+    /// <summary>error · ③ Build, Build stopped: line, after Build in compatibility mode, one bone · "'{0}' can only be replaced with GPU skinning: the new mesh is weighted to {1} bone that no part of this outfit moves" · {0}=part name; {1}=count of bones, 1</summary>
+    public static string BuildUnposedBones_One(object? partName, object? countOfBones1) => Catalog.Format(Rm, nameof(BuildUnposedBones_One), partName, countOfBones1);
+    /// <summary>error · ③ Build, Build stopped: line, after Build in compatibility mode, several bones · "'{0}' can only be replaced with GPU skinning: the new mesh is weighted to {1} bones that no part of this outfit moves" · {0}=part name; {1}=count of bones</summary>
+    public static string BuildUnposedBones_Other(object? partName, object? countOfBones) => Catalog.Format(Rm, nameof(BuildUnposedBones_Other), partName, countOfBones);
+    /// <summary>other · ③ Build, the Build in compatibility mode tooltip, and ② Edit, a replacement's warning, the reason after the colon, for a part with expressions · "the original mesh uses expressions"</summary>
+    public static string CompatibilityReasonExpressions => Catalog.Get(Rm, nameof(CompatibilityReasonExpressions));
+    /// <summary>other · ③ Build, the Build in compatibility mode tooltip, and ② Edit, a replacement's warning, the reason after the colon, for a part on spring bones · "the original mesh moves on the game's spring bones"</summary>
+    public static string CompatibilityReasonSpringBones => Catalog.Get(Rm, nameof(CompatibilityReasonSpringBones));
     /// <summary>status · any page's status line, when an action failed with no account of why · "Couldn't {0}." · {0}=action</summary>
     public static string CouldntAction(object? action) => Catalog.Format(Rm, nameof(CouldntAction), action);
     /// <summary>status · any page's status line, when an action failed and the system said why · "Couldn't {0}: {1}" · {0}=action; {1}=cause</summary>
@@ -362,6 +436,8 @@ public static class CoreStrings
     public static string ExportUvGuideFailed(object? partName, object? textureFileName, object? theReason) => Catalog.Format(Rm, nameof(ExportUvGuideFailed), partName, textureFileName, theReason);
     /// <summary>status · ② Edit status line while a part opens in Blender, one line per UV guide drawn · "uv    {0}: guide → textures/{1} ({2}×{3}, {4} submesh)" · {0}=part name; {1}=guide file name; {2}=width in pixels; {3}=height in pixels; {4}=count of submeshes</summary>
     public static string ExportUvGuideWritten(object? partName, object? guideFileName, object? widthInPixels, object? heightInPixels, object? countOfSubmeshes) => Catalog.Format(Rm, nameof(ExportUvGuideWritten), partName, guideFileName, widthInPixels, heightInPixels, countOfSubmeshes);
+    /// <summary>error · ② Edit status line, part row, map cards and shading picker, when a game file is on disk but the running game holds it · "The game has its files open. Close the game and try again."</summary>
+    public static string GameFilesHeld => Catalog.Get(Rm, nameof(GameFilesHeld));
     /// <summary>error · ② Edit pane and ③ Build gate, when the game's files are not loaded; ProjectOlderFormatNoInstall repeats it, so a change here goes there too · "Game files unavailable. Use Tools · Locate game…, then Tools · Rescan game files."</summary>
     public static string GameFilesUnavailable => Catalog.Get(Rm, nameof(GameFilesUnavailable));
     /// <summary>error · ③ Build, Build stopped: line · "the game files for assembly prefab can't be read in this install"</summary>
@@ -392,6 +468,12 @@ public static class CoreStrings
     public static string GameFolderNotRunYet => Catalog.Get(Rm, nameof(GameFolderNotRunYet));
     /// <summary>error · Settings game row tooltip and the Not a GF2 install notice, when the chosen folder's layout is not the game's · "This isn't a standard GF2 install layout."</summary>
     public static string GameFolderNotStandardLayout => Catalog.Get(Rm, nameof(GameFolderNotStandardLayout));
+    /// <summary>error · ② Edit page, a game model's row and its parts, when the updated game has several models of its name · "The current game files hold more than one model named '{0}', so it can't be found again." · {0}=game model name</summary>
+    public static string GameModelAmbiguous(object? gameModelName) => Catalog.Format(Rm, nameof(GameModelAmbiguous), gameModelName);
+    /// <summary>error · ② Edit page, a game model's row and its parts, after a game update when the game has not been searched since · "The game was updated. Search the game on the Game Search tab to find '{0}' again." · {0}=game model name</summary>
+    public static string GameModelNeedsSearch(object? gameModelName) => Catalog.Format(Rm, nameof(GameModelNeedsSearch), gameModelName);
+    /// <summary>error · ② Edit page, a game model's row and its parts, when the updated game no longer has it · "'{0}' isn't in the current game files." · {0}=game model name</summary>
+    public static string GameModelNotFound(object? gameModelName) => Catalog.Format(Rm, nameof(GameModelNotFound), gameModelName);
     /// <summary>error · the Couldn't import the mod notice, when the mod was built by a version that recorded no repair data · "'{0}' is not editable. It was built by version {1}, and only its author can rebuild it." · {0}=mod name; {1}=app version that built it</summary>
     public static string ImportBuiltBeforeRepairData(object? modName, object? appVersionThatBuiltIt) => Catalog.Format(Rm, nameof(ImportBuiltBeforeRepairData), modName, appVersionThatBuiltIt);
     /// <summary>error · the Couldn't import the mod notice, when the mod carries no repair data · "'{0}' is not editable." · {0}=mod name</summary>
@@ -420,6 +502,18 @@ public static class CoreStrings
     public static string ImportReasonEscapingFile(object? fileName) => Catalog.Format(Rm, nameof(ImportReasonEscapingFile), fileName);
     /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …: · "'{0}' holds {1} bytes and the record needs {2}" · {0}=file name in the mod; {1}=bytes the file holds; {2}=bytes the record needs</summary>
     public static string ImportReasonFileTooShort(object? fileNameInTheMod, object? bytesTheFileHolds, object? bytesTheRecordNeeds) => Catalog.Format(Rm, nameof(ImportReasonFileTooShort), fileNameInTheMod, bytesTheFileHolds, bytesTheRecordNeeds);
+    /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …:, when the updated game has several models of a game model's name · "the current game files hold more than one model named '{0}', a game model this mod changes" · {0}=game model name</summary>
+    public static string ImportReasonGameModelAmbiguous(object? gameModelName) => Catalog.Format(Rm, nameof(ImportReasonGameModelAmbiguous), gameModelName);
+    /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …:, when a game model the mod changes is of an earlier game version and the game has not been searched since · "the game was updated, so search the game on the Game Search tab to find '{0}', a game model this mod changes" · {0}=game model name</summary>
+    public static string ImportReasonGameModelNeedsSearch(object? gameModelName) => Catalog.Format(Rm, nameof(ImportReasonGameModelNeedsSearch), gameModelName);
+    /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …:, when the updated game no longer has a game model the mod changes · "the current game files don't contain '{0}', a game model this mod changes" · {0}=game model name</summary>
+    public static string ImportReasonGameModelNotFound(object? gameModelName) => Catalog.Format(Rm, nameof(ImportReasonGameModelNotFound), gameModelName);
+    /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …:, when the updated game has several meshes of a single mesh's name and vertex count · "the current game files hold more than one mesh named '{0}' with its vertex count, a mesh this mod changes" · {0}=mesh name</summary>
+    public static string ImportReasonMeshAmbiguous(object? meshName) => Catalog.Format(Rm, nameof(ImportReasonMeshAmbiguous), meshName);
+    /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …:, when a single mesh the mod changes is of an earlier game version and the game has not been searched since · "the game was updated, so search the game on the Game Search tab to find '{0}', a mesh this mod changes" · {0}=mesh name</summary>
+    public static string ImportReasonMeshNeedsSearch(object? meshName) => Catalog.Format(Rm, nameof(ImportReasonMeshNeedsSearch), meshName);
+    /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …:, when the updated game no longer has a single mesh the mod changes · "the current game files don't contain '{0}', a mesh this mod changes" · {0}=mesh name</summary>
+    public static string ImportReasonMeshNotFound(object? meshName) => Catalog.Format(Rm, nameof(ImportReasonMeshNotFound), meshName);
     /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't read …:, when the repair data is an older schema · "it states schema {0}" · {0}=schema number</summary>
     public static string ImportReasonOldSchema(object? schemaNumber) => Catalog.Format(Rm, nameof(ImportReasonOldSchema), schemaNumber);
     /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …: · "the game files no longer contain '{0}', which this mod hides" · {0}=part name</summary>
@@ -436,6 +530,16 @@ public static class CoreStrings
     public static string ImportReasonRampStateMissing(object? partName, object? materialName) => Catalog.Format(Rm, nameof(ImportReasonRampStateMissing), partName, materialName);
     /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …: · "the toon ramp on '{0}' · '{1}' is used in several states, and neither the record nor the mod's mod.ini says which" · {0}=part name; {1}=material name</summary>
     public static string ImportReasonRampStatesUnsaid(object? partName, object? materialName) => Catalog.Format(Rm, nameof(ImportReasonRampStatesUnsaid), partName, materialName);
+    /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …:, when the updated game has several scenes of a scene's name · "the current game files hold more than one scene named '{0}', a scene this mod changes" · {0}=scene name</summary>
+    public static string ImportReasonSceneAmbiguous(object? sceneName) => Catalog.Format(Rm, nameof(ImportReasonSceneAmbiguous), sceneName);
+    /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …:, when a scene the mod changes is of an earlier game version and the game has not been searched since · "the game was updated, so search the game on the Game Search tab to find '{0}', a scene this mod changes" · {0}=scene name</summary>
+    public static string ImportReasonSceneNeedsSearch(object? sceneName) => Catalog.Format(Rm, nameof(ImportReasonSceneNeedsSearch), sceneName);
+    /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …:, when the updated game no longer has a scene the mod changes · "the current game files don't contain '{0}', a scene this mod changes" · {0}=scene name</summary>
+    public static string ImportReasonSceneNotFound(object? sceneName) => Catalog.Format(Rm, nameof(ImportReasonSceneNotFound), sceneName);
+    /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …:, when an image the mod changes is of an earlier game version and the game has not been searched since · "the game was updated, so search the game on the Game Search tab to find '{0}', an image this mod changes" · {0}=image name</summary>
+    public static string ImportReasonSingleImageNeedsSearch(object? imageName) => Catalog.Format(Rm, nameof(ImportReasonSingleImageNeedsSearch), imageName);
+    /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …:, when the updated game no longer has an image the mod changes · "the current game files don't contain '{0}', an image this mod changes" · {0}=image name</summary>
+    public static string ImportReasonSingleImageNotFound(object? imageName) => Catalog.Format(Rm, nameof(ImportReasonSingleImageNotFound), imageName);
     /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …: · "'{0}' is tagged with a texture format this app cannot read" · {0}=file name in the mod</summary>
     public static string ImportReasonTextureFormat(object? fileNameInTheMod) => Catalog.Format(Rm, nameof(ImportReasonTextureFormat), fileNameInTheMod);
     /// <summary>error · the Couldn't import the mod notice, the reason after Couldn't import …: · "'{0}' takes a value from a part its repair data does not describe" · {0}=part name</summary>
@@ -510,6 +614,8 @@ public static class CoreStrings
     public static string MapEmission => Catalog.Get(Rm, nameof(MapEmission));
     /// <summary>label · ② Edit map cards and sentences naming a map · "Glitter map"</summary>
     public static string MapGlitter => Catalog.Get(Rm, nameof(MapGlitter));
+    /// <summary>label · ② Edit page, the map card of a single image's one part, its role line · "Image"</summary>
+    public static string MapImage => Catalog.Get(Rm, nameof(MapImage));
     /// <summary>label · ② Edit map cards and sentences naming a map · "Mask"</summary>
     public static string MapMask => Catalog.Get(Rm, nameof(MapMask));
     /// <summary>label · ② Edit map cards and sentences naming a map · "Matcap"</summary>
@@ -532,12 +638,12 @@ public static class CoreStrings
     public static string MapTransparency => Catalog.Get(Rm, nameof(MapTransparency));
     /// <summary>label · ② Edit map cards and sentences naming a map · "Turbulence"</summary>
     public static string MapTurbulence => Catalog.Get(Rm, nameof(MapTurbulence));
+    /// <summary>error · ② Edit page, a single mesh's row and its part, when the updated game has several meshes of its name and vertex count · "The current game files hold more than one mesh named '{0}' with its vertex count, so it can't be found again." · {0}=mesh name</summary>
+    public static string MeshAmbiguous(object? meshName) => Catalog.Format(Rm, nameof(MeshAmbiguous), meshName);
     /// <summary>tooltip · ② Edit, hover reason on the disabled Blender opens and the status line after a refused open, for a mesh drawn from collapsed points · "This mesh is drawn from collapsed points and cannot be edited in Blender."</summary>
     public static string MeshEditCollapsedPoints => Catalog.Get(Rm, nameof(MeshEditCollapsedPoints));
-    /// <summary>tooltip · ② Edit, hover reason on the disabled Blender opens and the status line after a refused open, for a mesh with expressions · "This mesh uses expressions and cannot be edited in Blender."</summary>
+    /// <summary>tooltip · ② Edit, hover reason on the disabled Blender opens and the status line after a refused open, for a mesh with expressions and no skin weights · "This mesh uses expressions and has no skin weights, so it cannot be edited in Blender."</summary>
     public static string MeshEditExpressions => Catalog.Get(Rm, nameof(MeshEditExpressions));
-    /// <summary>tooltip · ② Edit, hover reason on the disabled Blender opens and the status line after a refused open, for a mesh on spring bones · "This mesh moves on the game's spring bones and cannot be edited in Blender."</summary>
-    public static string MeshEditSpringBones => Catalog.Get(Rm, nameof(MeshEditSpringBones));
     /// <summary>tooltip · ② Edit, hover reason on the disabled Blender opens and the status line after a refused open, for a mesh whose skin cannot be read · "This mesh's skin is in a shape that cannot be edited in Blender."</summary>
     public static string MeshEditUnreadableSkin => Catalog.Get(Rm, nameof(MeshEditUnreadableSkin));
     /// <summary>error · ③ Build issue list, a build warning, a replacement mesh with no normals or tangents · "The outline couldn't be recomputed: the mesh has no normals or tangents. It keeps the original mesh's outline instead. Export with normals and tangents (Send to Lab does) for a correct outline."</summary>
@@ -664,14 +770,6 @@ public static class CoreStrings
     public static string MigrationValueConflict => Catalog.Get(Rm, nameof(MigrationValueConflict));
     /// <summary>error · the reason a picture an edit names cannot be read because its file is gone from the mod folder · "'{0}' is missing from the mod folder" · {0}=file name</summary>
     public static string ModFolderFileMissing(object? fileName) => Catalog.Format(Rm, nameof(ModFolderFileMissing), fileName);
-    /// <summary>error · ③ Build, Build stopped: line, one vertex weighted to one bone the item lacks · "the mesh edit on '{0}' has {1} vertex weighted to {2} bone this item doesn't have. Open the edit in Blender, run Check Mesh, and send it again" · {0}=mesh name; {1}=count of vertices, 1; {2}=count of bones, 1</summary>
-    public static string OffSkeletonEditVertexBone(object? meshName, object? countOfVertices1, object? countOfBones1) => Catalog.Format(Rm, nameof(OffSkeletonEditVertexBone), meshName, countOfVertices1, countOfBones1);
-    /// <summary>error · ③ Build, Build stopped: line, one vertex weighted to several bones the item lacks · "the mesh edit on '{0}' has {1} vertex weighted to {2} bones this item doesn't have. Open the edit in Blender, run Check Mesh, and send it again" · {0}=mesh name; {1}=count of vertices, 1; {2}=count of bones</summary>
-    public static string OffSkeletonEditVertexBones(object? meshName, object? countOfVertices1, object? countOfBones) => Catalog.Format(Rm, nameof(OffSkeletonEditVertexBones), meshName, countOfVertices1, countOfBones);
-    /// <summary>error · ③ Build, Build stopped: line, several vertices weighted to one bone the item lacks · "the mesh edit on '{0}' has {1} vertices weighted to {2} bone this item doesn't have. Open the edit in Blender, run Check Mesh, and send it again" · {0}=mesh name; {1}=count of vertices; {2}=count of bones, 1</summary>
-    public static string OffSkeletonEditVerticesBone(object? meshName, object? countOfVertices, object? countOfBones1) => Catalog.Format(Rm, nameof(OffSkeletonEditVerticesBone), meshName, countOfVertices, countOfBones1);
-    /// <summary>error · ③ Build, Build stopped: line, several vertices weighted to several bones the item lacks · "the mesh edit on '{0}' has {1} vertices weighted to {2} bones this item doesn't have. Open the edit in Blender, run Check Mesh, and send it again" · {0}=mesh name; {1}=count of vertices; {2}=count of bones</summary>
-    public static string OffSkeletonEditVerticesBones(object? meshName, object? countOfVertices, object? countOfBones) => Catalog.Format(Rm, nameof(OffSkeletonEditVerticesBones), meshName, countOfVertices, countOfBones);
     /// <summary>error · ③ Build, Build stopped: line, one vertex weighted to one bone the item lacks · "the new mesh has {0} vertex weighted to {1} bone this item doesn't have. Open the edit in Blender, run Check Mesh, and send it again" · {0}=count of vertices, 1; {1}=count of bones, 1</summary>
     public static string OffSkeletonNewMeshVertexBone(object? countOfVertices1, object? countOfBones1) => Catalog.Format(Rm, nameof(OffSkeletonNewMeshVertexBone), countOfVertices1, countOfBones1);
     /// <summary>error · ③ Build, Build stopped: line, one vertex weighted to several bones the item lacks · "the new mesh has {0} vertex weighted to {1} bones this item doesn't have. Open the edit in Blender, run Check Mesh, and send it again" · {0}=count of vertices, 1; {1}=count of bones</summary>
@@ -860,7 +958,7 @@ public static class CoreStrings
     public static string PlanEditUnnamed => Catalog.Get(Rm, nameof(PlanEditUnnamed));
     /// <summary>error · ③ Build issue list, a warning about a key group whose states are all the same · "{0} switches nothing." · {0}=key group, by its key or name</summary>
     public static string PlanGroupSwitchesNothing(object? keyGroupByItsKeyOrName) => Catalog.Format(Rm, nameof(PlanGroupSwitchesNothing), keyGroupByItsKeyOrName);
-    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, or a whole line, when the planning itself went wrong · "Doll Remolding Lab couldn't work out how to build this"</summary>
+    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, or a whole line, when one of the planner's own checks failed · "Doll Remolding Lab couldn't work out how to build this because one of its own checks failed. This is a bug in the app, not a problem with the mod. Report it to the developer"</summary>
     public static string PlanInternalGuard => Catalog.Get(Rm, nameof(PlanInternalGuard));
     /// <summary>error · ③ Build issue list, a key group named by its key that has no key · "Key group {0} has no key. This blocks the build. Give it a key, or delete the group." · {0}=key</summary>
     public static string PlanKeylessGroupKeyed(object? key) => Catalog.Format(Rm, nameof(PlanKeylessGroupKeyed), key);
@@ -880,10 +978,16 @@ public static class CoreStrings
     public static string PlanReasonCannotSetTo(object? shadingValueName, object? theValueAsTyped) => Catalog.Format(Rm, nameof(PlanReasonCannotSetTo), shadingValueName, theValueAsTyped);
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, for a disabled material effect the build cannot do · "this effect cannot be disabled by this build backend"</summary>
     public static string PlanReasonEffectNotDisableable => Catalog.Get(Rm, nameof(PlanReasonEffectNotDisableable));
-    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, for a mesh edit on a mesh with expressions · "the original mesh uses expressions, so its shape cannot be replaced"</summary>
+    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, for a mesh edit on a mesh with expressions and no skin weights · "the original mesh uses expressions and has no skin weights, so its shape cannot be replaced"</summary>
     public static string PlanReasonExpressions => Catalog.Get(Rm, nameof(PlanReasonExpressions));
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, for a copied value the material-family rule does not cover · "material family resolution does not support '{0}'" · {0}=shading value identifier</summary>
     public static string PlanReasonFamilyUnsupported(object? shadingValueIdentifier) => Catalog.Format(Rm, nameof(PlanReasonFamilyUnsupported), shadingValueIdentifier);
+    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when the updated game has several models of the game model's name · "the current game files hold more than one model of this name"</summary>
+    public static string PlanReasonGameModelAmbiguous => Catalog.Get(Rm, nameof(PlanReasonGameModelAmbiguous));
+    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when a game model is not found again yet after a game update · "the game was updated, so search the game on the Game Search tab to find this game model again"</summary>
+    public static string PlanReasonGameModelNeedsSearch => Catalog.Get(Rm, nameof(PlanReasonGameModelNeedsSearch));
+    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when the updated game no longer has the game model · "this game model is not in the current game files"</summary>
+    public static string PlanReasonGameModelNotFound => Catalog.Get(Rm, nameof(PlanReasonGameModelNotFound));
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when a map names several textures · "the original material has {0} textures for its {1}, so the build cannot choose one" · {0}=count of textures, two or more; {1}=map name, such as base color</summary>
     public static string PlanReasonManyMaps(object? countOfTexturesTwoOrMore, object? mapNameSuchAsBaseColor) => Catalog.Format(Rm, nameof(PlanReasonManyMaps), countOfTexturesTwoOrMore, mapNameSuchAsBaseColor);
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when one material number names several materials · "this part has {0} materials at material {1} in the current game files" · {0}=count of materials, two or more; {1}=material number</summary>
@@ -898,6 +1002,12 @@ public static class CoreStrings
     public static string PlanReasonMaterialGone => Catalog.Get(Rm, nameof(PlanReasonMaterialGone));
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when a material is not one exact object · "material {0} could not be identified in the current game files" · {0}=material number</summary>
     public static string PlanReasonMaterialUnidentified(object? materialNumber) => Catalog.Format(Rm, nameof(PlanReasonMaterialUnidentified), materialNumber);
+    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when the updated game has several meshes of the single mesh's name and vertex count · "the current game files hold more than one mesh of this name and vertex count"</summary>
+    public static string PlanReasonMeshAmbiguous => Catalog.Get(Rm, nameof(PlanReasonMeshAmbiguous));
+    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when a single mesh is not found again yet after a game update · "the game was updated, so search the game on the Game Search tab to find this mesh again"</summary>
+    public static string PlanReasonMeshNeedsSearch => Catalog.Get(Rm, nameof(PlanReasonMeshNeedsSearch));
+    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when the updated game no longer has a mesh of the single mesh's name and vertex count · "this mesh is not in the current game files"</summary>
+    public static string PlanReasonMeshNotFound => Catalog.Get(Rm, nameof(PlanReasonMeshNotFound));
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when the part's mesh is not one exact object · "this part's mesh could not be identified in the current game files"</summary>
     public static string PlanReasonMeshUnidentified => Catalog.Get(Rm, nameof(PlanReasonMeshUnidentified));
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, for a project file that is gone · "'{0}' is missing from the mod folder: {1}" · {0}=project asset name; {1}=file path inside the mod</summary>
@@ -920,22 +1030,32 @@ public static class CoreStrings
     public static string PlanReasonNotAuthorable(object? shadingValueIdentifier) => Catalog.Format(Rm, nameof(PlanReasonNotAuthorable), shadingValueIdentifier);
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, for a copied value whose source is unchanged · "the slot this value is copied from keeps the original, so there is nothing to copy"</summary>
     public static string PlanReasonNothingToCopy => Catalog.Get(Rm, nameof(PlanReasonNothingToCopy));
+    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, for a mesh edit whose new mesh is weighted to bones outside its part's own · "the new mesh is weighted to bones this part doesn't have: {0}. Weight those vertices to the part's own bones in Blender, then send the mesh back" · {0}=the bones, each with its vertex count, as a list</summary>
+    public static string PlanReasonOffTable(object? theBonesEachWithItsVertexCountAsAList) => Catalog.Format(Rm, nameof(PlanReasonOffTable), theBonesEachWithItsVertexCountAsAList);
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when the part is no longer in the game · "this part is not in the current game files"</summary>
     public static string PlanReasonPartGone => Catalog.Get(Rm, nameof(PlanReasonPartGone));
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when the part's game files do not read · "couldn't read this part from the game files"</summary>
     public static string PlanReasonPartUnreadable => Catalog.Get(Rm, nameof(PlanReasonPartUnreadable));
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, for an unsaved mod's image or value · "'{0}' cannot be found until the mod is saved. Save the mod, then build" · {0}=project asset name</summary>
     public static string PlanReasonSaveFirst(object? projectAssetName) => Catalog.Format(Rm, nameof(PlanReasonSaveFirst), projectAssetName);
+    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when the updated game has several scenes of the scene's name · "the current game files hold more than one scene of this name"</summary>
+    public static string PlanReasonSceneAmbiguous => Catalog.Get(Rm, nameof(PlanReasonSceneAmbiguous));
+    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when a scene is not found again yet after a game update · "the game was updated, so search the game on the Game Search tab to find this scene again"</summary>
+    public static string PlanReasonSceneNeedsSearch => Catalog.Get(Rm, nameof(PlanReasonSceneNeedsSearch));
+    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when the updated game no longer has the scene · "this scene is not in the current game files"</summary>
+    public static string PlanReasonSceneNotFound => Catalog.Get(Rm, nameof(PlanReasonSceneNotFound));
     /// <summary>error · ③ Build issue list after Cannot build … on …:, and the Build stopped: line, for a material that shares its draw with another · "this part draws several of its materials over the same faces, so a change to one of them would change the others too. Replace the part's mesh to change this material on its own, or remove the change"</summary>
     public static string PlanReasonSharedDraw => Catalog.Get(Rm, nameof(PlanReasonSharedDraw));
+    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when a single image is not found again yet after a game update · "the game was updated, so search the game on the Game Search tab to find this image again"</summary>
+    public static string PlanReasonSingleImageNeedsSearch => Catalog.Get(Rm, nameof(PlanReasonSingleImageNeedsSearch));
+    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, when the updated game no longer has a single image of its name, size and format · "this image is not in the current game files"</summary>
+    public static string PlanReasonSingleImageNotFound => Catalog.Get(Rm, nameof(PlanReasonSingleImageNotFound));
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, for a copied value whose source material is not one exact object · "the source slot has no exact current-install material"</summary>
     public static string PlanReasonSourceNoMaterial => Catalog.Get(Rm, nameof(PlanReasonSourceNoMaterial));
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, for a copied value the source material leaves at its default · "the source material '{0}' does not state {1}; the shader default applies there and cannot be copied" · {0}=source material name; {1}=shading value identifier</summary>
     public static string PlanReasonSourceStatesNothing(object? sourceMaterialName, object? shadingValueIdentifier) => Catalog.Format(Rm, nameof(PlanReasonSourceStatesNothing), sourceMaterialName, shadingValueIdentifier);
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, for a copied value whose source material does not read · "the exact source material could not be read from the current install"</summary>
     public static string PlanReasonSourceUnreadable => Catalog.Get(Rm, nameof(PlanReasonSourceUnreadable));
-    /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, for a mesh edit on a mesh on spring bones · "the original mesh moves on the game's own spring bones, so its shape cannot be replaced"</summary>
-    public static string PlanReasonSpringBones => Catalog.Get(Rm, nameof(PlanReasonSpringBones));
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, for a material change on a lower level of detail · "materials on the {0} level of detail cannot be changed" · {0}=level-of-detail name, such as lod1</summary>
     public static string PlanReasonTierMaterialsFixed(object? levelOfDetailNameSuchAsLod1) => Catalog.Format(Rm, nameof(PlanReasonTierMaterialsFixed), levelOfDetailNameSuchAsLod1);
     /// <summary>error · ③ Build issue list, the reason after Cannot build … on …:, for a mesh edit on a mesh whose skin cannot be read · "the original mesh's skin is stored in a shape replacement cannot read"</summary>
@@ -948,14 +1068,14 @@ public static class CoreStrings
     public static string PlanRedundantInAlways(object? editName, object? partName, object? keyStateName) => Catalog.Format(Rm, nameof(PlanRedundantInAlways), editName, partName, keyStateName);
     /// <summary>error · ③ Build issue list, a warning about an edit that replaces a mesh and also changes its textures · "{0} replaces the part's mesh, so its changes to the original textures will not take effect. A replacement uses this edit's own maps instead." · {0}=edit name</summary>
     public static string PlanReplaceDropsTextureChanges(object? editName) => Catalog.Format(Rm, nameof(PlanReplaceDropsTextureChanges), editName);
+    /// <summary>error · ③ Build issue list, a warning on an edit that replaces the mesh of a part with expressions · "The new mesh on '{0}' doesn't change expression in game." · {0}=part name</summary>
+    public static string PlanReplaceLosesExpressions(object? partName) => Catalog.Format(Rm, nameof(PlanReplaceLosesExpressions), partName);
     /// <summary>error · ③ Build issue list, a warning about a shading value on a replaced mesh · "{0}'s shading value for material {1} will not take effect: no faces in its replacement mesh use material {1}. Assign faces to that material, or remove the value." · {0}=edit name; {1}=material number</summary>
     public static string PlanShadingValueNoFaces(object? editName, object? materialNumber) => Catalog.Format(Rm, nameof(PlanShadingValueNoFaces), editName, materialNumber);
     /// <summary>error · ③ Build, Build stopped: line · "the donor carries no skin. Weight it to the outfit's reference armature in Blender first"</summary>
     public static string PoolDonorNoSkin => Catalog.Get(Rm, nameof(PoolDonorNoSkin));
     /// <summary>error · ③ Build, Build stopped: line · "the new mesh's weights name no bone this item has"</summary>
     public static string PoolNoKnownBone => Catalog.Get(Rm, nameof(PoolNoKnownBone));
-    /// <summary>error · ③ Build, Build stopped: line · "the new mesh uses only bones that belong to this item's other wardrobe or scene options, so no part of it can carry the replacement. Re-weight the mesh onto the bones this item's own parts move as well"</summary>
-    public static string PoolOnlyOtherOptions => Catalog.Get(Rm, nameof(PoolOnlyOtherOptions));
     /// <summary>error · the Couldn't open notice, when the project file cannot be read at all · "This mod's project file is damaged and cannot be read."</summary>
     public static string ProjectDamaged => Catalog.Get(Rm, nameof(ProjectDamaged));
     /// <summary>error · the Couldn't open notice, when the chosen folder holds no project file · "There is no project file at {0}." · {0}=project file path</summary>
@@ -986,6 +1106,8 @@ public static class CoreStrings
     public static string RampInfo => Catalog.Get(Rm, nameof(RampInfo));
     /// <summary>error · ② Edit page status line and the toon ramp picker after a .dds of the wrong size, and ③ Build when a picked or sent-back toon ramp is the wrong size · "{0} is {1}×{2}. A toon ramp is {3}×{4}." · {0}=file name; {1}=file width; {2}=file height; {3}=toon ramp width; {4}=toon ramp height</summary>
     public static string RampWrongSize(object? fileName, object? fileWidth, object? fileHeight, object? toonRampWidth, object? toonRampHeight) => Catalog.Format(Rm, nameof(RampWrongSize), fileName, fileWidth, fileHeight, toonRampWidth, toonRampHeight);
+    /// <summary>error · ② Edit page, a scene's row and its parts, when the updated game has several scenes of its name · "The current game files hold more than one scene named '{0}', so it can't be found again." · {0}=scene name</summary>
+    public static string SceneAmbiguous(object? sceneName) => Catalog.Format(Rm, nameof(SceneAmbiguous), sceneName);
     /// <summary>other · the end the app adds to a reason or line that has no sentence end of its own, on any status line, footer or message · "."</summary>
     public static string SentenceEnd => Catalog.Get(Rm, nameof(SentenceEnd));
     /// <summary>error · ② Edit status line, when a save from Blender or an image editor lands after the edit's file changed in the app · "This edit's file changed in Doll Remolding Lab while it was open elsewhere. Open it again, then save."</summary>
@@ -1134,6 +1256,10 @@ public static class CoreStrings
     public static string ShadingValueUseRampMap => Catalog.Get(Rm, nameof(ShadingValueUseRampMap));
     /// <summary>label · ② Edit Advanced shading window and map cards, and ③ Build sentences naming a shading value (_UseSpecularUV2) · "Specular from UV2 on/off"</summary>
     public static string ShadingValueUseSpecularUV2 => Catalog.Get(Rm, nameof(ShadingValueUseSpecularUV2));
+    /// <summary>error · ② Edit page, a single image's row and its part, after a game update when the game has not been searched since · "The game was updated. Search the game on the Game Search tab to find '{0}' again." · {0}=image name</summary>
+    public static string SingleImageNeedsSearch(object? imageName) => Catalog.Format(Rm, nameof(SingleImageNeedsSearch), imageName);
+    /// <summary>error · ② Edit page, a single image's row and its part, when the updated game no longer has an image of its name, size and format · "'{0}' isn't in the current game files." · {0}=image name</summary>
+    public static string SingleImageNotFound(object? imageName) => Catalog.Format(Rm, nameof(SingleImageNotFound), imageName);
     /// <summary>error · ③ Build, Build stopped: line, the reason inside BuildCantBeReplaced · "it has {0} blend shapes, which the swap can't reproduce" · {0}=number of blend shapes</summary>
     public static string SkinReasonBlendShapes(object? numberOfBlendShapes) => Catalog.Format(Rm, nameof(SkinReasonBlendShapes), numberOfBlendShapes);
     /// <summary>error · ③ Build, Build stopped: line, the reason inside BuildCantBeReplaced · "it has no skin weights"</summary>

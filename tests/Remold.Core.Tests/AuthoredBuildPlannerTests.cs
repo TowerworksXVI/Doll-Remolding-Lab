@@ -831,6 +831,65 @@ public sealed class AuthoredBuildPlannerTests : IDisposable
         Assert.Equal(2, backend.SlotRequests.Count(s => s.Id == "slot-ramp"));
     }
 
+    /// <summary>Every check the planner makes of its own work states one shared sentence on the page, and
+    /// the account of which check failed reaches the plan's diagnostics, which go to the app log.</summary>
+    [Theory]
+    [InlineData("slot")]
+    [InlineData("decision")]
+    [InlineData("lifecycle")]
+    [InlineData("source-cycle")]
+    public void A_failed_self_check_states_the_shared_sentence_and_logs_its_account(string seam)
+    {
+        var project = Fixture();
+        var backend = seam switch
+        {
+            "slot" => new Backend
+            {
+                Slot = slot => new BuildSlotResolution(BuildPlanVerdict.Resolved, null,
+                    "fixture resolved to nothing"),
+            },
+            "decision" => new Backend
+            {
+                Binding = request => new BuildPlanDecision((BuildPlanVerdict)999, BuildRuntimeAction.None,
+                    null, "invented verdict"),
+            },
+            "lifecycle" => new Backend
+            {
+                Lifecycle = request => Backend.ResolvedLifecycle(request) with
+                {
+                    Plan = Backend.LifecyclePlan(request) with
+                    {
+                        Coverage = Backend.LifecycleCoverage(request.LaunchCondition)
+                            .Where(c => c.Event != BuildLifecycleEvent.LodChange).ToArray(),
+                    },
+                },
+            },
+            _ => new Backend(),
+        };
+        if (seam == "source-cycle")
+        {
+            var edit = project.EditDefinitions.Single(e => e.Id == "edit-long");
+            var binding = edit.Bindings.Single(b => b.SlotId == "slot-ramp");
+            binding.Kind = BindingKind.SourceSlot;
+            binding.ProjectAssetId = null;
+            binding.SourceSlot = new BindingSourceSlot { SlotId = "slot-ramp", EditDefinitionId = edit.Id };
+        }
+
+        var plan = AuthoredBuildPlanner.Plan(project, backend);
+
+        Assert.False(plan.CanBuild);
+        var stops = plan.Bindings.Select(binding => (binding.Decision.Reason, binding.Decision.Detail))
+            .Concat(plan.Parts.Where(part => part.Lifecycle?.BlocksBuild == true)
+                .Select(part => (part.Lifecycle!.Reason, part.Lifecycle.Detail)))
+            .Where(stop => stop.Detail is not null).ToList();
+        Assert.NotEmpty(stops);
+        Assert.All(stops, stop =>
+        {
+            Assert.Equal(CoreStrings.PlanInternalGuard, stop.Reason);
+            Assert.Contains(stop.Detail!, plan.Diagnostics);
+        });
+    }
+
     [Fact]
     public void A_source_slot_cycle_is_reported_as_a_conflict()
     {

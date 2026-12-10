@@ -34,6 +34,10 @@ public static class MeshApply
         public float[]? JointWeights { get; init; }
         /// <summary>Bone hash of each skin joint; 0 where unrecoverable. Null when no skin.</summary>
         public uint[]? SkinJointHashes { get; init; }
+        /// <summary>Each skin joint's node name, which is the bone's name as Blender lists it, in
+        /// <see cref="SkinJointHashes"/> order, for a message that has to name a bone. Null when no skin or
+        /// when nothing recorded them.</summary>
+        public string[]? SkinJointNames { get; init; }
 
         public int VertexCount => Mesh.VertexCount;
         public Dictionary<string, float[]> Channels => Mesh.Channels;
@@ -717,8 +721,7 @@ public static class MeshApply
         };
     }
 
-    /// <summary>The build's refusal for an authored skin with weight on bones the target does not have. The
-    /// compile does not know which edit it is compiling, so the build names it through <see cref="For"/>.</summary>
+    /// <summary>The build's refusal for an authored skin with weight on bones the target does not have.</summary>
     public sealed class OffSkeletonWeightException : AuthoredRefusalException
     {
         public int Vertices { get; }
@@ -735,15 +738,6 @@ public static class MeshApply
             Vertices = vertices;
             Bones = bones;
         }
-
-        /// <summary>The refusal worded for the edit on <paramref name="mesh"/>.</summary>
-        public string For(string mesh) => (Vertices == 1, Bones == 1) switch
-        {
-            (true, true) => CoreStrings.OffSkeletonEditVertexBone(mesh, Vertices, Bones),
-            (true, false) => CoreStrings.OffSkeletonEditVertexBones(mesh, Vertices, Bones),
-            (false, true) => CoreStrings.OffSkeletonEditVerticesBone(mesh, Vertices, Bones),
-            (false, false) => CoreStrings.OffSkeletonEditVerticesBones(mesh, Vertices, Bones),
-        };
     }
 
     // ---- outline bake (vertex Color) ----

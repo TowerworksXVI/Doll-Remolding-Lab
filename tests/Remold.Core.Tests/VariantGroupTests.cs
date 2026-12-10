@@ -18,8 +18,8 @@ namespace Remold.Core.Tests;
 /// Alternation coverage (<see cref="PoolDerive.VariantGroups"/>): no single variant or context part is a
 /// pool candidate — each is unworn or off-scene some of the time — but a bone with an on-screen poser in
 /// EVERY (variant, context) cell the target displays in is posed whatever the player wears and wherever the
-/// scene sits. This covers the forming rules, the posed gate that reads them, the tier-carrier seam they
-/// must NOT reach, and the export offer that mirrors them.
+/// scene sits. This covers the forming rules, the posed gate that reads them, and the tier-carrier seam they
+/// must NOT reach.
 /// </summary>
 public class VariantGroupTests
 {
@@ -98,14 +98,10 @@ public class VariantGroupTests
         Assert.Equal(new[] { "P1_dress_Fight", "P1_dress_Dorm", "P2_dress" },
             g.Members.Select(p => p.Mesh));
 
-        // …and the export offer mirrors it
-        Assert.Contains(40u, AssetExporter.ValidTailBones(roster, "body", Scheme));
-
         // the control: one displayed cell unanswered — no dorm-scene poser while variant 21 is worn —
         // and nothing certifies, because that cell is exactly a state the bone would go unposed in
         var oneCellShort = new[] { roster[0], roster[1], roster[3] };
         Assert.Empty(Groups(oneCellShort, "body", Scheme));
-        Assert.DoesNotContain(40u, AssetExporter.ValidTailBones(oneCellShort, "body", Scheme));
     }
 
     /// <summary>An untagged context part answers its scene's cell of EVERY variant: it is worn whatever
@@ -211,7 +207,6 @@ public class VariantGroupTests
         var roster = Roster.Append(Member("P3_dress", PartPresence.UnknownVariant, new uint[] { 60 }))
             .ToList();
         Assert.Empty(Groups(roster, "body", Scheme));
-        Assert.DoesNotContain(40u, AssetExporter.ValidTailBones(roster, "body", Scheme));
     }
 
     [Fact]
@@ -238,12 +233,10 @@ public class VariantGroupTests
             Member("P2_dress", 22, new uint[] { 40 }),
         };
         Assert.Equal(new uint[] { 40 }, Assert.Single(Groups(roster, "body", Scheme)).GroupBones);
-        Assert.Contains(40u, AssetExporter.ValidTailBones(roster, "body", Scheme));
 
         // the control: a bone NOBODY poses is covered by nothing at all — the members are what certify a
         // group, so a bone missing from their posed sets forms none of it
         Assert.DoesNotContain(41u, Assert.Single(Groups(roster, "body", Scheme)).GroupBones);
-        Assert.DoesNotContain(41u, AssetExporter.ValidTailBones(roster, "body", Scheme));
     }
 
     [Theory]
@@ -398,90 +391,6 @@ public class VariantGroupTests
             + "'body' but never moved. Re-weight the mesh onto the bones this item moves", e.Message);
     }
 
-    /// <summary>The corpus shape the orphan check used to turn down: the donor rides a bone ONLY the group's
-    /// members table, so the pool neither poses it nor owns it. Both gates read the same certificate, and the
-    /// bone comes back covered rather than blamed on a foreign armature.</summary>
-    [Fact]
-    public void The_orphan_check_passes_a_bone_only_the_members_table()
-    {
-        var roster = new[]
-        {
-            Body(10, 11),
-            Member("P1_dress", 21, new uint[] { 40 }),
-            Member("P2_dress", 22, new uint[] { 40 }),
-        };
-        var (candidates, leftOut) = PoolDerive.PoolCandidates(roster, "body");
-        var groups = PoolDerive.VariantGroups(roster, Scheme, Array.Empty<PoolDerive.MissingPart>(),
-            candidates, "body");
-
-        var r = PoolDerive.Derive(Donor(10, 40), candidates, missingParts: leftOut, replacedPart: "body",
-            groups: groups);
-        Assert.Equal(new[] { "body" }, r.Pool);
-        Assert.Equal(40u, r.GroupCovered.Keys.Single());
-        Assert.Equal(PoolDerive.CoverageGroupId, r.GroupCovered[40u]);
-
-        // …and the same roster with no groups is the orphan refusal it has always been, word for word
-        var e = Assert.Throws<InvalidDataException>(() =>
-            PoolDerive.Derive(Donor(10, 40), candidates, missingParts: leftOut, replacedPart: "body"));
-        Assert.Equal("the new mesh uses 1 bone(s) that no part this mod can build with has. "
-            + "Left out: 'P1_dress' · it is a wardrobe option worn only some of the time; "
-            + "'P2_dress' · it is a wardrobe option worn only some of the time. "
-            + "Re-weight the mesh onto the parts that are in, or remove this mesh edit", e.Message);
-    }
-
-    /// <summary>A bone no group covers is still an orphan, and the exemption changes neither the count nor
-    /// the wording: the covered bone drops out of the refusal and the uncovered one is named alone.</summary>
-    [Fact]
-    public void The_orphan_refusal_still_fires_for_what_no_group_covers()
-    {
-        var roster = new[]
-        {
-            Body(10, 11),
-            Member("P1_dress", 21, new uint[] { 40 }),
-            Member("P2_dress", 22, new uint[] { 40 }),
-        };
-        var (candidates, _) = PoolDerive.PoolCandidates(roster, "body");
-        var groups = PoolDerive.VariantGroups(roster, Scheme, Array.Empty<PoolDerive.MissingPart>(),
-            candidates, "body");
-
-        // 40 is covered and 99 is owned by nothing at all, so the refusal counts and names 99 alone. No part
-        // was held back that could own it, which is the foreign-armature wording.
-        var e = Assert.Throws<InvalidDataException>(() =>
-            PoolDerive.Derive(Donor(10, 40, 99), candidates, replacedPart: "body", groups: groups));
-        Assert.Equal("the new mesh uses 1 bone(s) that no part of this item has. It was weighted "
-            + "against a different armature. Open this item in Blender again and re-weight the mesh",
-            e.Message);
-    }
-
-    /// <summary>The hole the lifted orphan check opens, closed in words: with every used bone covered by a
-    /// group, no roster part tables one and the pool comes out EMPTY. There is then no union to compile
-    /// against and no draw to host the replacement, and the anchor selection would read off the end.</summary>
-    [Fact]
-    public void A_donor_riding_only_covered_bones_leaves_no_pool_and_is_refused()
-    {
-        var roster = new[]
-        {
-            Body(10, 11),
-            Member("P1_dress", 21, new uint[] { 40 }),
-            Member("P2_dress", 22, new uint[] { 40 }),
-        };
-        var (candidates, leftOut) = PoolDerive.PoolCandidates(roster, "body");
-        var groups = PoolDerive.VariantGroups(roster, Scheme, Array.Empty<PoolDerive.MissingPart>(),
-            candidates, "body");
-
-        var e = Assert.Throws<AuthoredRefusalException>(() =>
-            PoolDerive.Derive(Donor(40), candidates, missingParts: leftOut, replacedPart: "body",
-                groups: groups));
-        Assert.Equal(CoreStrings.PoolOnlyOtherOptions, e.Message);
-
-        // the control: one bone of the body's own is all it takes for the pool to form, and the covered
-        // bone rides along
-        var ok = PoolDerive.Derive(Donor(40, 10), candidates, missingParts: leftOut, replacedPart: "body",
-            groups: groups);
-        Assert.Equal(new[] { "body" }, ok.Pool);
-        Assert.Equal(40u, ok.GroupCovered.Keys.Single());
-    }
-
     [Fact]
     public void A_derive_with_no_groups_reports_no_covered_bones()
     {
@@ -606,35 +515,6 @@ public class VariantGroupTests
                 replacedPart: "body", readableRoster: roster).Pool);
     }
 
-    // ---------------------------------------------------------------------------- the export offer
-
-    [Fact]
-    public void A_tail_offers_the_bones_the_wardrobe_covers()
-    {
-        // Without the wardrobe the bone reaches no tail: no single variant part is a candidate.
-        Assert.DoesNotContain(40u, AssetExporter.ValidTailBones(Roster, "body"));
-        Assert.Contains(40u, AssetExporter.ValidTailBones(Roster, "body", Scheme));
-
-        // an unmeasurable SIBLING piece of a variant leaves the offer standing, mirroring the coverage: the
-        // piece co-draws beside the variant's measured member and displaces nothing it certifies
-        var sibling = new[]
-        {
-            new PoolDerive.MissingPart("P2_dress_extra", CoreStrings.SkinReasonWeightsUnread, null,
-                new PartPresence(PresenceContext.Always, 22)),
-        };
-        Assert.Contains(40u, AssetExporter.ValidTailBones(Roster, "body", Scheme, sibling));
-
-        // …but a variant left with NO measured member takes the offer back off, the same per-variant rule
-        // that kills the group
-        var roster = new[] { Body(10, 11, 40), Member("P1_dress", 21, new uint[] { 40 }) };
-        var onlyPart = new[]
-        {
-            new PoolDerive.MissingPart("P2_dress", CoreStrings.SkinReasonWeightsUnread, null,
-                new PartPresence(PresenceContext.Always, 22)),
-        };
-        Assert.DoesNotContain(40u, AssetExporter.ValidTailBones(roster, "body", Scheme, onlyPart));
-    }
-
     // ------------------------------------------------------------------------ the scene-context pair
 
     /// <summary>A context part: on screen in its own scene only, and worn whatever the wardrobe says unless
@@ -746,7 +626,6 @@ public class VariantGroupTests
             Ctx("cloth_Dorm", PresenceContext.Dorm, new uint[] { 40 }),
         };
         Assert.Equal(new uint[] { 40 }, Assert.Single(Groups(roster, "body", Scheme)).GroupBones);
-        Assert.Contains(40u, AssetExporter.ValidTailBones(roster, "body", Scheme));
 
         // the control: a bone only ONE arm poses is still covered by nothing — the scene dressing the other
         // side would leave it posed by no part at all, whoever tables it
@@ -837,20 +716,6 @@ public class VariantGroupTests
         Assert.Contains("no part of this item moves", e.Message);
     }
 
-    [Fact]
-    public void A_tail_offers_the_bones_the_pair_covers()
-    {
-        // no part of this roster belongs to a scheme slot, so the offer is the pair's alone — and the pair
-        // needs no scheme, so the offer stands with and without one
-        Assert.Contains(40u, AssetExporter.ValidTailBones(PairRoster, "body"));
-        Assert.Contains(40u, AssetExporter.ValidTailBones(PairRoster, "body", Scheme));
-        Assert.Contains(50u, AssetExporter.ValidTailBones(PairRoster, "body", Scheme));
-
-        // the control: a roster the pair can't form over offers nothing extra
-        Assert.DoesNotContain(40u,
-            AssetExporter.ValidTailBones(new[] { Body(10, 11, 40, 50), PairRoster[1] }, "body"));
-    }
-
     // ---------------------------------------------------------------------------- bind agreement
 
     private const uint HRoot = 0x1111_1111, HShared = 0x3333_3333;
@@ -873,26 +738,23 @@ public class VariantGroupTests
 
     /// <summary>Wardrobe variants are free to bind a group bone apart — a variant family can sit centimetres
     /// off its base body — because a build converts each member's rows onto one statement for the bone. The
-    /// subject skeleton stands it where the first variant puts it, and BOTH export routes walk that skeleton,
-    /// so the bone reaches the tail either way.</summary>
+    /// subject skeleton stands it where the first variant puts it, and a combined session in which another
+    /// included part owns the bone walks that skeleton, so the bone reaches the shared armature there.</summary>
     [Fact]
     public void A_bone_the_variants_bind_apart_is_offered_where_the_first_variant_puts_it()
     {
-        var offer = new HashSet<uint> { HShared };
-        var own = new[] { HRoot };
+        var ownTables = new HashSet<uint> { HRoot, HShared };
         var parts = new[] { new MeshGltf.RiggedPart(new UnityMesh { Name = "body_lod0" }, SkinAt((HRoot, 0f))) };
 
         // 4 cm apart in Y: the measured shape of a variant family offset from its siblings
         var apart = TwoVariantSubject(1.64f);
-        var lone = Assert.Single(AssetExporter.ExtraBones(apart, own, uprighting: null, valid: offer));
-        Assert.Equal(1.60f, lone.RestWorld.Translation.Y);
-        Assert.Equal(new[] { HShared }, AssetExporter.CombinedExtraBones(apart, parts, offer).Select(e => e.Hash));
+        var shared = Assert.Single(AssetExporter.CombinedExtraBones(apart, parts, ownTables));
+        Assert.Equal(HShared, shared.Hash);
+        Assert.Equal(1.60f, shared.RestWorld.Translation.Y);
 
         // siblings binding it identically place it once, and it is offered
         var agreed = TwoVariantSubject(1.60f);
         Assert.Equal(new[] { HShared },
-            AssetExporter.ExtraBones(agreed, own, uprighting: null, valid: offer).Select(e => e.Hash));
-        Assert.Equal(new[] { HShared },
-            AssetExporter.CombinedExtraBones(agreed, parts, offer).Select(e => e.Hash));
+            AssetExporter.CombinedExtraBones(agreed, parts, ownTables).Select(e => e.Hash));
     }
 }

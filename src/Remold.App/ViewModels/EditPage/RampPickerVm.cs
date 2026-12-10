@@ -64,7 +64,13 @@ public sealed partial class RampPickRowVm : ObservableObject
 
     /// <summary>The whole row on hover: the fold's every place when there is one, else the title and
     /// source lines themselves — both trim in the list's own column, so the full text lives here.</summary>
-    public string RowTip => SourcesTip ?? (Source.Length > 0 ? Title + "\n" + Source : Title);
+    public string RowTip => HasProblem ? Title + "\n" + Problem
+        : SourcesTip ?? (Source.Length > 0 ? Title + "\n" + Source : Title);
+
+    /// <summary>Why this row has no picture, as a sentence. Empty when it has one, when it is still being
+    /// read, and when there is nothing to read.</summary>
+    public string Problem { get; init; } = "";
+    public bool HasProblem => Problem.Length > 0;
 
     /// <summary>The extent, in the size line's own form.</summary>
     public string Dimensions { get; init; } = "";
@@ -210,7 +216,10 @@ public sealed partial class RampPickerVm : ObservableObject
     internal static string ExportedLine(string path) =>
         Strings.RampPickerExported(System.IO.Path.GetFileName(path));
 
-    public bool CanApply => Selected is not null;
+    /// <summary>A file that could not be read cannot be applied: applying it would hand the same unreadable
+    /// file back to the slot and end in a refusal. The material's own row applies whether or not its
+    /// picture was read, because keeping the original ramp needs no read.</summary>
+    public bool CanApply => Selected is { } row && !(row.HasProblem && row.Choice.File is not null);
 
     /// <summary>Export writes the SHOWN ramp's exact bytes, so it needs a row that names one. The material's
     /// own row names the game's, which is a file the modder may well want.</summary>
@@ -365,7 +374,7 @@ public sealed partial class RampPickerVm : ObservableObject
     [RelayCommand]
     private void Apply()
     {
-        if (Selected is not { } row) return;
+        if (!CanApply || Selected is not { } row) return;
         Result = row.Choice;
         Close?.Invoke(true);
     }

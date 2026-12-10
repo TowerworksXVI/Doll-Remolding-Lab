@@ -118,6 +118,10 @@ public sealed record RigPose(string? Bundle, long PathId);
 /// the edit's colours land on different pieces.</param>
 /// <param name="Pose">The saved rest pose (an Avatar) the rig drawing the representative renderer names.
 /// Null when the rig names none, and then it rests at its prefab's saved Transforms.</param>
+/// <param name="MeshFile">Which serialized file of <see cref="MeshBundle"/> holds the mesh, where it is not the
+/// first.</param>
+/// <param name="RendererFile">Which serialized file of <see cref="RendererBundle"/> holds the representative
+/// renderer, where it is not the first.</param>
 public sealed record SubjectPart(
     string Token,
     string SlotName,
@@ -134,14 +138,16 @@ public sealed record SubjectPart(
     string? RendererBundle = null,
     long RendererPathId = 0,
     bool AmbiguousMaterials = false,
-    RigPose? Pose = null)
+    RigPose? Pose = null,
+    int MeshFile = 0,
+    int RendererFile = 0)
 {
     /// <summary>The prefab-exact identity of one part: representative slot + sibling tiers, recipe-backed
     /// (address) or smr-backed (bundle+path-id). A part backed neither way yields a
     /// <see cref="RecipePart"/> a read fails loudly on rather than falling back to name matching.</summary>
     public RecipePart ToRecipePart() =>
         new(Token, SlotName, MeshAddress, SiblingTiers ?? Array.Empty<RecipeTierSlot>(),
-            MeshBundle, MeshPathId, IsStatic);
+            MeshBundle, MeshPathId, IsStatic, MeshFile);
 }
 
 /// <summary>
@@ -157,7 +163,8 @@ public sealed record SubjectMaterial(
     string? Cab,
     IReadOnlyList<SubjectMap> Maps,
     string? Problem = null,
-    string? Bundle = null)
+    string? Bundle = null,
+    int File = 0)
 {
     /// <summary>True for an empty renderer slot (PPtr 0:0) — a placeholder that holds submesh order.</summary>
     public bool IsPlaceholder => PathId == 0 && Cab is null;
@@ -171,12 +178,13 @@ public sealed record SubjectMaterial(
 /// that selects when a bundle ships same-named assets, which every ramp library does. Reads go through it;
 /// the name is what the modder is shown. A row the app synthesizes rather than reads off a material carries
 /// 0, which reads as "nothing stands behind this slot".</para></summary>
-public sealed record SubjectMap(string Slot, string TextureName, string BundleId, long PathId = 0)
+/// <param name="File">Which serialized file of the bundle holds the texture, where it is not the first.</param>
+public sealed record SubjectMap(string Slot, string TextureName, string BundleId, long PathId = 0, int File = 0)
 {
     /// <summary>How to read this map out of its bundle: by pathId when there is one, else by name — the
     /// same fall-back <see cref="ProjectTarget"/> makes for a target recorded before pathIds.</summary>
     public Bundles.BundleReader.TextureRef Ref =>
-        PathId != 0 ? Bundles.BundleReader.TextureRef.ByPathId(PathId) : TextureName;
+        PathId != 0 ? Bundles.BundleReader.TextureRef.ByPathId(PathId, File) : TextureName;
 }
 
 /// <summary>The subject's rig, read from the assembly prefab's Transform hierarchy. <see cref="Bones"/> is

@@ -10,8 +10,9 @@ namespace Remold.Core.Tests.Migoto;
 
 /// <summary>
 /// Shading values and effect disables made on a material of a part the mod does NOT replace: the section keyed
-/// on the part's mesh runs them at that material's own draw range, around the game's own draw, and puts back
-/// after the draw only what it changed. The emitted text is pinned here — it is what the runtime parses.
+/// on the part's mesh runs them at that material's own draw range, draws the game's draw itself where it
+/// changed anything, and then puts back only what it changed. The emitted text is pinned here — it is what
+/// the runtime parses.
 /// </summary>
 public class StockShadingEmissionTests : IDisposable
 {
@@ -19,7 +20,13 @@ public class StockShadingEmissionTests : IDisposable
         "gf2-stock-shading-" + Guid.NewGuid().ToString("N"));
 
     public StockShadingEmissionTests() => Directory.CreateDirectory(_root);
-    public void Dispose() { try { Directory.Delete(_root, recursive: true); } catch { } }
+    /// <summary>Every build this test left behind is scanned for what would make the host check every draw
+    /// again after it, then removed.</summary>
+    public void Dispose()
+    {
+        try { PostCheckScan.AssertNoneUnder(_root); }
+        finally { try { Directory.Delete(_root, recursive: true); } catch { } }
+    }
 
     private const string Ib = "aa11bb22", Program = "45dbffd6cb513d80", Outline = "123456789abcdef0";
     private const int Filter = 4_978_303;
@@ -170,8 +177,8 @@ public class StockShadingEmissionTests : IDisposable
         HlslCheck.EveryShaderCompilesClean(ini, outDir);
     }
 
-    /// <summary>The game's buffer is referenced before the range test, and put back after the draw only where
-    /// this section bound its patched copy.</summary>
+    /// <summary>The game's buffer is referenced before the range test, and where this section bound its patched
+    /// copy the section draws the game's draw with it and then puts the game's buffer back.</summary>
     [Fact]
     public void The_buffer_is_saved_first_and_restored_only_where_it_was_bound()
     {
@@ -181,10 +188,13 @@ public class StockShadingEmissionTests : IDisposable
         int local = section.IndexOf($"local $zz_bcb_{gid} = 0\n", StringComparison.Ordinal);
         int save = section.IndexOf($"Resource_MaterialSource_{gid} = ref ps-cb2\n", StringComparison.Ordinal);
         int range = section.IndexOf("if first_index ==", StringComparison.Ordinal);
-        int restore = section.IndexOf($"if $zz_bcb_{gid} == 1\npost ps-cb2 = Resource_MaterialSource_{gid}\nendif\n",
+        int redraw = section.IndexOf($"if $zz_skip == 0 && ($zz_bcb_{gid} == 1)\n{SharedNoPostTests.Redraw}",
             StringComparison.Ordinal);
-        Assert.True(local >= 0 && local < save && save < range && range < restore,
-            $"local {local}, save {save}, range {range}, restore {restore}");
+        int restore = section.IndexOf($"if $zz_bcb_{gid} == 1\nps-cb2 = Resource_MaterialSource_{gid}\nendif\n",
+            StringComparison.Ordinal);
+        Assert.True(local >= 0 && local < save && save < range && range < redraw && redraw < restore,
+            $"local {local}, save {save}, range {range}, redraw {redraw}, restore {restore}");
+        Assert.DoesNotContain("post ", section);
         Assert.Contains($"local $zz_material_ps_{gid}\n", section);
     }
 
@@ -198,9 +208,25 @@ public class StockShadingEmissionTests : IDisposable
         string section = Section(Emit(new[] { Site() }, new[] { Skip() }));
         int outlineFilter = DerivedMaterialEvidence.FamilyFilterValue(new[] { Outline });
 
-        Assert.Contains($"if $zz_material_ps_sd_body_lod0_m1_s0 == {outlineFilter}\nhandling = skip\nendif\n",
+        Assert.Contains($"if $zz_material_ps_sd_body_lod0_m1_s0 == {outlineFilter}\nhandling = skip\n$zz_skip = 1\nendif\n",
             section);
-        Assert.DoesNotContain("post ps-", section);
+        // nothing is bound, so the section draws nothing of its own
+        Assert.DoesNotContain("draw = from_caller", section);
+        Assert.DoesNotContain("post ", section);
+    }
+
+    /// <summary>A draw one group omits stays omitted where another group of the same part binds: the omitting
+    /// group says it skipped, and the section's own draw of what it bound waits on that.</summary>
+    [Fact]
+    public void An_omitted_draw_is_not_drawn_again_by_a_bind_on_the_same_part()
+    {
+        string section = Section(Emit(new[] { Site() }, new[] { Skip(), Texture() }, tag: "skip-and-bind"));
+        int clear = section.IndexOf("\n$zz_skip = 0\n", StringComparison.Ordinal);
+        int skip = section.IndexOf("handling = skip\n$zz_skip = 1\n", StringComparison.Ordinal);
+        int redraw = section.IndexOf("\nif $zz_skip == 0 && ($zz_bt4 == 1)\n" + SharedNoPostTests.Redraw,
+            StringComparison.Ordinal);
+        Assert.True(clear >= 0 && skip > clear && redraw > skip, $"clear {clear}, skip {skip}, redraw {redraw}");
+        Assert.DoesNotContain("post ", section);
     }
 
     /// <summary>An effect that binds a neutral texture binds it for the draw, raises that register's bound
@@ -214,7 +240,8 @@ public class StockShadingEmissionTests : IDisposable
 
         Assert.Contains($"ps-t4 = Resource_MaterialTexture_{gid}_4\n$zz_bt4 = 1\n", section);
         Assert.Contains($"Resource_MaterialTextureSave_{gid}_4 = ref ps-t4\n", section);
-        Assert.Contains($"if $zz_bt4 == 1\npost ps-t4 = Resource_MaterialTextureSave_{gid}_4\nendif\n", section);
+        Assert.Contains($"if $zz_bt4 == 1\nps-t4 = Resource_MaterialTextureSave_{gid}_4\nendif\n", section);
+        Assert.Contains("\nif $zz_skip == 0 && ($zz_bt4 == 1)\n" + SharedNoPostTests.Redraw, section);
         Assert.True(File.Exists(Path.Combine(outDir, "effect_neutral_1001.dds")));
     }
 

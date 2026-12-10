@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Remold.App.ViewModels;
+using Remold.Core.Mesh;
 using Remold.Core.Project;
 using Remold.Core.Tests.Support;
 using SixLabors.ImageSharp;
@@ -311,6 +312,87 @@ public sealed class SessionBlenderMaterialRouteTests
     }
 
     /// <summary>What one slot binds, as the facts a return must not move on a slot it asked nothing of.</summary>
+    /// <summary>The whole route for pictures an open could not read. The edit holds the modder's own
+    /// normal and RMO; neither file can be read when the part opens, so Blender is handed neither; the
+    /// modder repaints the base colour and sends. The normal and the RMO keep the assets they had, and the
+    /// RMO its alpha answer. A slot the session did send and that came back with nothing still goes flat,
+    /// as it always did.
+    ///
+    /// <para>Route: MeshGltf.ReexportPartGlb, which writes the file Blender is handed and its record →
+    /// MeshGltf.ReadSubmeshMaps → BlenderMaterialReturn.Normalize →
+    /// MainWindowViewModel.PublishBlenderMaps.</para></summary>
+    [Fact]
+    public void A_send_keeps_the_pictures_that_could_not_be_read_when_the_part_opened()
+    {
+        using var game = new TempGame();
+        var session = Session(game, submeshes: 2);
+        Assert.Equal(2, PublishMaps(session, new[]
+        {
+            new SubmeshTextures
+            {
+                Submesh = 0, Normal = WritePng(game.At("own-normal.png"), new Rgba32(1, 2, 3, 255)),
+                Rmo = WritePng(game.At("own-rmo.png"), new Rgba32(7, 8, 9, 10)), RmoAlpha = RmoAlphaAnswer.Rebuild,
+            },
+        }));
+        var before = Bindings(session, submesh: 0);
+        Assert.Equal(BindingKind.ProjectAsset, before[(TargetInputKind.Normal, "_BumpMap")].Kind);
+        Assert.Equal(BindingKind.ProjectAsset, before[(TargetInputKind.Rmo, "_RMOTex")].Kind);
+
+        var mesh = new UnityMesh
+        {
+            Name = "veil", VertexCount = 3,
+            Channels = new() { ["Vertex"] = new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 } },
+            Dims = new() { ["Vertex"] = 3 },
+            Submeshes = new() { new[] { 0, 1, 2 } },
+        };
+        TextureTransportSource Stock(string property, MapKind kind, string file, long id, Rgba32 color) =>
+            new("veil", 0, 0, property, kind, WritePng(game.At(file), color), file, "bundle", id, kind == MapKind.BaseColor);
+        string rigged = game.At("rigged.glb");
+        MeshGltf.ExportGlb(mesh, rigged, textureTransport: new[]
+        {
+            Stock("_BaseMap", MapKind.BaseColor, "stock-base.png", 71, new Rgba32(20, 21, 22, 255)),
+            Stock("_BumpMap", MapKind.Normal, "stock-normal.png", 72, new Rgba32(60, 61, 62, 255)),
+            Stock("_RMOTex", MapKind.Rmo, "stock-rmo.png", 73, new Rgba32(90, 91, 92, 255)),
+        });
+
+        // the file Blender is handed: the modder's normal is gone from disk and the RMO is damaged
+        string damaged = game.At("damaged-rmo.png");
+        File.WriteAllText(damaged, "not a picture");
+        string prepared = game.At("prepared.glb");
+        MeshGltf.ReexportPartGlb(rigged, "veil", prepared, recordGlb: rigged, authoredTextures: new[]
+        {
+            new TextureTransportOverride(0, "_BumpMap", game.At("deleted-normal.png")),
+            new TextureTransportOverride(0, "_RMOTex", damaged),
+        });
+        Assert.Equal("_BaseMap", Assert.Single(PreviewMaps.ReadTransportBindings(prepared)).ShaderProperty);
+
+        // the send: the base colour repainted, and nothing for the two slots Blender never had
+        string returned = game.At("returned.glb");
+        MeshGltf.ExportGlb(mesh, returned);
+        GltfTextureTransport.Write(returned, new[]
+        {
+            Stock("_BaseMap", MapKind.BaseColor, "painted-base.png", 71, new Rgba32(200, 10, 10, 255)),
+        });
+        var rows = BlenderMaterialReturn.Normalize(MeshGltf.ReadSubmeshMaps(returned, "veil", prepared),
+            game.At("staging"));
+
+        Assert.Equal(1, PublishMaps(session, rows));
+        var after = Bindings(session, submesh: 0);
+        Assert.Equal(BindingKind.ProjectAsset, after[(TargetInputKind.BaseColor, "_BaseMap")].Kind);
+        Assert.Equal(before[(TargetInputKind.Normal, "_BumpMap")], after[(TargetInputKind.Normal, "_BumpMap")]);
+        Assert.Equal(before[(TargetInputKind.Rmo, "_RMOTex")], after[(TargetInputKind.Rmo, "_RMOTex")]);
+        Assert.Equal(before[(TargetInputKind.RmoAlpha, "")], after[(TargetInputKind.RmoAlpha, "")]);
+
+        // the control: the same send through a file that DID hand Blender all three pictures means the
+        // modder took the normal and the RMO off, and both go flat
+        rows = BlenderMaterialReturn.Normalize(MeshGltf.ReadSubmeshMaps(returned, "veil", rigged),
+            game.At("staging-control"));
+        PublishMaps(session, rows);
+        var control = Bindings(session, submesh: 0);
+        Assert.Equal(BindingKind.Neutral, control[(TargetInputKind.Normal, "_BumpMap")].Kind);
+        Assert.Equal(BindingKind.Neutral, control[(TargetInputKind.Rmo, "_RMOTex")].Kind);
+    }
+
     private readonly record struct Bound(BindingKind Kind, string? ProjectAssetId, string? SourceSlotId);
 
     private static Dictionary<(TargetInputKind Input, string Property), Bound> Bindings(

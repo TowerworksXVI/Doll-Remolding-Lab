@@ -41,15 +41,16 @@ public sealed class DerivedMaterialEvidence
     private readonly Func<string, byte[]?> _deobfuscate;
     private readonly BundleReader _reader = new();
     private readonly Func<byte[], long, BundleReader.MaterialShading?> _readMaterial;
+    private readonly Func<byte[], long, int, BundleReader.MaterialShading?> _readMaterialInFile;
     private readonly Func<byte[], long, IReadOnlyList<ShaderVariant>?> _readVariants;
     private readonly Func<byte[], string> _readCab;
     private readonly Func<byte[], long, BundleReader.ShaderNumericDefaults?> _readDefaults;
     private readonly object _gate = new();
-    private readonly Dictionary<(string Bundle, long PathId), MaterialSource> _sources = new();
-    private readonly Dictionary<(string Bundle, long PathId), MaterialRenderEvidence> _byMaterial
+    private readonly Dictionary<(string Bundle, int File, long PathId), MaterialSource> _sources = new();
+    private readonly Dictionary<(string Bundle, int File, long PathId), MaterialRenderEvidence> _byMaterial
         = new();
-    private readonly Dictionary<(string Bundle, long PathId), EffectSelection> _effectSelections = new();
-    private readonly Dictionary<(string Bundle, long PathId), MaterialOriginalValues> _originals = new();
+    private readonly Dictionary<(string Bundle, int File, long PathId), EffectSelection> _effectSelections = new();
+    private readonly Dictionary<(string Bundle, int File, long PathId), MaterialOriginalValues> _originals = new();
     private byte[]? _shaderBundleBytes;
     private ulong? _shaderBundleContent;
     private (string Logical, byte[] Bytes)? _lastMaterialBundle;
@@ -68,6 +69,7 @@ public sealed class DerivedMaterialEvidence
     {
         _deobfuscate = deobfuscate ?? throw new ArgumentNullException(nameof(deobfuscate));
         _readMaterial = _reader.GetMaterialShading;
+        _readMaterialInFile = _reader.GetMaterialShading;
         _readVariants = _reader.GetShaderVariants;
         _readCab = _reader.GetBundleCab;
         _readDefaults = _reader.GetShaderNumericDefaults;
@@ -79,10 +81,13 @@ public sealed class DerivedMaterialEvidence
         Func<byte[], long, BundleReader.MaterialShading?> readMaterial,
         Func<byte[], long, IReadOnlyList<ShaderVariant>?> readVariants,
         Func<byte[], string> readCab,
-        Func<byte[], long, BundleReader.ShaderNumericDefaults?>? readDefaults = null)
+        Func<byte[], long, BundleReader.ShaderNumericDefaults?>? readDefaults = null,
+        Func<byte[], long, int, BundleReader.MaterialShading?>? readMaterialInFile = null)
     {
         _deobfuscate = deobfuscate ?? throw new ArgumentNullException(nameof(deobfuscate));
         _readMaterial = readMaterial ?? throw new ArgumentNullException(nameof(readMaterial));
+        // a seam given no reader for another file reads nothing there
+        _readMaterialInFile = readMaterialInFile ?? ((_, _, _) => null);
         _readVariants = readVariants ?? throw new ArgumentNullException(nameof(readVariants));
         _readCab = readCab ?? throw new ArgumentNullException(nameof(readCab));
         _readDefaults = readDefaults ?? ((_, _) => null);
@@ -110,12 +115,12 @@ public sealed class DerivedMaterialEvidence
         if (material is null || string.IsNullOrWhiteSpace(material.LogicalBundle)
             || material.PathId == 0)
             return null;
-        var key = (material.LogicalBundle, material.PathId);
+        var key = (material.LogicalBundle, material.File, material.PathId);
         lock (_gate)
         {
             if (_byMaterial.TryGetValue(key, out var known)) return known;
             MaterialRenderEvidence? derived;
-            try { derived = Derive(material.LogicalBundle, material.PathId); }
+            try { derived = Derive(material.LogicalBundle, material.PathId, material.File); }
             catch { return null; }
             if (derived is null) return null;
             return _byMaterial[key] = derived;
@@ -144,12 +149,12 @@ public sealed class DerivedMaterialEvidence
     {
         if (material is null || string.IsNullOrWhiteSpace(material.LogicalBundle) || material.PathId == 0)
             return null;
-        var key = (material.LogicalBundle, material.PathId);
+        var key = (material.LogicalBundle, material.File, material.PathId);
         lock (_gate)
         {
             if (_originals.TryGetValue(key, out var known)) return known;
             MaterialSource? source;
-            try { source = LoadMaterial(material.LogicalBundle, material.PathId); }
+            try { source = LoadMaterial(material.LogicalBundle, material.PathId, material.File); }
             catch (OperationCanceledException) { throw; }
             catch { return null; }
             if (source is null || !source.Shading.NumericPropertiesComplete) return null;
@@ -178,11 +183,11 @@ public sealed class DerivedMaterialEvidence
             return null;
         lock (_gate)
         {
-            var key = (material.LogicalBundle, material.PathId);
+            var key = (material.LogicalBundle, material.File, material.PathId);
             if (_effectSelections.TryGetValue(key, out var known)) return known;
             try
             {
-                var source = LoadMaterial(material.LogicalBundle, material.PathId);
+                var source = LoadMaterial(material.LogicalBundle, material.PathId, material.File);
                 if (source is not { CharacterShader: true, ShaderBytes: { } shaderBytes }) return null;
                 var variants = VariantsOf(shaderBytes, source.Shading.ShaderPathId);
                 if (variants is not { Count: > 0 }) return null;
@@ -233,9 +238,11 @@ public sealed class DerivedMaterialEvidence
 
     /// <summary>Reads the material bundle once for every answer this instance gives about the material.
     /// A read that yields nothing is not memoized, so a transient failure is retried by the next asker.</summary>
-    private MaterialSource? LoadMaterial(string logicalBundle, long pathId)
+    /// <param name="file">The serialized file of the bundle the material sits in. A scene keeps some of its
+    /// materials outside its bundle's first file, where the same path id is another object.</param>
+    private MaterialSource? LoadMaterial(string logicalBundle, long pathId, int file)
     {
-        var key = (logicalBundle, pathId);
+        var key = (logicalBundle, file, pathId);
         if (_sources.TryGetValue(key, out var known)) return known;
         // Materials arrive in part order, so consecutive asks usually share a bundle: the last bundle's
         // bytes are kept so the reader's reference-keyed parse serves them all.
@@ -248,7 +255,8 @@ public sealed class DerivedMaterialEvidence
             if (materialBytes is not null) _lastMaterialBundle = (logicalBundle, materialBytes);
         }
         if (materialBytes is null) return null;
-        var shading = _readMaterial(materialBytes, pathId);
+        var shading = file == 0 ? _readMaterial(materialBytes, pathId)
+            : _readMaterialInFile(materialBytes, pathId, file);
         if (shading is null) return null;
 
         // Evidence needs the character shader: the shader object in that bundle directly, or referenced
@@ -258,8 +266,14 @@ public sealed class DerivedMaterialEvidence
         bool characterShader = false;
         if (shading.ShaderFileId == 0)
         {
-            shaderBytes = materialBytes;
-            characterShader = string.Equals(logicalBundle, CharacterShaderBundle, StringComparison.Ordinal);
+            // A local shader sits in the material's own file. The shader reads open a bundle's first file,
+            // so a material outside it states its own values and nothing of its shader's, rather than the
+            // table of whatever object has that path id in the first file.
+            if (file == 0)
+            {
+                shaderBytes = materialBytes;
+                characterShader = string.Equals(logicalBundle, CharacterShaderBundle, StringComparison.Ordinal);
+            }
         }
         else if (shading.ShaderFileId <= shading.ExternalCabs.Count)
         {
@@ -277,9 +291,9 @@ public sealed class DerivedMaterialEvidence
         return _sources[key] = new MaterialSource(shading, shaderBytes, characterShader);
     }
 
-    private MaterialRenderEvidence? Derive(string logicalBundle, long pathId)
+    private MaterialRenderEvidence? Derive(string logicalBundle, long pathId, int file)
     {
-        var source = LoadMaterial(logicalBundle, pathId);
+        var source = LoadMaterial(logicalBundle, pathId, file);
         if (source is not { CharacterShader: true, ShaderBytes: { } shaderBytes }) return null;
         var shading = source.Shading;
         var variants = VariantsOf(shaderBytes, shading.ShaderPathId);

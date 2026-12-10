@@ -99,7 +99,9 @@ public static class BlenderMaterialReturn
         // part's, or another material of this one's — because the read before this call classifies it
         // Authored, and it ships as this slot's own map. That is exactly what carries a deliberate texture
         // link, either way.
-        if (map.Answer == MapAnswer.Untouched) return (null, SlotOrigin.Untouched);
+        // A slot the session could not send its picture is left alone the same way: Blender was handed
+        // nothing for it, so its silence says nothing about what the modder wants there.
+        if (map.Answer is MapAnswer.Untouched or MapAnswer.Unsent) return (null, SlotOrigin.Untouched);
         return (null, SlotOrigin.None);
     }
 

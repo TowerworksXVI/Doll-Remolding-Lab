@@ -43,6 +43,12 @@ public sealed class BundleReader
     // most-recently-used last
     private readonly List<byte[]> _recency = new();
 
+    // Each kept parse's other serialized files, loaded on the first read of an object in one and dropped
+    // with the parse. A bundle can hold several serialized files (a scene's), and a path id names an object
+    // only inside its own file.
+    private readonly Dictionary<byte[], Dictionary<int, AssetsFileInstance?>> _otherFiles =
+        new((IEqualityComparer<byte[]>)ReferenceEqualityComparer.Instance);
+
     private (AssetsManager Manager, BundleFileInstance Bundle, AssetsFileInstance File) Parse(byte[] deobfuscatedBundle)
     {
         if (_parsed.TryGetValue(deobfuscatedBundle, out var have))
@@ -73,8 +79,37 @@ public sealed class BundleReader
         var oldest = _recency[0];
         _recency.RemoveAt(0);
         _containerMeshes.Remove(oldest);
+        _otherFiles.Remove(oldest);
         if (!_parsed.Remove(oldest, out var entry)) return;
         try { entry.Manager.UnloadAll(); } catch { /* already unloaded — the parse is gone either way */ }
+    }
+
+    /// <summary>Serialized file <paramref name="file"/> of the bundle: the bundle's serialized files numbered
+    /// in their directory order, the first being the one every other read of this reader opens, which is the
+    /// numbering the game search index records objects by. Null where the bundle holds no such file.</summary>
+    private AssetsFileInstance? FileOf(byte[] deobfuscatedBundle, int file)
+    {
+        var (am, bun, first) = Parse(deobfuscatedBundle);
+        if (file == 0) return first;
+        if (!_otherFiles.TryGetValue(deobfuscatedBundle, out var files))
+            _otherFiles[deobfuscatedBundle] = files = new Dictionary<int, AssetsFileInstance?>();
+        if (files.TryGetValue(file, out var have)) return have;
+        var dirs = bun.file.BlockAndDirInfo.DirectoryInfos;
+        int number = -1;
+        for (int i = 0; i < dirs.Count; i++)
+        {
+            if ((dirs[i].Flags & 4) == 0) continue;
+            if (++number == file) return files[file] = am.LoadAssetsFileFromBundle(bun, i, false);
+        }
+        return files[file] = null;
+    }
+
+    /// <summary>The names of the bundle's serialized files, by the number <see cref="FileOf"/> gives each: the
+    /// names another file's external references name them by. Read off the bundle's directory alone.</summary>
+    public IReadOnlyList<string> SerializedFileNames(byte[] deobfuscatedBundle)
+    {
+        var (_, bun, _) = Parse(deobfuscatedBundle);
+        return bun.file.BlockAndDirInfo.DirectoryInfos.Where(d => (d.Flags & 4) != 0).Select(d => d.Name).ToList();
     }
 
     public const int ClassGameObject = 1;
@@ -355,6 +390,10 @@ public sealed class BundleReader
         string meshName, MeshSelector which) =>
         SelectMesh(am, inst, meshName, which, () => ContainerMeshes(deobfuscatedBundle, am, inst));
 
+    /// <summary>The serialized file a mesh selector reads in: the one it names, else the first.</summary>
+    private AssetsFileInstance? MeshFile(byte[] deobfuscatedBundle, MeshSelector which) =>
+        FileOf(deobfuscatedBundle, which.IsExact ? which.File : 0);
+
     /// <summary><see cref="FindMesh"/> over a file some other reader loaded, for a caller that parses a bundle
     /// itself. <paramref name="containerMeshes"/> is asked only for a load key.</summary>
     internal static AssetFileInfo? SelectMesh(AssetsManager am, AssetsFileInstance inst, string meshName,
@@ -406,7 +445,8 @@ public sealed class BundleReader
     /// for a caller that records the exact object rather than reading it.</summary>
     public long? MeshPathId(byte[] deobfuscatedBundle, string meshName, MeshSelector which)
     {
-        var (am, _, inst) = Parse(deobfuscatedBundle);
+        var (am, _, _) = Parse(deobfuscatedBundle);
+        if (MeshFile(deobfuscatedBundle, which) is not { } inst) return null;
         return FindMesh(deobfuscatedBundle, am, inst, meshName, which)?.PathId;
     }
 
@@ -415,7 +455,8 @@ public sealed class BundleReader
     /// returns.</summary>
     public AssetTypeValueField? GetMeshField(byte[] deobfuscatedBundle, string meshName, MeshSelector which = default)
     {
-        var (am, bun, inst) = Parse(deobfuscatedBundle);
+        var (am, bun, _) = Parse(deobfuscatedBundle);
+        if (MeshFile(deobfuscatedBundle, which) is not { } inst) return null;
         if (FindMesh(deobfuscatedBundle, am, inst, meshName, which) is not { } info) return null;
         var bf = am.GetBaseField(inst, info);
         ResolveStreamedVertexData(bf, bun);   // pull a streamed vertex buffer inline so Decode works
@@ -496,7 +537,8 @@ public sealed class BundleReader
     /// (gated on <c>source_hash</c>) for a project with no recorded metadata.</summary>
     public TextureMeta? GetTextureMeta(byte[] deobfuscatedBundle, TextureRef which)
     {
-        var (am, bun, inst) = Parse(deobfuscatedBundle);
+        var (am, _, _) = Parse(deobfuscatedBundle);
+        if (FileOf(deobfuscatedBundle, which.File) is not { } inst) return null;
         foreach (var info in Texture2Ds(am, inst, which))
         {
             var tex = TextureFile.ReadTextureFile(am.GetBaseField(inst, info));
@@ -540,9 +582,11 @@ public sealed class BundleReader
     /// whichever comes first. Name selection exists for the routes that only ever have a name to go on: a
     /// texture target read back off a project file. Anything holding a live <see cref="Materials.ResolvedMap"/>
     /// has the pathId and must pass it.</summary>
-    public readonly record struct TextureRef(string? Name, long PathId = 0)
+    /// <param name="File">The serialized file of the bundle the texture sits in (<see cref="FileOf"/>), with a
+    /// path id; the first where none is named.</param>
+    public readonly record struct TextureRef(string? Name, long PathId = 0, int File = 0)
     {
-        public static TextureRef ByPathId(long pathId) => new(null, pathId);
+        public static TextureRef ByPathId(long pathId, int file = 0) => new(null, pathId, file);
         public static TextureRef ByName(string name) => new(name);
         public static implicit operator TextureRef(string name) => ByName(name);
 
@@ -553,7 +597,8 @@ public sealed class BundleReader
     /// <summary>Read a Texture2D's hash inputs. Returns null if the texture is absent.</summary>
     public TextureHashSource? GetTextureHashSource(byte[] deobfuscatedBundle, TextureRef which)
     {
-        var (am, bun, inst) = Parse(deobfuscatedBundle);
+        var (am, _, _) = Parse(deobfuscatedBundle);
+        if (FileOf(deobfuscatedBundle, which.File) is not { } inst) return null;
         foreach (var info in Texture2Ds(am, inst, which))
         {
             var bf = am.GetBaseField(inst, info);
@@ -572,7 +617,8 @@ public sealed class BundleReader
     /// assigning semantics from a property-name convention.</summary>
     public bool? GetTextureSrgb(byte[] deobfuscatedBundle, TextureRef which)
     {
-        var (am, bun, inst) = Parse(deobfuscatedBundle);
+        var (am, _, _) = Parse(deobfuscatedBundle);
+        if (FileOf(deobfuscatedBundle, which.File) is not { } inst) return null;
         foreach (var info in Texture2Ds(am, inst, which))
         {
             var field = am.GetBaseField(inst, info)["m_ColorSpace"];
@@ -585,7 +631,8 @@ public sealed class BundleReader
     /// (the <c>.resS</c> resource inside the bundle).</summary>
     public DecodedTexture? GetTexture(byte[] deobfuscatedBundle, TextureRef which)
     {
-        var (am, bun, inst) = Parse(deobfuscatedBundle);
+        var (am, _, _) = Parse(deobfuscatedBundle);
+        if (FileOf(deobfuscatedBundle, which.File) is not { } inst) return null;
         foreach (var info in Texture2Ds(am, inst, which))
         {
             var bf = am.GetBaseField(inst, info);
@@ -653,9 +700,15 @@ public sealed class BundleReader
     /// renderer's ordered <c>m_Materials</c> binds by exact object, and a name lookup could hit the wrong
     /// same-named copy. Also returns the material's <c>m_Name</c> for labeling.</summary>
     public (string Name, IReadOnlyList<string> ExternalCabs, IReadOnlyList<TexSlot> Slots)? GetMaterialTexEnvsByPathId(
-        byte[] deobfuscatedBundle, long pathId)
+        byte[] deobfuscatedBundle, long pathId) => GetMaterialTexEnvsByPathId(deobfuscatedBundle, pathId, 0);
+
+    /// <summary><see cref="GetMaterialTexEnvsByPathId(byte[], long)"/> in serialized file
+    /// <paramref name="file"/>.</summary>
+    public (string Name, IReadOnlyList<string> ExternalCabs, IReadOnlyList<TexSlot> Slots)? GetMaterialTexEnvsByPathId(
+        byte[] deobfuscatedBundle, long pathId, int file)
     {
-        var (am, bun, inst) = Parse(deobfuscatedBundle);
+        var (am, _, _) = Parse(deobfuscatedBundle);
+        if (FileOf(deobfuscatedBundle, file) is not { } inst) return null;
         var info = inst.file.GetAssetInfo(pathId);
         if (info is null || info.TypeId != ClassMaterial) return null;
         var bf = am.GetBaseField(inst, info);
@@ -680,9 +733,14 @@ public sealed class BundleReader
 
     /// <summary>The <c>m_Name</c> of the Texture2D at <paramref name="pathId"/> in this bundle, or null
     /// (used to name the target of a material's texture PPtr).</summary>
-    public string? TextureNameByPathId(byte[] deobfuscatedBundle, long pathId)
+    public string? TextureNameByPathId(byte[] deobfuscatedBundle, long pathId) =>
+        TextureNameByPathId(deobfuscatedBundle, pathId, 0);
+
+    /// <summary><see cref="TextureNameByPathId(byte[], long)"/> in serialized file <paramref name="file"/>.</summary>
+    public string? TextureNameByPathId(byte[] deobfuscatedBundle, long pathId, int file)
     {
-        var (am, bun, inst) = Parse(deobfuscatedBundle);
+        var (am, _, _) = Parse(deobfuscatedBundle);
+        if (FileOf(deobfuscatedBundle, file) is not { } inst) return null;
         foreach (var info in inst.file.AssetInfos)
             if (info.TypeId == ClassTexture2D && info.PathId == pathId)
                 try { return am.GetBaseField(inst, info)["m_Name"].AsString; } catch { return null; }
@@ -712,9 +770,14 @@ public sealed class BundleReader
 
     /// <summary>Read the Material at <paramref name="pathId"/>'s shading state — keywords, shader PPtr,
     /// serialized floats and colours. Null when the path id is not a Material here.</summary>
-    public MaterialShading? GetMaterialShading(byte[] deobfuscatedBundle, long pathId)
+    public MaterialShading? GetMaterialShading(byte[] deobfuscatedBundle, long pathId) =>
+        GetMaterialShading(deobfuscatedBundle, pathId, 0);
+
+    /// <summary><see cref="GetMaterialShading(byte[], long)"/> in serialized file <paramref name="file"/>.</summary>
+    public MaterialShading? GetMaterialShading(byte[] deobfuscatedBundle, long pathId, int file)
     {
-        var (am, bun, inst) = Parse(deobfuscatedBundle);
+        var (am, _, _) = Parse(deobfuscatedBundle);
+        if (FileOf(deobfuscatedBundle, file) is not { } inst) return null;
         var info = inst.file.GetAssetInfo(pathId);
         if (info is null || info.TypeId != ClassMaterial) return null;
         var bf = am.GetBaseField(inst, info);
@@ -810,6 +873,127 @@ public sealed class BundleReader
         var info = inst.file.GetAssetInfo(pathId);
         if (info is null || info.TypeId != ClassShader) return null;
         return ShaderReflection.FragmentVariants(am.GetBaseField(inst, info));
+    }
+
+    /// <summary>One reference between objects as a serialized file states it: an object of the same bundle's
+    /// serialized file <see cref="File"/> when <see cref="FileName"/> is null, else of the serialized file of that
+    /// name, which may be another file of the same bundle or a file of another bundle.</summary>
+    public readonly record struct ObjectPointer(int File, string? FileName, long PathId);
+
+    /// <summary>One renderer of a scene: where it is (its serialized file and path id), whether it is a
+    /// skinned renderer or a plain one, whether it takes part in the shadow pass (a missing field reads as
+    /// casting), the mesh it draws (a plain renderer's sits on the MeshFilter beside it; null for none) and
+    /// its ordered materials (null for an empty material position).</summary>
+    public sealed record SceneRenderer(int File, long PathId, bool Skinned, bool CastsShadows,
+        ObjectPointer? Mesh, IReadOnlyList<ObjectPointer?> Materials);
+
+    /// <summary>Every skinned and plain renderer of the scene <paramref name="sceneName"/> in a scene bundle,
+    /// in file and path id order: the renderers of each serialized file the bundle files that scene under
+    /// (its scene file and its shared-assets file), or of every file where the bundle holds one scene only.
+    /// Empty where the bundle is no scene bundle or holds no scene of that name.</summary>
+    public IReadOnlyList<SceneRenderer> SceneRenderers(byte[] deobfuscatedBundle, string sceneName)
+    {
+        var (am, bun, first) = Parse(deobfuscatedBundle);
+        var abInfo = first.file.AssetInfos.FirstOrDefault(i => i.TypeId == ClassAssetBundle);
+        if (abInfo is null) return Array.Empty<SceneRenderer>();
+        var ab = am.GetBaseField(first, abInfo);
+        if (ab["m_IsStreamedSceneAssetBundle"].IsDummy || !ab["m_IsStreamedSceneAssetBundle"].AsBool)
+            return Array.Empty<SceneRenderer>();
+        var sceneOfFile = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in UnwrapArray(ab["m_SceneHashes"]))
+            sceneOfFile[pair["second"].AsString] = SceneName(pair["first"].AsString);
+        var scenes = UnwrapArray(ab["m_Container"]).Select(e => e["first"].AsString)
+            .Where(k => k.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)).Distinct().ToList();
+        var names = SerializedFileNames(deobfuscatedBundle);
+        var result = new List<SceneRenderer>();
+        for (int file = 0; file < names.Count; file++)
+        {
+            string fileName = names[file];
+            string owner = fileName.EndsWith(".sharedAssets", StringComparison.OrdinalIgnoreCase)
+                ? fileName[..^".sharedAssets".Length] : fileName;
+            string scene = sceneOfFile.TryGetValue(owner, out var named) ? named
+                : scenes.Count == 1 ? SceneName(scenes[0]) : owner;
+            if (!string.Equals(scene, sceneName, StringComparison.Ordinal)) continue;
+            if (FileOf(deobfuscatedBundle, file) is not { } inst) continue;
+            ReadRenderers(am, inst, file, result);
+        }
+        return result;
+
+        static string SceneName(string path)
+        {
+            var leaf = path.Split('/')[^1];
+            return leaf.EndsWith(".unity", StringComparison.OrdinalIgnoreCase) ? leaf[..^".unity".Length] : leaf;
+        }
+    }
+
+    private static void ReadRenderers(AssetsManager am, AssetsFileInstance inst, int file, List<SceneRenderer> into)
+    {
+        var externals = ExternalCabs(inst);
+        ObjectPointer? Pointer(AssetTypeValueField field)
+        {
+            if (FindPtr(field) is not { } p) return null;
+            int fid = p["m_FileID"].AsInt;
+            long pid = p["m_PathID"].AsLong;
+            if (fid == 0 && pid == 0) return null;
+            if (fid == 0) return new ObjectPointer(file, null, pid);
+            return fid - 1 < externals.Count ? new ObjectPointer(file, externals[fid - 1], pid) : null;
+        }
+        Dictionary<long, ObjectPointer?>? filterMesh = null;
+        foreach (var info in inst.file.AssetInfos.OrderBy(i => i.PathId))
+        {
+            bool skinned = info.TypeId == ClassSkinnedMeshRenderer;
+            if (!skinned && info.TypeId != ClassMeshRenderer) continue;
+            var r = am.GetBaseField(inst, info);
+            long go = r["m_GameObject"]["m_FileID"].AsInt == 0 ? r["m_GameObject"]["m_PathID"].AsLong : 0;
+            ObjectPointer? mesh;
+            if (skinned) mesh = Pointer(r["m_Mesh"]);
+            else
+            {
+                if (filterMesh is null)
+                {
+                    filterMesh = new Dictionary<long, ObjectPointer?>();
+                    foreach (var f in inst.file.AssetInfos.Where(i => i.TypeId == ClassMeshFilter))
+                    {
+                        var filter = am.GetBaseField(inst, f);
+                        if (filter["m_GameObject"]["m_FileID"].AsInt != 0) continue;
+                        long owner = filter["m_GameObject"]["m_PathID"].AsLong;
+                        if (owner != 0) filterMesh.TryAdd(owner, Pointer(filter["m_Mesh"]));
+                    }
+                }
+                mesh = go != 0 && filterMesh.TryGetValue(go, out var fm) ? fm : null;
+            }
+            var materials = UnwrapArray(r["m_Materials"]).Select(Pointer).ToList();
+            var cast = r["m_CastShadows"];
+            into.Add(new SceneRenderer(file, info.PathId, skinned, cast.IsDummy || cast.AsInt != 0, mesh, materials));
+        }
+    }
+
+    /// <summary>What a Mesh is without its geometry: its name, its vertex count and whether it carries a skin
+    /// (bone hashes), read without the vertex and index data that follow them. Null where serialized file
+    /// <paramref name="file"/> holds no Mesh at <paramref name="pathId"/>.</summary>
+    public (string Name, int VertexCount, bool Skinned)? MeshHead(byte[] deobfuscatedBundle, long pathId, int file = 0)
+    {
+        var (am, _, _) = Parse(deobfuscatedBundle);
+        if (FileOf(deobfuscatedBundle, file) is not { } inst
+            || inst.file.GetAssetInfo(pathId) is not { TypeId: ClassMesh } info) return null;
+        var full = am.GetTemplateBaseField(inst, info);
+        int at = full.Children.FindIndex(c => c.Name == "m_VertexData");
+        AssetTypeValueField field;
+        if (at < 0) field = am.GetBaseField(inst, info);
+        else
+        {
+            var head = full.Clone();
+            head.Children = full.Children.Take(at + 1).ToList();
+            var vertexData = head.Children[at];
+            int count = vertexData.Children.FindIndex(c => c.Name == "m_VertexCount");
+            var cut = vertexData.Clone();
+            cut.Children = vertexData.Children.Take(count + 1).ToList();
+            head.Children[at] = cut;
+            field = head.MakeValue(inst.file.Reader, info.GetAbsoluteByteOffset(inst.file));
+        }
+        var vertices = field["m_VertexData"]["m_VertexCount"];
+        return (field["m_Name"].AsString, vertices.IsDummy ? 0 : (int)vertices.AsUInt,
+            UnwrapArray(field["m_BoneNameHashes"]).Count > 0);
     }
 
     /// <summary>This bundle's own CAB name — what another bundle's externals reference it by.</summary>

@@ -26,19 +26,10 @@ public sealed record RosterProbeResult(
 }
 
 /// <summary>
-/// Reads a subject the way a Replace's pool derivation reads it, and answers the one question a caller
-/// outside a build needs from that: which part a replacement's donor actually draws at.
+/// Reads a subject the way a Replace's pool derivation reads it.
 ///
-/// <para><b>Why it is its own unit.</b> The build derives the pool to compile against it; the ramp
-/// conversion needs only the ANCHOR, because that is the part whose own toon ramp a replaced submesh would
-/// otherwise shade with (see <see cref="ModBuilder"/>'s donor maps: the pool's anchor on the pooled route,
-/// the replaced part itself on the rigid one). Two derivations of that answer could disagree, and the one
-/// that disagreed would be the one nobody was watching — so both go through here.</para>
-///
-/// <para><b>What it costs.</b> A probe reads EVERY part of the subject out of its bundle, and an anchor
-/// additionally imports the replacement's donor glb. Both are memoised — per subject, and per (subject,
-/// part, donor file) — and both are done lazily, on the first call that needs them. A caller that asks
-/// about no target pays nothing; a project whose ramp slots are all settled asks about no target.</para>
+/// <para><b>What it costs.</b> A probe reads EVERY part of the subject out of its bundle. It is memoised
+/// per subject and done lazily, on the first call that needs it.</para>
 /// </summary>
 public sealed class SubjectPoolProbe
 {
@@ -52,7 +43,6 @@ public sealed class SubjectPoolProbe
     private readonly Dictionary<string, IReadOnlyList<Bundles.TimelineShoe>?> _shoes =
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlySet<string>?> _schemeTokens = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, SubjectPart?> _anchors = new(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="reader">the bundle reader to parse through. Pass a build's own to share its parses;
     /// omit for one of this probe's own.</param>
@@ -107,17 +97,18 @@ public sealed class SubjectPoolProbe
     {
         var list = new List<(string, string, Bundles.MeshSelector)>
         {
-            ResolveTier(part.SlotName, part.MeshAddress, part.MeshBundle, part.MeshPathId),
+            ResolveTier(part.SlotName, part.MeshAddress, part.MeshBundle, part.MeshPathId, part.MeshFile),
         };
         foreach (var t in part.SiblingTiers ?? Array.Empty<Export.RecipeTierSlot>())
             list.Add(ResolveTier(t.SlotName, t.MeshAddress, t.MeshBundle, t.MeshPathId));
         return list;
 
         (string, string, Bundles.MeshSelector) ResolveTier(string name, string address, string? smrBundle,
-            long smrPathId)
+            long smrPathId, int smrFile = 0)
         {
             RefuseBlocked(name, address);
-            if (!string.IsNullOrEmpty(smrBundle) && smrPathId != 0) return (name, smrBundle!, smrPathId);
+            if (!string.IsNullOrEmpty(smrBundle) && smrPathId != 0)
+                return (name, smrBundle!, new Bundles.MeshSelector(smrPathId, null, smrFile));
             if (string.IsNullOrEmpty(address))
                 throw new InvalidOperationException(
                     $"mesh '{name}' carries no recipe address and no resolved renderer mesh");
@@ -241,8 +232,8 @@ public sealed class SubjectPoolProbe
                 var (name, bid, pid) = Tiers(p)[0];
                 var field = _reader.GetMeshField(Bundle(bid, SubjectPoolProbe.BundleUse.Part, p.Token), name, pid)
                     ?? throw new AuthoredRefusalException(CoreStrings.BuildGameFilesNoLongerHoldMesh(name));
-                // ahead of the skin rule: the bone table is what tells a later orphan-bone failure whether a
-                // refused part could have owned the bones the pool is missing
+                // ahead of the skin rule: the bone table is what tells a later unposed-bone refusal whether a
+                // refused part could be the one moving the bones the pool only tables
                 var hashes = field["m_BoneNameHashes"]["Array"].Children.Select(c => c.AsUInt).ToHashSet();
                 // the bone table also settles support: a rig this path can't carry is declined like any
                 // other unsupported asset
@@ -261,7 +252,7 @@ public sealed class SubjectPoolProbe
                 // Its own catch, and it holds the part back: the skin rule passes shapes the weight read
                 // still can't take, and a part offered without a measured posed set would fall back to its
                 // TABLE at the posed gate — the one thing that gate exists to refuse. The table read above
-                // stands, so an orphan-bone refusal can still rule this part out by the bones it owns.
+                // stands, so an unposed-bone refusal can still rule this part out by the bones it owns.
                 HashSet<uint> posedBones;
                 try
                 {
@@ -290,11 +281,7 @@ public sealed class SubjectPoolProbe
                     var skin = MeshSkin.Decode(field);
                     skins[p.SlotName] = skin;
                     if (skin is { IsSkinned: true })
-                        rests[p.SlotName] = (Skeleton.SceneRig.TryRead(Bundle(bid, SubjectPoolProbe.BundleUse.Part, p.Token), name, skin, pid)
-                            ?? (pid.IsExact && model.PrimaryBundle.Length > 0
-                                ? Skeleton.SceneRig.TryReadForMeshRef(
-                                    Bundle(model.PrimaryBundle, SubjectPoolProbe.BundleUse.AssemblyPrefab, ""), pid.PathId, skin)
-                                : null))?.MeasuredRest;
+                        rests[p.SlotName] = MeasuredRestOf(model, p, name, bid, pid, skin);
                 }
                 catch { /* no rest to compose with — the fitted path decides */ }
             }
@@ -310,6 +297,16 @@ public sealed class SubjectPoolProbe
             Skins = skins,
         };
     }
+
+    /// <summary>A part's measured scene rest, read off its own rig or, failing that, the outfit's assembly
+    /// prefab; null where neither states it.</summary>
+    private Matrix4x4? MeasuredRestOf(SubjectModel model, SubjectPart part, string name, string bid,
+        Bundles.MeshSelector pid, MeshSkin skin) =>
+        (Skeleton.SceneRig.TryRead(Bundle(bid, SubjectPoolProbe.BundleUse.Part, part.Token), name, skin, pid)
+            ?? (pid.IsExact && model.PrimaryBundle.Length > 0
+                ? Skeleton.SceneRig.TryReadForMeshRef(
+                    Bundle(model.PrimaryBundle, SubjectPoolProbe.BundleUse.AssemblyPrefab, ""), pid.PathId, skin)
+                : null))?.MeasuredRest;
 
     private readonly Dictionary<(string, string), RigPlacement.Placed> _placements = new();
     private readonly Dictionary<(string, long), IReadOnlyDictionary<uint, Matrix4x4>> _poses = new();
@@ -374,6 +371,22 @@ public sealed class SubjectPoolProbe
     public Vector3? StockCentre(SubjectModel model, string slot) =>
         Probe(model).Skins.TryGetValue(slot, out var skin) ? StockDisplayOf(model, slot, skin).Shown?.Centre : null;
 
+    /// <summary><see cref="StockCentre"/> read off <paramref name="part"/> alone, with the same skin, rest,
+    /// placement and geometry, without probing the rest of the subject.</summary>
+    public Vector3? StockCentreOf(SubjectModel model, SubjectPart part)
+    {
+        var (name, bid, pid) = Tiers(part)[0];
+        var field = _reader.GetMeshField(Bundle(bid, SubjectPoolProbe.BundleUse.Part, part.Token), name, pid)
+            ?? throw new AuthoredRefusalException(CoreStrings.BuildGameFilesNoLongerHoldMesh(name));
+        var skin = MeshSkin.Decode(field);
+        Matrix4x4? measured = null;
+        // read as the roster probe reads it: a rest it can't measure leaves the part unuprighted
+        if (skin.IsSkinned)
+            try { measured = MeasuredRestOf(model, part, name, bid, pid, skin); }
+            catch { measured = null; }
+        return StockDisplayOf(model, part, skin, () => measured is { } m ? RestBake.Snap(m) : null).Shown?.Centre;
+    }
+
     /// <summary>The part's uprighting, as the export snaps it off the measured rest.</summary>
     private Matrix4x4? UprightingOf(SubjectModel model, string slot) =>
         Probe(model).Rests.GetValueOrDefault(slot) is { } measured ? RestBake.Snap(measured) : null;
@@ -383,14 +396,21 @@ public sealed class SubjectPoolProbe
     {
         var key = (model.Stem.ToLowerInvariant(), slot.ToLowerInvariant());
         if (_displays.TryGetValue(key, out var have)) return have;
-        var part = Probe(model).BySlot[slot];
+        return StockDisplayOf(model, Probe(model).BySlot[slot], skin, () => UprightingOf(model, slot));
+    }
+
+    private ((Matrix4x4 Display, Vector3 Centre)? Shown, string? Problem) StockDisplayOf(SubjectModel model,
+        SubjectPart part, MeshSkin skin, Func<Matrix4x4?> uprighting)
+    {
+        var key = (model.Stem.ToLowerInvariant(), part.SlotName.ToLowerInvariant());
+        if (_displays.TryGetValue(key, out var have)) return have;
         try
         {
             var (name, bid, pid) = Tiers(part)[0];
-            var shown = HiddenPart.For(PlacementOf(model, slot, skin).Placement,
+            var shown = HiddenPart.For(PlacementOf(model, part, skin).Placement,
                 () => UnityMesh.Decode(_reader.GetMeshField(Bundle(bid, SubjectPoolProbe.BundleUse.Part, part.Token), name, pid)
                     ?? throw new InvalidDataException($"the game files no longer hold the mesh '{name}'"), name),
-                UprightingOf(model, slot));
+                uprighting());
             return _displays[key] = (shown, shown is null ? Uncentrable : null);
         }
         catch (Exception ex) when (ex is not IOException and not AuthoredRefusalException
@@ -406,7 +426,13 @@ public sealed class SubjectPoolProbe
     {
         var key = (model.Stem.ToLowerInvariant(), slot.ToLowerInvariant());
         if (_placements.TryGetValue(key, out var have)) return have;
-        var part = Probe(model).BySlot[slot];
+        return PlacementOf(model, Probe(model).BySlot[slot], skin);
+    }
+
+    private RigPlacement.Placed PlacementOf(SubjectModel model, SubjectPart part, MeshSkin skin)
+    {
+        var key = (model.Stem.ToLowerInvariant(), part.SlotName.ToLowerInvariant());
+        if (_placements.TryGetValue(key, out var have)) return have;
         if (_env.PlacementOf is { } stated)
         {
             var (placement, problem) = stated(model, part, skin);
@@ -418,12 +444,10 @@ public sealed class SubjectPoolProbe
     }
 
     /// <summary>The pool a Replace on <paramref name="part"/> derives, over the probed roster: the candidate
-    /// set, what candidacy left out, the coverage group and the derivation itself. THE one place those four
-    /// calls are made in order, so a caller outside a build cannot arrive at a different pool than the build
-    /// will.</summary>
+    /// set, what candidacy left out, the coverage group and the derivation itself.</summary>
     public (IReadOnlyList<PoolDerive.PartBones> Candidates, IReadOnlyList<PoolDerive.MissingPart> LeftOut,
         IReadOnlyList<PoolDerive.VariantGroup> Groups, PoolDerive.Result Derived)
-        Derive(SubjectModel model, SubjectPart part, MeshApply.Payload donor, string? anchorOverride)
+        Derive(SubjectModel model, SubjectPart part, MeshApply.Payload donor)
     {
         var probed = Probe(model);
         // The roster this Replace may pool over. A part is in it only when it is on screen whenever the
@@ -436,52 +460,11 @@ public sealed class SubjectPoolProbe
         // what the candidates already pose is subtracted inside.
         var groups = PoolDerive.VariantGroups(probed.Bones, SchemeOf(model), probed.HeldBack, candidates,
             part.SlotName, model.PartsPoolAlone);
-        // The parts held back go WITH the roster: they are what tells an orphan-bone refusal apart from a
-        // donor genuinely weighted to another armature.
-        var derived = PoolDerive.Derive(donor, candidates, anchorOverride,
+        // The parts held back go WITH the roster: an unposed-bone refusal names each one that could be
+        // the part moving the bone.
+        var derived = PoolDerive.Derive(donor, candidates,
             probed.HeldBack.Concat(leftOut).ToList(), part.SlotName, groups);
         return (candidates, leftOut, groups, derived);
-    }
-
-    /// <summary>
-    /// The part a replacement's donor maps BIND AT — the pool's anchor on the pooled route, and the replaced
-    /// part itself on the rigid one, where the donor draws nowhere else. This is the part whose own toon
-    /// ramp a replaced submesh shades with when nothing carries another, which is what makes it the anchor
-    /// the ramp content gate has to compare against.
-    ///
-    /// <para>Answers the REPLACED part wherever the pool can't be derived — an install that can't read the
-    /// mesh, a donor glb that won't import, a derivation that refuses. Those are all conditions the build
-    /// itself will report in its own words; a ramp pass has no business failing a project load over one, and
-    /// the replaced part is both the rigid route's real answer and the commonest pooled one. A blocked asset
-    /// is the exception, as it is everywhere: the content refusal travels.</para>
-    ///
-    /// <para>Memoised per (subject, part, donor file). See the type's own note on what a first call
-    /// costs.</para>
-    /// </summary>
-    public SubjectPart? AnchorFor(SubjectModel model, SubjectPart part, string? donorGlb,
-        string? anchorOverride = null)
-    {
-        string key = $"{model.Character}|{model.Stem}|{part.SlotName}|{donorGlb}|{anchorOverride}";
-        if (_anchors.TryGetValue(key, out var have)) return have;
-        return _anchors[key] = Resolve();
-
-        SubjectPart? Resolve()
-        {
-            try
-            {
-                var (name, bid, pid) = Tiers(part)[0];
-                var field = _reader.GetMeshField(Bundle(bid, SubjectPoolProbe.BundleUse.Part, part.Token), name, pid);
-                // A mesh with no influences at all replaces rigidly, and a rigid donor draws at its own
-                // part and nowhere else. A mesh neither route reaches is the build's refusal to make.
-                if (field is null || StreamDump.Route(field) != StreamDump.ReplaceRoute.Pooled) return part;
-                if (donorGlb is null || !File.Exists(donorGlb)) return part;
-                var payload = MeshGltf.ImportPayload(donorGlb, lenient: true);
-                var derived = Derive(model, part, payload, anchorOverride).Derived;
-                return Probe(model).BySlot.GetValueOrDefault(derived.Anchor) ?? part;
-            }
-            catch (BlockedAssetException) { throw; }
-            catch { return part; }
-        }
     }
 
     /// <summary>Fail on a blocked game asset. Don't weaken or drop the calls to this

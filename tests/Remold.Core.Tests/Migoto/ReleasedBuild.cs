@@ -22,7 +22,8 @@ internal static class ReleasedBuild
     /// for a test stating what only the authored shape can carry (a geometry asset's own records).</param>
     internal static ModBuilder.Result Build(ModProject project, BuildEnv env, string outRoot,
         Action<string>? log = null, bool zip = true, BuildCaches? caches = null,
-        int? encoderCpuLimit = null, Action<AuthoredProject>? adapted = null)
+        int? encoderCpuLimit = null, Action<AuthoredProject>? adapted = null,
+        BuildMode mode = BuildMode.GpuSkinning)
     {
         ArgumentNullException.ThrowIfNull(project);
         RefuseBlockedDonorSources(project, env);
@@ -36,7 +37,7 @@ internal static class ReleasedBuild
         var plan = AuthoredBuildPlanner.Plan(adaptation.Project,
             new ProductionAuthoredBuildBackend(resolver.ResolvePart));
         return ModBuilder.Build(AuthoredBuildExecution.Create(adaptation.Project, plan), env, outRoot,
-            log, zip, caches, encoderCpuLimit);
+            log, zip, caches, encoderCpuLimit, mode);
     }
 
     /// <summary>The content policy over the RELEASED shape's own inventory, before the project is read as

@@ -77,11 +77,16 @@ public static class RepairData
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SubmeshIndex,
         [property: JsonPropertyName("material_slot_index")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaterialSlotIndex,
-        [property: JsonPropertyName("renderer")] GameAssetRef Renderer,
+        /// <summary>Absent on an image slot, whose part has no renderer.</summary>
+        [property: JsonPropertyName("renderer")]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GameAssetRef? Renderer,
         [property: JsonPropertyName("mesh")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GameAssetRef? Mesh,
         [property: JsonPropertyName("material")]
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GameAssetRef? Material);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GameAssetRef? Material,
+        /// <summary>The image an image slot binds (<see cref="TargetSlot.Image"/>); absent on every other.</summary>
+        [property: JsonPropertyName("image")]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GameAssetRef? Image = null);
 
     /// <summary>One normalized binding as consumed by the successful Build plan. Requested intent and
     /// effective source remain separate so Import can recreate the binding rather than reverse-engineer
@@ -325,6 +330,10 @@ public static class RepairData
         /// modelled.</summary>
         [property: JsonPropertyName("shift")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<float>? Shift = null,
+        /// <summary>A retexture of a part with no mesh only: the picture its one image became, and the image it
+        /// replaces. Absent on every other change.</summary>
+        [property: JsonPropertyName("image")]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SlotRecord? Image = null,
         /// <summary>Replace only: true where the replacement was authored with hidden parts shown centred,
         /// which is the relation its bind reference was built under (<see cref="Mesh.BindReference.For"/>).
         /// Written only when true.</summary>
@@ -398,7 +407,28 @@ public static class RepairData
         /// where it ships none.</summary>
         [property: JsonPropertyName("stock_materials")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        IReadOnlyList<StockMaterialRecord>? StockMaterials = null);
+        IReadOnlyList<StockMaterialRecord>? StockMaterials = null,
+        /// <summary>The game models among <see cref="Subjects"/>: prefabs no roster tab lists, each as the
+        /// project records it (its own id, the subject it is filed under, and its root in the game build it
+        /// was added in), so Import reaches them without a search. Absent where the mod touches none.</summary>
+        [property: JsonPropertyName("game_models")]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<GameModelItem>? GameModels = null,
+        /// <summary>The single images among <see cref="Subjects"/>, each as the project records it, so Import
+        /// reaches them without a search. Absent where the mod touches none.</summary>
+        [property: JsonPropertyName("single_images")]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<SingleImageItem>? SingleImages = null,
+        /// <summary>The scenes among <see cref="Subjects"/>, each as the project records it, so Import reaches
+        /// them without a search. Absent where the mod touches none.</summary>
+        [property: JsonPropertyName("scenes")]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<SceneItem>? Scenes = null,
+        /// <summary>The single meshes among <see cref="Subjects"/>, each as the project records it, so Import
+        /// reaches them without a search. Absent where the mod touches none.</summary>
+        [property: JsonPropertyName("single_meshes")]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<SingleMeshItem>? SingleMeshes = null);
 
     // ---- the shapes this app writes -----------------------------------------------------------------
 
@@ -417,13 +447,14 @@ public static class RepairData
         /// <inheritdoc cref="Payload"/>
         public static readonly IReadOnlyCollection<string> Top = Set(
             "schema", "game_catalog", "app_version", "toggle_key", "toggle_key_persist", "subjects",
-            "changes", "stock_ramps", "intent_assets", "stock_materials");
+            "changes", "stock_ramps", "intent_assets", "stock_materials", "game_models", "single_images",
+            "scenes", "single_meshes");
 
         /// <inheritdoc cref="ChangeRecord"/>
         public static readonly IReadOnlyCollection<string> Change = Set(
             "verb", "character", "outfit", "mesh", "bundle", "path_id", "bundle_content", "suffix",
             "route", "toggle_key", "key_groups", "baked_rest", "original_verts", "donor_materials",
-            "geometry", "textures", "intent", "shift", "hidden_centred");
+            "geometry", "textures", "intent", "shift", "hidden_centred", "image");
 
         /// <inheritdoc cref="IntentRecord"/>
         public static readonly IReadOnlyCollection<string> Intent = Set(
@@ -524,6 +555,30 @@ public static class RepairData
             throw new InvalidDataException($"unsupported repair-data schema {payload.SchemaVersion}");
         if (payload.Subjects is null || payload.Changes is null)
             throw new InvalidDataException("repair data has no subject or change list");
+        foreach (var model in payload.GameModels ?? Array.Empty<GameModelItem>())
+            if (model is null || string.IsNullOrWhiteSpace(model.Id) || string.IsNullOrWhiteSpace(model.Name)
+                || model.Root is null || string.IsNullOrWhiteSpace(model.Root.LogicalBundle) || model.Bundles is null
+                || !payload.Subjects.Any(subject => string.Equals(subject.Character, model.Id, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(subject.Outfit, model.Name, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("repair data has a game model it does not name as a subject");
+        foreach (var image in payload.SingleImages ?? Array.Empty<SingleImageItem>())
+            if (image is null || string.IsNullOrWhiteSpace(image.Id) || string.IsNullOrWhiteSpace(image.Name)
+                || image.Images is not { Count: > 0 }
+                || !payload.Subjects.Any(subject => string.Equals(subject.Character, image.Id, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(subject.Outfit, image.Name, StringComparison.Ordinal)))
+                throw new InvalidDataException("repair data has a single image it does not name as a subject");
+        foreach (var scene in payload.Scenes ?? Array.Empty<SceneItem>())
+            if (scene is null || string.IsNullOrWhiteSpace(scene.Id) || string.IsNullOrWhiteSpace(scene.Name)
+                || string.IsNullOrWhiteSpace(scene.Bundle) || scene.Bundles is null
+                || !payload.Subjects.Any(subject => string.Equals(subject.Character, scene.Id, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(subject.Outfit, scene.Name, StringComparison.Ordinal)))
+                throw new InvalidDataException("repair data has a scene it does not name as a subject");
+        foreach (var mesh in payload.SingleMeshes ?? Array.Empty<SingleMeshItem>())
+            if (mesh is null || string.IsNullOrWhiteSpace(mesh.Id) || string.IsNullOrWhiteSpace(mesh.Name)
+                || mesh.Mesh is null || string.IsNullOrWhiteSpace(mesh.Mesh.LogicalBundle)
+                || !payload.Subjects.Any(subject => string.Equals(subject.Character, mesh.Id, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(subject.Outfit, mesh.Name, StringComparison.Ordinal)))
+                throw new InvalidDataException("repair data has a single mesh it does not name as a subject");
         if (payload.SchemaVersion == Schema
             && (payload.Changes.Any(change => change.Intent is null)
                 || payload.StockRamps?.Any(ramp => ramp.Intent is null) == true

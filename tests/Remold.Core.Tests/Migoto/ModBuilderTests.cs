@@ -32,7 +32,7 @@ namespace Remold.Core.Tests.Migoto;
 /// route runs on a skinned synthetic outfit and a donor glb weighted to it, which is enough for the
 /// orchestration; the fidelity of what it emits is proven on real data in the private harness.
 /// </summary>
-public class ModBuilderTests : IDisposable
+public partial class ModBuilderTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "gf2-mb-" + Guid.NewGuid().ToString("N"));
     private readonly string _proj;
@@ -46,7 +46,13 @@ public class ModBuilderTests : IDisposable
         Directory.CreateDirectory(_out);
     }
 
-    public void Dispose() { try { Directory.Delete(_root, recursive: true); } catch { } }
+    /// <summary>Every build this test left behind is scanned for what would make the host check every draw
+    /// again after it, then removed.</summary>
+    public void Dispose()
+    {
+        try { PostCheckScan.AssertNoneUnder(_root); }
+        finally { try { Directory.Delete(_root, recursive: true); } catch { } }
+    }
 
     // ---- the synthetic world: one subject, one part with a lod1 sibling, two bundles --------------
 
@@ -246,7 +252,10 @@ public class ModBuilderTests : IDisposable
                 SyntheticBundle.SolidRgba32(8, 8, 200, 100, 50, 255), ColorSpace: 0),
             new SyntheticBundle.TextureSpec("tex_srgb_d", 8, 8,
                 SyntheticBundle.SolidRgba32(8, 8, 50, 100, 200, 255), ColorSpace: 1));
-        var bytes = new Dictionary<string, byte[]> { ["bundleT"] = File.ReadAllBytes(bt) };
+        var bytes = new Dictionary<string, byte[]>
+        {
+            ["bundleT"] = File.ReadAllBytes(bt), ["bundle0"] = BodyMeshBundle("bm2.bundle"),
+        };
         var materials = new[]
         {
             new SubjectMaterial("m_lin", 1, "cab-lin", new[] { new SubjectMap("_BaseMap", "tex_lin_d", "bundleT") }),
@@ -257,7 +266,16 @@ public class ModBuilderTests : IDisposable
             new SubjectPart("body", "c_vesna01_body_lod0", "addr_body", materials),
         }, Skeleton: null, Problems: Array.Empty<string>());
         return new BuildEnv((c, s) => c == "Vesna" && s == "VesnaSSR01" ? model : null,
-            _ => null, id => bytes.GetValueOrDefault(id), CatalogVersion: "12345", AppVersion: "test-1.0").Exact();
+            a => a == "addr_body" ? "bundle0" : null, id => bytes.GetValueOrDefault(id),
+            CatalogVersion: "12345", AppVersion: "test-1.0").Exact();
+    }
+
+    /// <summary>The body mesh a retexture's own draws are keyed on, as bundle bytes.</summary>
+    private byte[] BodyMeshBundle(string file)
+    {
+        string path = Path.Combine(_root, file);
+        SyntheticBundle.BuildOneMesh(path, "c_vesna01_body_lod0", Positions, Tris);
+        return File.ReadAllBytes(path);
     }
 
     [Fact]
@@ -299,7 +317,10 @@ public class ModBuilderTests : IDisposable
                 SyntheticBundle.SolidRgba32(8, 8, 200, 100, 50, 255), ColorSpace: 0),
             new SyntheticBundle.TextureSpec("tex_kind_n", 8, 8,
                 SyntheticBundle.SolidRgba32(8, 8, 128, 128, 255, 255), ColorSpace: 0));
-        var bytes = new Dictionary<string, byte[]> { ["bundleT"] = File.ReadAllBytes(bt) };
+        var bytes = new Dictionary<string, byte[]>
+        {
+            ["bundleT"] = File.ReadAllBytes(bt), ["bundle0"] = BodyMeshBundle("bm3.bundle"),
+        };
         var materials = new[]
         {
             new SubjectMaterial("m_body", 1, "cab-body", new[]
@@ -313,7 +334,8 @@ public class ModBuilderTests : IDisposable
             new SubjectPart("body", "c_vesna01_body_lod0", "addr_body", materials),
         }, Skeleton: null, Problems: Array.Empty<string>());
         return new BuildEnv((c, s) => c == "Vesna" && s == "VesnaSSR01" ? model : null,
-            _ => null, id => bytes.GetValueOrDefault(id), CatalogVersion: "12345", AppVersion: "test-1.0").Exact();
+            a => a == "addr_body" ? "bundle0" : null, id => bytes.GetValueOrDefault(id),
+            CatalogVersion: "12345", AppVersion: "test-1.0").Exact();
     }
 
     [Fact]
@@ -339,6 +361,13 @@ public class ModBuilderTests : IDisposable
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
         Assert.Equal(2, CountOf(ini, "[TextureOverride_Retex_"));
         Assert.Equal(1, CountOf(ini, "[Resource_Rtx"));
+        // the part's one section checks the registers of both maps: a base colour's and a normal map's,
+        // each register once
+        int at = ini.IndexOf("[TextureOverride_RetexCheck_vesna_body_lod0]\n", StringComparison.Ordinal);
+        Assert.True(at >= 0, "the part carries no section checking its registers");
+        string section = ini[at..(ini.IndexOf("\n\n", at, StringComparison.Ordinal) + 1)];
+        Assert.Equal(string.Concat(Enumerable.Range(0, 8).Select(t => $"pre checktextureoverride = ps-t{t}\n")),
+            section[section.IndexOf("pre ", StringComparison.Ordinal)..]);
     }
 
     [Fact]
@@ -988,7 +1017,7 @@ public class ModBuilderTests : IDisposable
     [Fact]
     public void Edited_texture_builds_a_retexture_keyed_on_the_stock_textures_hash()
     {
-        var env = MakeEnv(out _, out _);
+        var env = MakeEnv(out string lod0, out string lod1);
         var p = NewProject("Retex");
         AddEditedTexture(p);
         p.Info.IncludeRepairData = false;
@@ -1003,11 +1032,25 @@ public class ModBuilderTests : IDisposable
         Assert.DoesNotContain("match_first_index", ini);
         Assert.Contains($"[TextureOverride_Retex_vesna_body_a_{_stockTexHash}]\n"
             + $"hash = {_stockTexHash}\nmatch_priority = 0\n{DrawGuard(ini, _stockTexHash)}this = Resource_Rtx0\n", ini);
+        // the swap runs where the texture's register is checked, so each detail level of the part checks the
+        // registers a base colour can be bound in at its own draws, whichever registers the loader checks
+        const string baseColorChecks = "pre checktextureoverride = ps-t0\npre checktextureoverride = ps-t1\n"
+            + "pre checktextureoverride = ps-t2\npre checktextureoverride = ps-t3\n"
+            + "pre checktextureoverride = ps-t4\n\n";
+        Assert.Contains($"[TextureOverride_RetexCheck_vesna_body_lod0]\nhash = {lod0}\nmatch_priority = 0\n"
+            + baseColorChecks, ini);
+        Assert.Contains($"[TextureOverride_RetexCheck_vesna_body_lod1]\nhash = {lod1}\nmatch_priority = 0\n"
+            + baseColorChecks, ini);
+        // those sections bind nothing, so nothing is drawn again, saved or restored
+        Assert.DoesNotContain("draw = from_caller", ini);
+        Assert.DoesNotContain("$zz_skip", ini);
+        PostCheckScan.AssertNone(ini, "mod.ini");
         // the DDS is named for its SOURCE (one encode serves every stock texture it replaces)
         Assert.True(File.Exists(Path.Combine(r.OutDir, "rtx_skin_a.dds")));
 
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(r.OutDir, "gf2mod.json")));
-        Assert.Equal(new[] { _stockTexHash },
+        // the stock texture and each mesh that carries a section checking for it
+        Assert.Equal(new[] { lod0, lod1, _stockTexHash }.Order(StringComparer.Ordinal).ToArray(),
             doc.RootElement.GetProperty("override_hashes").EnumerateArray().Select(e => e.GetString()).ToArray());
         // every LOD samples the same texture, so nothing tier-shaped is left to warn about
         Assert.DoesNotContain(r.Warnings, w => w.Contains("lod0"));
@@ -1361,6 +1404,10 @@ public class ModBuilderTests : IDisposable
         /// <summary>…and the marker sits on that TIER while the companion part itself stays clean, which
         /// is the only shape that tells the per-tier gate from the per-part one.</summary>
         public bool WithheldCompanion2Tier { get; init; }
+        /// <summary>Hashes both options' bone tables list and no vertex of theirs rides: a companion's
+        /// bones a donor on the option may weight, as a part's table lists more skeleton than it
+        /// poses.</summary>
+        public uint[]? DressTabledOnly { get; init; }
     }
 
     /// <summary>The one-part world in SKINNED form — the shape a Replace needs: a bone table the donor's
@@ -1378,7 +1425,8 @@ public class ModBuilderTests : IDisposable
     /// <paramref name="bodyBlendShapes"/> and
     /// <paramref name="bodySkinWidth"/> put the Replace TARGET itself past the recoverable-skin rule;
     /// <paramref name="bodyTabledOnly"/> appends to the body lod0's bone table hashes no vertex of it
-    /// rides, the corpus shape where a part lists more skeleton than it poses;
+    /// rides, the corpus shape where a part lists more skeleton than it poses, and
+    /// <paramref name="mateTabledOnly"/> does the same for the pool mate's lod0;
     /// <paramref name="facePart"/> adds a second part that fails it, owning bones of its own;
     /// <paramref name="ghostPart"/> adds one whose bundle this install doesn't carry, so not even its
     /// bones are known; <paramref name="unreadableWeightsPart"/> adds one past the skin rule whose vertex
@@ -1436,7 +1484,8 @@ public class ModBuilderTests : IDisposable
         bool twinPartBare = false, bool bodyAliasPart = false, bool twinPartUvOnly = false, bool bodyZTier = false,
         bool mateSharesBodyLod1 = false, bool sharedBodyOutfit = false, int[]? bodySubmeshes = null,
         int[]? bodyTierSubmeshes = null, bool bodyTierMaterialsReversed = false, bool bodyOtherOwnAlbedo = false,
-        bool bodyRepeatLastSubmesh = false, bool bodyTierMaterialsUnread = false, bool sharedBodyOwnAlbedo = false)
+        bool bodyRepeatLastSubmesh = false, bool bodyTierMaterialsUnread = false, bool sharedBodyOwnAlbedo = false,
+        uint[]? mateTabledOnly = null)
     {
         string b0 = Path.Combine(_root, "s0.bundle");
         string b1 = Path.Combine(_root, "s1.bundle");
@@ -1690,7 +1739,8 @@ public class ModBuilderTests : IDisposable
             // donor-ridden bones put it IN the pool; its own triangle list keeps its index buffer distinct
             // from the body's, so the two are separate captures. Its material wears the body's stock albedo.
             string bm = Path.Combine(_root, "sm.bundle");
-            SyntheticBundle.BuildOneSkinnedMesh(bm, "c_vesna01_mate_lod0", Cloud(20, 17), WrappedTris(20), MateBones);
+            SyntheticBundle.BuildOneSkinnedMesh(bm, "c_vesna01_mate_lod0", Cloud(20, 17), WrappedTris(20), MateBones,
+                tabledOnlyBones: mateTabledOnly);
             bytes["bundleM"] = File.ReadAllBytes(bm);
             var mateTiers = new List<RecipeTierSlot>();
             // the mate lists the body's own lod1 as a tier of its own: one mesh reached through two parts
@@ -1737,9 +1787,9 @@ public class ModBuilderTests : IDisposable
             // option is worn with a companion whose vertex count gives it an index buffer of its own.
             string bd1 = Path.Combine(_root, "sd1.bundle"), bd2 = Path.Combine(_root, "sd2.bundle");
             SyntheticBundle.BuildOneSkinnedMesh(bd1, "c_vesna01_dress1_lod0", Cloud(26, 5),
-                WrappedTris(26), DressBones);
+                WrappedTris(26), DressBones, tabledOnlyBones: w.DressTabledOnly);
             SyntheticBundle.BuildOneSkinnedMesh(bd2, "c_vesna01_dress2_lod0", Cloud(26, 21),
-                WrappedTris(26), DressBones);
+                WrappedTris(26), DressBones, tabledOnlyBones: w.DressTabledOnly);
             bytes["bundleD1"] = File.ReadAllBytes(bd1);
             bytes["bundleD2"] = File.ReadAllBytes(bd2);
             foreach (var (token, bundleId) in new[] { ("dress1", "bundleD1"), ("dress2", "bundleD2") })
@@ -1875,7 +1925,8 @@ public class ModBuilderTests : IDisposable
 
         // A SECOND outfit, the one a cross-outfit graft's geometry came from. Two parts, each with its own
         // base colour and its own toon ramp, so a build that carried one part's ramp onto the other would
-        // show. Its meshes are never read — only the material model is, which is all the ramp join needs.
+        // show. The ramp join reads only its material model; its meshes are read where a change repaints
+        // one of its textures, which checks its registers at that outfit's own draws.
         SubjectModel? donorModel = null;
         if (rampDonor)
         {
@@ -1892,6 +1943,14 @@ public class ModBuilderTests : IDisposable
                     SyntheticBundle.RgbaHalfPixels(ModBuilder.RampWidth, ModBuilder.RampHeight, seed: 10),
                     Format: SyntheticBundle.RgbaHalf));
             bytes["bundlePaloma"] = File.ReadAllBytes(bdonor);
+            string bdonorBody = Path.Combine(_root, "sdonor_body.bundle");
+            string bdonorArm = Path.Combine(_root, "sdonor_arm.bundle");
+            SyntheticBundle.BuildOneMesh(bdonorBody, "c_paloma01_body_lod0", Positions, Tris);
+            SyntheticBundle.BuildOneMesh(bdonorArm, "c_paloma01_arm_lod0", Positions, Tris.Take(3).ToArray());
+            bytes["bundlePalomaBody"] = File.ReadAllBytes(bdonorBody);
+            bytes["bundlePalomaArm"] = File.ReadAllBytes(bdonorArm);
+            addresses["addr_paloma_body"] = "bundlePalomaBody";
+            addresses["addr_paloma_arm"] = "bundlePalomaArm";
             var donorParts = new List<SubjectPart>
             {
                 new SubjectPart("body", "c_paloma01_body_lod0", "addr_paloma_body", new[]
@@ -1994,7 +2053,8 @@ public class ModBuilderTests : IDisposable
     /// two submeshes over one vertex pool. <paramref name="rotate"/> bakes a scene-rest rotation into
     /// the geometry — the shape a workspace glb has over a prefab body's uprighting.</summary>
     private void WriteDonorGlb(string file = "donor.glb", uint[]? bones = null,
-        System.Numerics.Matrix4x4? rotate = null, System.Numerics.Vector3? centre = null)
+        System.Numerics.Matrix4x4? rotate = null, System.Numerics.Vector3? centre = null,
+        List<int[]>? submeshes = null)
     {
         var boneSet = bones ?? BodyBones;
         const int verts = 6;
@@ -2017,7 +2077,7 @@ public class ModBuilderTests : IDisposable
                 ["Vertex"] = 3, ["Normal"] = 3, ["Tangent"] = 4, ["TexCoord0"] = 2,
                 ["BlendWeight"] = 4, ["BlendIndices"] = 4,
             },
-            Submeshes = new List<int[]> { new[] { 0, 1, 2 }, new[] { 3, 4, 5 } },
+            Submeshes = submeshes ?? new List<int[]> { new[] { 0, 1, 2 }, new[] { 3, 4, 5 } },
         };
         if (rotate is { } g) mesh = RestBake.Apply(mesh, g);
         if (centre is { } c) mesh = RestBake.Shift(mesh, c);
@@ -2040,6 +2100,70 @@ public class ModBuilderTests : IDisposable
         using var s = File.Create(Path.Combine(_proj, file));
         DdsWriter.Write(s, 10, width, height, new[] { level });
         return file;
+    }
+
+    /// <summary>A replacement whose middle material holds no faces, on a part with three materials: the
+    /// ranges on either side draw under their own materials, and the middle material's draw is left with
+    /// nothing in it. No piece, buffer, pass or section exists for the range with no triangles.</summary>
+    [Fact]
+    public void A_range_with_no_triangles_holds_its_material_position_and_draws_nothing()
+    {
+        var env = MakeSkinnedEnv(bodySharedMaterial: true, bodySubmeshes: new[] { 32, 32, 32 });
+        var p = NewProject("Gap");
+        WriteDonorGlb(submeshes: new List<int[]> { new[] { 0, 1, 2 }, Array.Empty<int>(), new[] { 3, 4, 5 } });
+        AddReplaceTarget(p);
+
+        var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
+
+        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        // the first material's draw runs range 0 and the third's runs range 2
+        Assert.Contains("match_first_index = 0\nmatch_index_count = 32\n"
+            + "run = CustomShaderPoseBlock_vesna_body_DrawS0_vesna_body\nrun = CommandListDrawS0_vesna_body\n",
+            ini.Replace("\r\n", "\n"));
+        Assert.Contains("match_first_index = 64\nmatch_index_count = 32\n"
+            + "run = CustomShaderPoseBlock_vesna_body_DrawS2_vesna_body\nrun = CommandListDrawS2_vesna_body\n",
+            ini.Replace("\r\n", "\n"));
+        // the second material's draw has no section, list or pose block of its own
+        Assert.DoesNotContain("_DrawS1", ini);
+        Assert.DoesNotContain("CommandListDrawS1_", ini);
+        Assert.DoesNotContain("match_first_index = 32\n", ini.Replace("\r\n", "\n"));
+        // two pieces, numbered without a gap, and no file of no bytes
+        Assert.Equal(new[] { "piece0_ib_vesna_body.buf", "piece1_ib_vesna_body.buf" },
+            Directory.GetFiles(r.OutDir, "piece*_ib_*.buf").Select(Path.GetFileName).Order().ToArray());
+        Assert.DoesNotContain(Directory.GetFiles(r.OutDir), file => new FileInfo(file).Length == 0);
+        Assert.DoesNotContain("drawindexed = 0,", ini);
+        Assert.DoesNotContain("array = 0\n", ini.Replace("\r\n", "\n"));
+    }
+
+    /// <summary>The same replacement where the game skins it: the ranges on either side draw at their own
+    /// materials' draws, and the middle material's draw has no section and no list.</summary>
+    [Fact]
+    public void A_range_with_no_triangles_draws_nothing_where_the_game_skins_the_replacement()
+    {
+        var env = MakeSkinnedEnv(bodySharedMaterial: true, bodySubmeshes: new[] { 32, 32, 32 });
+        var p = NewProject("Gap");
+        WriteDonorGlb(submeshes: new List<int[]> { new[] { 0, 1, 2 }, Array.Empty<int>(), new[] { 3, 4, 5 } });
+        AddReplaceTarget(p);
+
+        var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.GpuSkinning);
+
+        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini")).Replace("\r\n", "\n");
+        Assert.Contains("run = CommandListSkinS0_vesna_body\n", Section("[TextureOverride_Skin_vesna_body_DrawS0]"));
+        Assert.Contains("match_index_count = 32\n", Section("[TextureOverride_Skin_vesna_body_DrawS0]"));
+        Assert.Contains("run = CommandListSkinS2_vesna_body\n", Section("[TextureOverride_Skin_vesna_body_DrawS2]"));
+        Assert.Contains("match_first_index = 64\n", Section("[TextureOverride_Skin_vesna_body_DrawS2]"));
+        Assert.DoesNotContain("_DrawS1]", ini);
+
+        string Section(string header)
+        {
+            int start = ini.IndexOf(header, StringComparison.Ordinal);
+            Assert.True(start >= 0, $"section missing: {header}");
+            int end = ini.IndexOf("\n[", start + header.Length, StringComparison.Ordinal);
+            return end < 0 ? ini[start..] : ini[start..end];
+        }
+
+        Assert.DoesNotContain("CommandListSkinS1_", ini);
+        Assert.DoesNotContain("drawindexed = 0,", ini);
     }
 
     /// <summary>The ramp ships under the same rule the picture maps do: identity is the image's CONTENT, so
@@ -2533,10 +2657,11 @@ public class ModBuilderTests : IDisposable
     }
 
     [Fact]
-    public void A_replace_on_a_blendshaped_mesh_blocks_at_plan_altitude_and_names_the_mesh_reason()
+    public void A_replace_on_a_face_passes_the_plan_gate_and_warns_on_its_edit_that_it_loses_expressions()
     {
-        // The wiring under test is the App's: a MeshEditGate over the install judges the geometry slot,
-        // and the plan — not the emitter throw — is where the refusal reaches the ③ page, named per edit.
+        // The wiring under test is the App's: a MeshEditGate over the install judges the geometry slot
+        // and says whether its replacement loses the game's expressions, and the plan names the face's
+        // edit in a warning that does not block.
         var env = WithExactIdentities(MakeSkinnedEnv(facePart: true));
         var legacy = NewProject("FaceReplace");
         WriteDonorGlb();
@@ -2552,25 +2677,63 @@ public class ModBuilderTests : IDisposable
         var backend = new ProductionAuthoredBuildBackend(resolver.ResolvePart,
             meshReplaceBlock: slot => slot.Mesh is { } mesh
                 && gate.Blocked(mesh.LogicalBundle, mesh.Name ?? "", mesh.PathId) is { } why
-                    ? Remold.Core.Workbench.PartSkinGate.PlanRefusal(why) : null);
+                    ? Remold.Core.Workbench.PartSkinGate.PlanRefusal(why) : null,
+            meshLosesExpressions: slot => slot.Mesh is { } mesh
+                && gate.Modes(mesh.LogicalBundle, mesh.Name ?? "", mesh.PathId)?.LosesExpressions == true);
 
         var plan = AuthoredBuildPlanner.Plan(adaptation.Project, backend);
 
-        Assert.False(plan.CanBuild);
-        string faceEdit = adaptation.Project.EditDefinitions
-            .Single(edit => edit.Target.RendererSlot == "c_vesna01_face_lod0").Id;
-        var blocked = plan.Bindings.Where(binding => binding.Decision.BlocksBuild).ToList();
-        Assert.NotEmpty(blocked);
-        Assert.All(blocked, binding => Assert.Equal(faceEdit, binding.EditDefinitionId));
-        Assert.All(blocked, binding => Assert.Equal(BuildPlanVerdict.Unsupported,
-            binding.Decision.Verdict));
-        Assert.Contains(blocked, binding =>
-            binding.Decision.Reason.Contains("expressions", StringComparison.Ordinal));
-        // The healthy body Replace passes the same gate untouched.
-        string bodyEdit = adaptation.Project.EditDefinitions
-            .Single(edit => edit.Target.RendererSlot == "c_vesna01_body_lod0").Id;
-        Assert.DoesNotContain(plan.Bindings, binding =>
-            binding.EditDefinitionId == bodyEdit && binding.Decision.BlocksBuild);
+        Assert.True(plan.CanBuild, string.Join("; ", plan.Conflicts));
+        Assert.DoesNotContain(plan.Bindings, binding => binding.Decision.BlocksBuild);
+        var face = adaptation.Project.EditDefinitions
+            .Single(edit => edit.Target.RendererSlot == "c_vesna01_face_lod0");
+        string warning = CoreStrings.PlanReplaceLosesExpressions(AuthoredBuildPlanner.ShownPartName(face.Target));
+        // one warning, on the face's edit alone: the body keeps no expressions to lose
+        Assert.Single(plan.Warnings, line => CatalogShape.Of(CoreStrings.PlanReplaceLosesExpressions(CatalogShape.Any))
+            .IsMatch(line));
+        Assert.Contains(warning, plan.Warnings);
+        Assert.Equal(new[] { face.Id }, plan.IssueEditIds[warning]);
+    }
+
+    [Fact]
+    public void A_replace_weighted_outside_its_parts_own_bones_is_blocked_by_the_plan_on_its_edit()
+    {
+        // The wiring under test is the App's: the mesh gate gives the part's own bones, the weight gate
+        // reads the replacement file against them, and the plan blocks the edit before any build runs.
+        var env = WithExactIdentities(MakeSkinnedEnv());
+        var gate = new Remold.Core.Workbench.MeshEditGate(env.Deobfuscate);
+        var weights = new Remold.Core.Workbench.ReplacementWeightGate();
+        AuthoredBuildPlan Planned(string name, uint[] donorBones, out AuthoredProject project)
+        {
+            var legacy = NewProject(name);
+            WriteDonorGlb(bones: donorBones);
+            AddReplaceTarget(legacy);
+            var resolver = new LegacyProjectResolver(env);
+            var adaptation = LegacyProjectAdapter.Adapt(legacy, resolver.ResolvePart);
+            Assert.True(adaptation.Report.CanSave,
+                string.Join("; ", adaptation.Report.Items.Select(item => item.Detail)));
+            var adapted = project = adaptation.Project;
+            return AuthoredBuildPlanner.Plan(adapted, new ProductionAuthoredBuildBackend(resolver.ResolvePart,
+                replacementBlock: (slot, replacement) => slot.Mesh is { } mesh
+                    && gate.OwnBones(mesh.LogicalBundle, mesh.Name ?? "", mesh.PathId) is { } own
+                    && weights.OffTable(adapted.Resolve(replacement.File), own) is { Count: > 0 } off
+                        ? Remold.Core.Workbench.PartSkinGate.PlanOffTableRefusal(SkinnedCompile.OffTableList(off))
+                        : null));
+        }
+
+        var own = Planned("OwnBones", BodyBones, out _);
+        Assert.True(own.CanBuild, string.Join("; ", own.Conflicts));
+
+        var stray = Planned("StrayBones", BodyBones.Concat(MateBones).ToArray(), out var strayProject);
+        Assert.False(stray.CanBuild);
+        var blocked = Assert.Single(stray.Bindings, binding => binding.Decision.BlocksBuild);
+        Assert.Equal(TargetInputKind.Geometry, blocked.AuthoredSlot.Input);
+        Assert.Equal(strayProject.EditDefinitions.Single().Id, blocked.EditDefinitionId);
+        Assert.Matches(CatalogShape.Of(CoreStrings.PlanReasonOffTable(CatalogShape.Any)), blocked.Decision.Reason);
+        // the same bones, with the same counts, as the build's own refusal of this file
+        var payload = MeshGltf.ImportPayload(strayProject.Resolve("donor.glb"), lenient: true);
+        Assert.Equal(CoreStrings.PlanReasonOffTable(SkinnedCompile.OffTableList(SkinnedCompile.OffTable(payload,
+            BodyBones, SkinnedCompile.BoneNamer(payload, null)))), blocked.Decision.Reason);
     }
 
     [Fact]
@@ -2578,8 +2741,8 @@ public class ModBuilderTests : IDisposable
     {
         var env = WithExactIdentities(MakeSkinnedEnv(poolMate: true));
         var legacy = NewProject("Two material patches");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        WriteDonorGlb("donor-mate.glb", BodyBones.Concat(MateBones).ToArray());
+        WriteDonorGlb();
+        WriteDonorGlb("donor-mate.glb", MateBones);
         AddReplaceTarget(legacy);
         AddReplaceTarget(legacy, "c_vesna01_mate_lod0");
         legacy.Targets[^1].ReplaceFile = "donor-mate.glb";
@@ -2621,7 +2784,7 @@ public class ModBuilderTests : IDisposable
         AssertNoDuplicateSections(ini);
         foreach (string suffix in new[] { "vesna_body", "vesna_mate" })
         {
-            string draw = IniSection(ini, $"[CommandListDraw_{suffix}]");
+            string draw = IniSection(ini, $"[CommandListSkin_{suffix}]");
             Assert.Equal(1, CountOf(draw, $"local $zz_material_ps_{suffix}_s0 = ps"));
             Assert.Equal(2, CountOf(draw, $"$zz_material_ps_{suffix}_s0 = ps"));
             Assert.Contains($"Resource_MaterialSource_{suffix}_s0", ini);
@@ -2704,7 +2867,7 @@ public class ModBuilderTests : IDisposable
         Assert.Contains("hash = " + colorHash + "\nfilter_index = 4900001", ini);
         int outlineFilter = DerivedMaterialEvidence.FamilyFilterValue(new[] { outlineHash });
         Assert.Contains("hash = " + outlineHash + "\nfilter_index = " + outlineFilter, ini);
-        string draw = IniSection(ini, "[CommandListDraw_vesna_body]");
+        string draw = IniSection(ini, "[CommandListSkin_vesna_body]");
         string color = outlineFilter < 4_900_001 ? "vesna_body_s0_c1" : "vesna_body_s0_c0";
         string outline = outlineFilter < 4_900_001 ? "vesna_body_s0_c0" : "vesna_body_s0_c1";
         Assert.Contains($"if $zz_material_ps_{outline} != {outlineFilter}", draw);
@@ -2773,11 +2936,18 @@ public class ModBuilderTests : IDisposable
 
     /// <summary>A Replace whose shading value sits on a material no face of the replacement uses: the plan
     /// drops the value with a warning, and the built mod's record keeps the drop's reason.</summary>
-    internal (AuthoredBuildPlan Plan, string RepairJson, string EditLabel) BuildShadingValueNoFaceUses()
+    internal (AuthoredBuildPlan Plan, string RepairJson, string EditLabel) BuildShadingValueNoFaceUses() =>
+        BuildShadingValueOn(new[] { 96, 0 }, replacement: null, material: 1);
+
+    /// <summary>A Replace of a body whose materials draw <paramref name="bodySubmeshes"/> indices each, by
+    /// <paramref name="replacement"/> (the two-range donor when null), with one shading value set on
+    /// material <paramref name="material"/>.</summary>
+    private (AuthoredBuildPlan Plan, string RepairJson, string EditLabel) BuildShadingValueOn(
+        int[] bodySubmeshes, List<int[]>? replacement, int material)
     {
-        var env = WithExactIdentities(MakeSkinnedEnv(bodySharedMaterial: true, bodySubmeshes: new[] { 96, 0 }));
+        var env = WithExactIdentities(MakeSkinnedEnv(bodySharedMaterial: true, bodySubmeshes: bodySubmeshes));
         var legacy = NewProject("Shading value on no faces");
-        WriteDonorGlb();
+        WriteDonorGlb(submeshes: replacement);
         AddReplaceTarget(legacy);
         var resolver = new LegacyProjectResolver(env);
         var adaptation = LegacyProjectAdapter.Adapt(legacy, resolver.ResolvePart);
@@ -2787,7 +2957,7 @@ public class ModBuilderTests : IDisposable
         session.SetRootDir(_proj);
         var body = Slot("c_vesna01_body_lod0");
         var edit = session.Snapshot().EditDefinitions.Single(candidate => candidate.Target.SameAs(body));
-        string slot = session.EnsureMaterialValueSlot(body, 1, MaterialValueSemantics.UseGiFlatten,
+        string slot = session.EnsureMaterialValueSlot(body, material, MaterialValueSemantics.UseGiFlatten,
             resolver.ResolvePart);
         session.ChooseMaterialValue(edit.Id, slot, "0");
         var project = session.Snapshot();
@@ -2813,6 +2983,48 @@ public class ModBuilderTests : IDisposable
         // in English the reason the record keeps is the warning the page shows, word for word
         Assert.Equal(warning, dropped.Decision.Reason);
         Assert.Contains(System.Text.Json.JsonSerializer.Serialize(warning), repairJson);
+    }
+
+    /// <summary>A replacement holding its first material's position with a range of no triangles: a
+    /// shading value on that material has no face to reach and is dropped with the same warning, while
+    /// one on the second material, whose range does hold faces, is kept.</summary>
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public void A_shading_value_on_a_material_whose_range_holds_no_triangles_is_dropped(int material,
+        bool dropped)
+    {
+        var gap = new List<int[]> { Array.Empty<int>(), new[] { 0, 1, 2, 3, 4, 5 } };
+
+        var (plan, _, label) = BuildShadingValueOn(new[] { 48, 48 }, gap, material);
+
+        string warning = CoreStrings.PlanShadingValueNoFaces(label, material);
+        var value = Assert.Single(plan.Bindings,
+            binding => binding.AuthoredSlot.Input == TargetInputKind.MaterialValue);
+        if (dropped)
+        {
+            Assert.Contains(warning, plan.Warnings);
+            Assert.Equal(BuildPlanVerdict.InheritedAsRequested, value.Decision.Verdict);
+        }
+        else
+        {
+            Assert.DoesNotContain(warning, plan.Warnings);
+            Assert.Equal(BuildPlanVerdict.Resolved, value.Decision.Verdict);
+        }
+    }
+
+    /// <summary>The part's first material has no draw of its own, so a one-range replacement draws under
+    /// the second. A shading value on the second material reaches those faces and is kept.</summary>
+    [Fact]
+    public void A_shading_value_is_kept_where_the_replacements_range_draws_under_a_later_material()
+    {
+        var oneRange = new List<int[]> { new[] { 0, 1, 2, 3, 4, 5 } };
+
+        var (plan, _, label) = BuildShadingValueOn(new[] { 0, 96 }, oneRange, material: 1);
+
+        Assert.DoesNotContain(CoreStrings.PlanShadingValueNoFaces(label, 1), plan.Warnings);
+        Assert.Equal(BuildPlanVerdict.Resolved, Assert.Single(plan.Bindings,
+            binding => binding.AuthoredSlot.Input == TargetInputKind.MaterialValue).Decision.Verdict);
     }
 
     private static MaterialRenderEvidence ColorProgramEvidence() => new("proved-material-family",
@@ -2855,8 +3067,11 @@ public class ModBuilderTests : IDisposable
         Assert.Contains($"hash = {SkinnedIb("s0.bundle", "c_vesna01_body_lod0")}\n", lod0);
         Assert.Contains("if first_index == 0\nif index_count == 96\n", lod0);
         Assert.Contains("ps-cb2 = Resource_MaterialDraw_sd_vesna_body_lod0_m0_s0\n", lod0);
-        Assert.Contains("if $zz_bcb_sd_vesna_body_lod0_m0_s0 == 1\n"
-            + "post ps-cb2 = Resource_MaterialSource_sd_vesna_body_lod0_m0_s0\nendif\n", lod0);
+        Assert.Contains("if $zz_skip == 0 && ($zz_bcb_sd_vesna_body_lod0_m0_s0 == 1)\n"
+            + SharedNoPostTests.Redraw
+            + "if $zz_bcb_sd_vesna_body_lod0_m0_s0 == 1\n"
+            + "ps-cb2 = Resource_MaterialSource_sd_vesna_body_lod0_m0_s0\nendif\n", lod0);
+        Assert.DoesNotContain("post ", lod0);
         string lod1 = IniSection(ini, "[TextureOverride_RetexScope_sd_vesna_body_lod1_m0]");
         Assert.Contains($"hash = {SkinnedIb("s1.bundle", "c_vesna01_body_lod1")}\n", lod1);
         Assert.Contains("if first_index == 0\nif index_count == 72\n", lod1);
@@ -2955,7 +3170,9 @@ public class ModBuilderTests : IDisposable
         AssertNoDuplicateSections(ini);
         string lod0 = IniSection(ini, "[TextureOverride_RetexScope_sd_vesna_body_lod0_m0]");
         int outlineFilter = DerivedMaterialEvidence.FamilyFilterValue(new[] { outlineHash });
-        Assert.Contains($"== {outlineFilter}\nhandling = skip\nendif\n", lod0);
+        // the omitted draw says it is skipped, so the section's own draw of what it bound passes it by
+        Assert.Contains($"== {outlineFilter}\nhandling = skip\n$zz_skip = 1\nendif\n", lod0);
+        Assert.Contains("\nif $zz_skip == 0 && (", lod0);
         Assert.Contains("\nps-t4 = Resource_MaterialTexture_", lod0);
         Assert.Contains("\n$zz_bt4 = 1\n", lod0);
         Assert.Contains("\nps-cb2 = Resource_MaterialDraw_", lod0);
@@ -3069,6 +3286,67 @@ public class ModBuilderTests : IDisposable
         Assert.DoesNotContain("[TextureOverride_RetexScope_", ini);
         Assert.DoesNotContain("MaterialPatch", ini);
         Assert.Empty(Directory.GetFiles(r.OutDir, "material_pass_*.hlsl", SearchOption.AllDirectories));
+    }
+
+    /// <summary>A replacement on a part an always-on hide takes off screen never draws. The plan says so about
+    /// the replacement, and the mod builds with the hide alone: no donor payload ships.</summary>
+    [Fact]
+    public void A_replacement_a_hide_covers_everywhere_builds_the_hide_alone()
+    {
+        var env = WithExactIdentities(MakeSkinnedEnv());
+        var p = NewProject("HiddenReplace");
+        WriteDonorGlb();
+        AddReplaceTarget(p);
+
+        var execution = Authored(p, env, project =>
+        {
+            var body = Slot("c_vesna01_body_lod0");
+            Anchor(project, body);
+            project.Always.Add(project.Hide(body));
+        });
+        var r = ModBuilder.Build(execution, env, _out, zip: false);
+
+        AssertWarnedNeverAppears(execution);
+        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        Assert.Contains("handling = skip\n", ini);
+        Assert.DoesNotContain("[TextureOverride_Skin_", ini);
+        Assert.Empty(Directory.GetFiles(r.OutDir, "skin_ib_*.buf", SearchOption.AllDirectories));
+    }
+
+    /// <summary>A retexture of one part an always-on hide takes off screen never draws. The plan says so
+    /// about the retexture, and the mod builds with the hide alone: no picture ships.</summary>
+    [Fact]
+    public void A_retexture_a_hide_covers_everywhere_builds_the_hide_alone()
+    {
+        var env = WithExactIdentities(MakeSkinnedEnv());
+        var p = NewProject("HiddenRetex");
+        AddEditedTexture(p);
+
+        var execution = Authored(p, env, project =>
+        {
+            var body = Slot("c_vesna01_body_lod0");
+            Anchor(project, body);
+            project.Always.Add(project.Hide(body));
+        });
+        var r = ModBuilder.Build(execution, env, _out, zip: false);
+
+        AssertWarnedNeverAppears(execution);
+        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        Assert.Contains("handling = skip\n", ini);
+        Assert.DoesNotContain("[TextureOverride_Retex", ini);
+        Assert.DoesNotContain("Resource_Rtx", ini);
+        Assert.Empty(Directory.GetFiles(r.OutDir, "*.dds", SearchOption.AllDirectories));
+    }
+
+    /// <summary>The plan's dead-placement warning about the body's content edit, owned by that edit.</summary>
+    private static void AssertWarnedNeverAppears(AuthoredBuildExecution execution)
+    {
+        var content = Assert.Single(execution.Project.EditDefinitions, edit =>
+            edit.Kind == EditDefinitionKind.Content && edit.Target.SameAs(Slot("c_vesna01_body_lod0")));
+        string name = string.IsNullOrWhiteSpace(content.Label) ? CoreStrings.PlanEditUnnamed : content.Label.Trim();
+        string warning = CoreStrings.PlanNeverAppears(name, "body", PlacementNames.Always);
+        Assert.Contains(warning, execution.Plan.Warnings);
+        Assert.Contains(content.Id, execution.Plan.IssueEditIds[warning]);
     }
 
     /// <summary>The sharing index says another outfit wears the body, with the same material. Nothing at the
@@ -3262,7 +3540,12 @@ public class ModBuilderTests : IDisposable
 
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
         string hide = IniSection(ini, "[TextureOverride_Hide_0]");
-        Assert.Contains("if $zz_key_f7 == 1\nhandling = skip\nendif\n", hide);
+        // the skip says so, and the scoped bind's own draw of the game's draw waits on it: a hidden part
+        // stays hidden while the retexture is bound
+        int clear = hide.IndexOf("\n$zz_skip = 0\n", StringComparison.Ordinal);
+        int skip = hide.IndexOf("if $zz_key_f7 == 1\nhandling = skip\n$zz_skip = 1\nendif\n", StringComparison.Ordinal);
+        int redraw = hide.IndexOf("\nif $zz_skip == 0 && (", StringComparison.Ordinal);
+        Assert.True(clear >= 0 && skip > clear && redraw > skip, $"clear {clear}, skip {skip}, redraw {redraw}");
         // the scoped probe and bind fold into that same section rather than minting a second one
         Assert.Contains("= Resource_Rtx0", hide);
         // the cloth draws the same original map, so the edit reaches it too, in a section of its own
@@ -3296,39 +3579,6 @@ public class ModBuilderTests : IDisposable
         Assert.Contains("[TextureOverride_Retex_", ini);
     }
 
-    /// <summary>The same foreign hide over a retextured part the replacement also POOLS. Pooling holds
-    /// the part's vanilla draw running — the retexture repaints it, and the pipeline suppresses only what
-    /// it replaces — while the hide section loop leaves pooled slots to the capture sections. So the
-    /// hiding position has exactly one place to land: the capture section that draw already owns, beside
-    /// whatever the pipeline's own gate put there. Without it the authored hide does nothing at all, and
-    /// nothing says so.</summary>
-    [Fact]
-    public void A_hidden_retextured_part_the_replacement_pools_skips_in_its_capture_section()
-    {
-        var env = WithExactIdentities(MakeSkinnedEnv(poolMate: true));
-        var p = NewProject("HiddenPooledRetex");
-        // the donor rides BOTH parts' bones, so the mate's Replace pools the retextured body
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        AddReplaceTarget(p, "c_vesna01_mate_lod0");
-        AddEditedTexture(p);
-
-        var r = ModBuilder.Build(
-            Authored(p, env, HideTheBodyFrom("c_vesna01_mate_lod0")), env, _out, zip: false);
-
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        // pooled, so the body has no hide section of its own to carry the skip
-        Assert.DoesNotContain("[TextureOverride_Hide_", ini);
-        // and the hiding position skips it in the one section its draw does own
-        string cap = IniSection(ini, "[TextureOverride_Cap_vesna_body]");
-        Assert.Contains("if $zz_key_f7 == 1\nhandling = skip\nendif\n", cap);
-        // once: the pipeline's own gate suppresses what it REPLACES, and the body is not that
-        Assert.Single(Regex.Matches(cap, Regex.Escape("handling = skip")));
-        // the retexture ships exactly as it did — a rebind of the stock resource, under no gate
-        string retex = IniSection(ini, "[TextureOverride_Retex_");
-        Assert.Contains("this = Resource_Rtx0\n", retex);
-        Assert.DoesNotContain("if $zz_key", retex);
-    }
-
     /// <summary>THE acceptance specimen for a part answered three ways: its replacement at position 0, the
     /// game's own at position 1, nothing at position 2. Every suppression the part takes is gated on the
     /// position that asks for it — the replacement's own skip where the donor draws, the hide's skip where
@@ -3353,7 +3603,7 @@ public class ModBuilderTests : IDisposable
         Assert.Contains("if $zz_key_f7 == 3\n", ini);
         foreach (string section in new[]
                  {
-                     "[TextureOverride_Cap_vesna_body]", "[TextureOverride_Cap_vesna_body_lod1]",
+                     "[TextureOverride_Skin_vesna_body]", "[TextureOverride_Skin_vesna_body_1]",
                  })
         {
             var guards = SkipGuards(SectionBody(ini, section));
@@ -3365,38 +3615,6 @@ public class ModBuilderTests : IDisposable
             Assert.DoesNotContain(guards, g => g.Length == 0);
             Assert.DoesNotContain(guards, g => g.Contains("if $zz_key_f7 == 1"));
         }
-    }
-
-    /// <summary>The same account for a part with no content of its own that a replacement POOLS. The
-    /// pooling pipeline captures its draw for recovery, so the hide has one section to land in — and it
-    /// lands there as a guarded skip per hiding position, not as the pipeline's own suppression. The part
-    /// keeps drawing in every position nobody hid it in.</summary>
-    [Fact]
-    public void A_pooled_parts_hide_gated_to_one_position_skips_only_there()
-    {
-        var env = WithExactIdentities(MakeSkinnedEnv(poolMate: true));
-        var p = NewProject("PooledGatedHide");
-        // the donor rides BOTH parts' bones, so the mate's Replace pools the body
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        AddReplaceTarget(p, "c_vesna01_mate_lod0");
-        p.SetHidden("Vesna", "VesnaSSR01", "c_vesna01_body_lod0", hidden: true);
-
-        var r = ModBuilder.Build(Authored(p, env, project =>
-        {
-            var body = Slot("c_vesna01_body_lod0");
-            string hide = project.EditDefinitions.Single(edit =>
-                edit.Kind == EditDefinitionKind.Hide && edit.Target.SameAs(body)).Id;
-            project.Always.Remove(hide);
-            project.Keyed(Slot("c_vesna01_mate_lod0"), "F7").States[1].ActiveEditIds.Add(hide);
-        }), env, _out, zip: false);
-
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        // pooled, so the body has no hide section of its own to carry the skip
-        Assert.DoesNotContain("[TextureOverride_Hide_", ini);
-        var guards = SkipGuards(SectionBody(ini, "[TextureOverride_Cap_vesna_body]"));
-        // exactly one, on the position that hides it: the pipeline suppresses what it REPLACES, and the
-        // body is not that
-        Assert.Equal(new[] { "if $zz_key_f7 == 1" }, Assert.Single(guards));
     }
 
     /// <summary>A released project's starts-off key, adapted. The key launches where its group's first
@@ -3420,15 +3638,16 @@ public class ModBuilderTests : IDisposable
         // two positions, stepped and wrapped the one way every key is
         Assert.Contains("$zz_key_f7 = $zz_key_f7 + 1\nif $zz_key_f7 == 2\n$zz_key_f7 = 0\nendif\n", ini);
         // and the content answers the position the launch is NOT in
-        var guards = SkipGuards(SectionBody(ini, "[TextureOverride_Cap_vesna_body]"));
-        Assert.Equal(new[] { "if $zz_key_f7 == 1" }, Assert.Single(guards));
-        Assert.Contains("if $zz_key_f7 == 1\n", SectionBody(ini, "[TextureOverride_Cap_vesna_body]"));
+        var guards = SkipGuards(SectionBody(ini, "[TextureOverride_Skin_vesna_body]"));
+        Assert.Equal(new[] { "if $zz_key_f7 == 1", "if $PoolSkin_vesna_body[$zz_copy_vesna_body] == 1" },
+            Assert.Single(guards));
+        Assert.Contains("if $zz_key_f7 == 1\n", SectionBody(ini, "[TextureOverride_Skin_vesna_body]"));
     }
 
     // ---- the content flag, from the plan that mints it to the text that reads it -------------------
 
     /// <summary>One change answering TWO positions of a three-position group, with a geometry replacement
-    /// for content. The two positions are one work item — one pipeline, one payload, one draw chain — and
+    /// for content. The two positions are one work item — one replacement, one payload, one draw list — and
     /// what stands in for a position term in its gate is the content flag, raised in each of the two
     /// positions by the same recompute the hider flags use. The plan layer proves the flag is minted and
     /// the emitter proves it is rendered; this is the builder in between.</summary>
@@ -3452,20 +3671,17 @@ public class ModBuilderTests : IDisposable
         Assert.Contains($"{flag} = 0\nif $zz_key_f7 == 0\n{flag} = 1\nendif\n"
             + $"if $zz_key_f7 == 2\n{flag} = 1\nendif\n",
             IniSection(ini, "[CommandListRecomputeHidden]"));
-        // ONE pipeline for the two positions, not one per position
-        Assert.Single(Regex.Matches(ini, Regex.Escape("[TextureOverride_Cap_vesna_mate]")));
-        Assert.Single(Regex.Matches(ini, Regex.Escape("[CommandListDraw_vesna_mate]")));
-        Assert.Single(Regex.Matches(ini, Regex.Escape("[CustomShaderPosePalette_vesna_mate_vesna_mate]")));
+        // ONE replacement for the two positions, not one per position
+        Assert.Single(Regex.Matches(ini, Regex.Escape("[TextureOverride_Skin_vesna_mate]")));
+        Assert.Single(Regex.Matches(ini, Regex.Escape("[CommandListSkin_vesna_mate]")));
+        Assert.Single(Regex.Matches(ini, Regex.Escape("[TextureOverride_SkinPass_vesna_mate]")));
         // and one payload: the compiled streams ship under one name each
-        Assert.Single(Directory.GetFiles(r.OutDir, "combined_ib_*.buf"));
-        Assert.Single(Directory.GetFiles(r.OutDir, "combined_bind_*.buf"));
-        // the suppression and the draw chain beside it both read the flag
-        string cap = IniSection(ini, "[TextureOverride_Cap_vesna_mate]");
-        Assert.Contains($"if {flag} == 1\nhandling = skip\nendif\n", cap);
-        Assert.Contains($"if {flag} == 1\nrun = CustomShaderPoseBlock_vesna_mate_vesna_mate\n", cap);
-        Assert.StartsWith("run = CustomShaderGather_vesna_mate\nrun = CustomShaderPosePalette_vesna_mate_vesna_mate\nrun = CustomShaderPoseSkin_vesna_mate_p0\n",
-            PoseRouteEmissionTests.PoseBlock(ini, "vesna_mate_vesna_mate"));
-        Assert.Contains("run = CommandListDraw_vesna_mate\n", cap);
+        Assert.Single(Directory.GetFiles(r.OutDir, "skin_ib_*.buf"));
+        Assert.Single(Directory.GetFiles(r.OutDir, "skin_vb0_*.buf"));
+        // the suppression and the draw beside it both read the flag
+        string cap = IniSection(ini, "[TextureOverride_Skin_vesna_mate]");
+        Assert.Contains($"if {flag} == 1\nif $PoolSkin_vesna_mate[$zz_copy_vesna_mate] == 1\nhandling = skip\n"
+            + "run = CommandListSkin_vesna_mate\nendif\nendif\n", cap);
         // and neither names a position: the flag IS the or-of-positions, and one of them named beside
         // it would gate the draw down to that one
         Assert.Empty(GatesReadingBothAContentFlagAndAKey(ini));
@@ -3500,7 +3716,7 @@ public class ModBuilderTests : IDisposable
         // the OTHER part's change answers ONE position, so it keeps its own position term and mints no
         // flag: a flag stands in for an or-of-positions and for nothing else
         Assert.Single(Regex.Matches(ini, @"global \$zz_shw_"));
-        Assert.Contains("if $zz_key_f7 == 0\n", IniSection(ini, "[TextureOverride_Cap_vesna_mate]"));
+        Assert.Contains("if $zz_key_f7 == 0\n", IniSection(ini, "[TextureOverride_Skin_vesna_mate]"));
     }
 
     /// <summary>Every emitted gate standing on a content flag that names a key position as well. The two
@@ -3790,12 +4006,12 @@ public class ModBuilderTests : IDisposable
         AddEditedTexture(p, file: "skin_blue.dds", user: "c_vesna01_cloth_lod0",
             colour: (10, 10, 200, 255));
 
-        var ex = Assert.Throws<InvalidOperationException>(() => ModBuilder.Build(
+        var ex = Assert.Throws<AuthoredRefusalException>(() => ModBuilder.Build(
             Authored(p, env, project => SamePosition(project, Slot("c_vesna01_body_lod0"),
                 Slot("c_vesna01_cloth_lod0"), "F7")), env, _out, zip: false));
 
         Assert.Equal(ModBuilder.ImageCollision("tex_body_d",
-            "'c_vesna01_body_lod0' on VesnaSSR01", "'c_vesna01_cloth_lod0' on VesnaSSR01").Message,
+            ModBuilder.Claimant("body", "VesnaSSR01"), ModBuilder.Claimant("cloth", "VesnaSSR01")).Message,
             ex.Message);
     }
 
@@ -3813,12 +4029,12 @@ public class ModBuilderTests : IDisposable
 
         // only the BODY's change is seated in a group; the cloth's stays in the always-on list, and an
         // always-on change is what the plan reaches first
-        var ex = Assert.Throws<InvalidOperationException>(() => ModBuilder.Build(
+        var ex = Assert.Throws<AuthoredRefusalException>(() => ModBuilder.Build(
             Authored(p, env, project => project.Keyed(Slot("c_vesna01_body_lod0"), "F7")),
             env, _out, zip: false));
 
         Assert.Equal(ModBuilder.ImageCollision("tex_body_d",
-            "'c_vesna01_cloth_lod0' on VesnaSSR01", "'c_vesna01_body_lod0' on VesnaSSR01").Message,
+            ModBuilder.Claimant("cloth", "VesnaSSR01"), ModBuilder.Claimant("body", "VesnaSSR01")).Message,
             ex.Message);
     }
 
@@ -3866,12 +4082,12 @@ public class ModBuilderTests : IDisposable
         AddEditedTexture(p, file: "skin_blue.dds", user: "c_vesna01_cloth_lod0",
             colour: (10, 10, 200, 255));
 
-        var ex = Assert.Throws<InvalidOperationException>(() => ModBuilder.Build(
+        var ex = Assert.Throws<AuthoredRefusalException>(() => ModBuilder.Build(
             Authored(p, env, project => AlternatingParts(project, Slot("c_vesna01_body_lod0"),
                 Slot("c_vesna01_cloth_lod0"), "F7", overlapAt: 2)), env, _out, zip: false));
 
         Assert.Equal(ModBuilder.ImageCollision("tex_body_d",
-            "'c_vesna01_body_lod0' on VesnaSSR01", "'c_vesna01_cloth_lod0' on VesnaSSR01").Message,
+            ModBuilder.Claimant("body", "VesnaSSR01"), ModBuilder.Claimant("cloth", "VesnaSSR01")).Message,
             ex.Message);
     }
 
@@ -3891,12 +4107,12 @@ public class ModBuilderTests : IDisposable
             colour: (10, 10, 200, 255));
 
         // only the CLOTH's change is seated in a group; the body's stays in the always-on list
-        var ex = Assert.Throws<InvalidOperationException>(() => ModBuilder.Build(
+        var ex = Assert.Throws<AuthoredRefusalException>(() => ModBuilder.Build(
             Authored(p, env, project => project.Keyed(Slot("c_vesna01_cloth_lod0"), "F7")),
             env, _out, zip: false));
 
-        const string body = "'c_vesna01_body_lod0' on VesnaSSR01";
-        const string cloth = "'c_vesna01_cloth_lod0' on VesnaSSR01";
+        string body = ModBuilder.Claimant("body", "VesnaSSR01");
+        string cloth = ModBuilder.Claimant("cloth", "VesnaSSR01");
         Assert.Contains(ex.Message, new[]
         {
             ModBuilder.ImageCollision("tex_body_d", body, cloth).Message,
@@ -3944,38 +4160,11 @@ public class ModBuilderTests : IDisposable
     private static string ResourceFile(string ini, string resource) =>
         Regex.Match(ini, $@"\[{Regex.Escape(resource)}\]\nfilename = (\S+)\n").Groups[1].Value;
 
-    /// <summary>One part answered by two DIFFERENT edits at ALTERNATING positions of a four-state group:
-    /// the first at positions 0 and 2, the second at 1 and 3. Route: ModBuilder.Build over the authored
-    /// execution — the pass that names a part's pipelines, and the emitter's own uniqueness check on the
-    /// far side of it. Neither answer has a single position to be named after, so the positions it covers
-    /// name it; naming them after the content flag instead would put a per-build identity on shipped
-    /// files, and leaving them unnamed is the composition that used to fail the build.</summary>
+    /// <summary>The same skinned part answered by two different edits at one position each. Each answer is a
+    /// replacement of its own, named by its position, with its own pool skinned at the part's pass; the
+    /// part's one section per draw chooses between them by the key's position.</summary>
     [Fact]
-    public void Two_alternating_answers_of_one_part_are_named_by_the_positions_they_cover()
-    {
-        var env = MakeSkinnedEnv();
-        var p = NewProject("Alternating");
-        WriteDonorGlb();
-        AddReplaceTarget(p);
-
-        var r = ModBuilder.Build(Authored(p, env, project =>
-            AlternatingAnswers(project, Slot("c_vesna01_body_lod0"), "F7")), env, _out, zip: false);
-
-        var shipped = Directory.GetFiles(r.OutDir, "combined_ib_*.buf").Select(Path.GetFileName).ToList();
-        Assert.Equal(new[] { "combined_ib_vesna_body_s0_2.buf", "combined_ib_vesna_body_s1_3.buf" },
-            shipped.OrderBy(name => name, StringComparer.Ordinal));
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        // both answers really do stand on a content flag rather than a position term — the shape whose
-        // pipelines a name read off the position term alone cannot tell apart
-        Assert.Equal(2, Regex.Matches(ini, @"global \$zz_shw_").Count);
-        AssertNoDuplicateSections(ini);
-    }
-
-    /// <summary>The same part answered by two different edits at ONE position each. Route: the same. One
-    /// position names its answer on its own, which is what every emission that predates alternatives said
-    /// and what a rebuild of such a project has to keep saying.</summary>
-    [Fact]
-    public void Two_single_position_answers_of_one_part_are_named_by_their_own_position()
+    public void Two_answers_of_one_skinned_part_each_draw_in_their_own_position()
     {
         var env = MakeSkinnedEnv();
         var p = NewProject("OneEach");
@@ -3985,11 +4174,19 @@ public class ModBuilderTests : IDisposable
         var r = ModBuilder.Build(Authored(p, env, project =>
             OneAnswerEach(project, Slot("c_vesna01_body_lod0"), "F7")), env, _out, zip: false);
 
-        var shipped = Directory.GetFiles(r.OutDir, "combined_ib_*.buf").Select(Path.GetFileName).ToList();
-        Assert.Equal(new[] { "combined_ib_vesna_body_s0.buf", "combined_ib_vesna_body_s1.buf" },
-            shipped.OrderBy(name => name, StringComparer.Ordinal));
-        // one position each, so neither answer mints a content flag and the name is the position itself
-        Assert.DoesNotContain("$zz_shw_", File.ReadAllText(Path.Combine(r.OutDir, "mod.ini")));
+        Assert.Equal(new[] { "skin_ib_vesna_body_s0.buf", "skin_ib_vesna_body_s1.buf" },
+            Directory.GetFiles(r.OutDir, "skin_ib_*.buf").Select(Path.GetFileName)
+                .OrderBy(name => name, StringComparer.Ordinal));
+        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        AssertNoDuplicateSections(ini);
+        var guards = SkipGuards(SectionBody(ini, "[TextureOverride_Skin_vesna_body]"));
+        Assert.Equal(new[]
+        {
+            new[] { "if $zz_key_f7 == 0", "if $PoolSkin_vesna_body_s0[$zz_copy_vesna_body_s0] == 1" },
+            new[] { "if $zz_key_f7 == 1", "if $PoolSkin_vesna_body_s1[$zz_copy_vesna_body_s1] == 1" },
+        }, guards);
+        Assert.DoesNotContain("[TextureOverride_Skin_vesna_body_s0]", ini);
+        Assert.DoesNotContain("[TextureOverride_Skin_vesna_body_s1]", ini);
     }
 
     /// <summary>A part with ONE answer. Route: the same. Its shipped files carry no state in their names,
@@ -4005,8 +4202,8 @@ public class ModBuilderTests : IDisposable
         var r = ModBuilder.Build(Authored(p, env, project =>
             project.Keyed(Slot("c_vesna01_body_lod0"), "F7")), env, _out, zip: false);
 
-        Assert.Equal(new[] { "combined_ib_vesna_body.buf" },
-            Directory.GetFiles(r.OutDir, "combined_ib_*.buf").Select(Path.GetFileName));
+        Assert.Equal(new[] { "skin_ib_vesna_body.buf" },
+            Directory.GetFiles(r.OutDir, "skin_ib_*.buf").Select(Path.GetFileName));
     }
 
     /// <inheritdoc cref="Two_alternating_answers_of_one_part_are_named_by_the_positions_they_cover"/>
@@ -4124,11 +4321,11 @@ public class ModBuilderTests : IDisposable
         }
 
         // the cloth's change is the one seated at position 1 — the position where F7 has the mod off
-        var ex = Assert.Throws<InvalidOperationException>(() => ModBuilder.Build(
+        var ex = Assert.Throws<AuthoredRefusalException>(() => ModBuilder.Build(
             Authored(p, env, project => OppositePositions(project, Slot("c_vesna01_body_lod0"),
                 Slot("c_vesna01_cloth_lod0"), "F7")), env, _out, zip: false));
 
-        Assert.Equal(ModBuilder.ModKeyOffPosition("c_vesna01_cloth_lod0", "F7").Message, ex.Message);
+        Assert.Equal(ModBuilder.ModKeyOffPosition("cloth", "F7").Message, ex.Message);
     }
 
     /// <summary>One two-state group answering for both parts in opposite positions: <paramref name="first"/>
@@ -4258,8 +4455,9 @@ public class ModBuilderTests : IDisposable
             if (line.StartsWith('[')) { section = line; open.Clear(); continue; }
             if (line == "endif") { if (open.Count > 0) open.RemoveAt(open.Count - 1); continue; }
             if (line.StartsWith("if $", StringComparison.Ordinal)) { open.Add(line); continue; }
+            // a restore puts the save back wherever the section bound, whatever the key
             if (line.Contains("= Resource_Rtx", StringComparison.Ordinal)
-                && !line.StartsWith("post ", StringComparison.Ordinal)
+                && !line.Contains("= Resource_RtxSave", StringComparison.Ordinal)
                 && !open.Any(term => term.StartsWith("if $zz_key_", StringComparison.Ordinal)))
                 loose.Add($"{section}: {line}");
         }
@@ -4926,8 +5124,8 @@ public class ModBuilderTests : IDisposable
 
         using var sidecar = JsonDocument.Parse(File.ReadAllText(Path.Combine(built.OutDir, "gf2mod.json")));
         var slots = sidecar.RootElement.GetProperty("shader_slots");
-        Assert.Equal("charps-26932-r3", slots.GetProperty("catalog").GetString());
-        Assert.Equal("26932", slots.GetProperty("game_build").GetString());
+        Assert.Equal("charps-29764-r4", slots.GetProperty("catalog").GetString());
+        Assert.Equal("29764", slots.GetProperty("game_build").GetString());
         BuildWatermarkTests.AssertStamped(built);
     }
 
@@ -4996,7 +5194,7 @@ public class ModBuilderTests : IDisposable
         Assert.Equal(1, CountOf(ini, "[Resource_Tex0]"));
         Assert.DoesNotContain("Resource_Tex1", ini);
         // the first submesh binds that one resource and the second, wanting the same, rebinds nothing
-        string list = ini[ini.IndexOf("[CommandListDraw_", StringComparison.Ordinal)..];
+        string list = ini[ini.IndexOf("[CommandListSkin_", StringComparison.Ordinal)..];
         Assert.Equal(1, CountOf(list, "if $zz_slot_a == 0\nps-t0 = Resource_Tex0\nendif\n"));
         Assert.Equal(2, CountOf(list, "drawindexed"));
     }
@@ -5033,7 +5231,7 @@ public class ModBuilderTests : IDisposable
         Assert.Contains($"filter_index = {MigotoEmitter.FilterNormal}", ini);
         Assert.DoesNotContain(r.Warnings, w => w.Contains("No original normal on ") && w.Contains("could be matched to a texture slot"));
 
-        string list = ini[ini.IndexOf("[CommandListDraw_", StringComparison.Ordinal)..];
+        string list = ini[ini.IndexOf("[CommandListSkin_", StringComparison.Ordinal)..];
         var chunks = list.Split("drawindexed");
         string second = chunks[1][(chunks[1].IndexOf('\n') + 1)..];
         // submesh 0 binds both authored maps and the neutral its unauthored RMO defaults to; submesh 1
@@ -5078,7 +5276,7 @@ public class ModBuilderTests : IDisposable
         Assert.True(File.Exists(Path.Combine(r.OutDir, "neutral_rmo.dds")));
 
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        string list = ini[ini.IndexOf("[CommandListDraw_", StringComparison.Ordinal)..];
+        string list = ini[ini.IndexOf("[CommandListSkin_", StringComparison.Ordinal)..];
         var chunks = list.Split("drawindexed");
         string second = chunks[1][(chunks[1].IndexOf('\n') + 1)..];
         Assert.Contains("if $zz_slot_a == 0\nps-t0 = Resource_Tex0\nendif\n", chunks[0]);
@@ -5164,7 +5362,7 @@ public class ModBuilderTests : IDisposable
         Assert.Contains($"filter_index = {MigotoEmitter.FilterRmo}", ini);
         Assert.DoesNotContain(r.Warnings, w => w.Contains("No original RMO on ") && w.Contains("could be matched to a texture slot"));
 
-        string list = ini[ini.IndexOf("[CommandListDraw_", StringComparison.Ordinal)..];
+        string list = ini[ini.IndexOf("[CommandListSkin_", StringComparison.Ordinal)..];
         var chunks = list.Split("drawindexed");
         string second = chunks[1][(chunks[1].IndexOf('\n') + 1)..];
         Assert.Contains("if $zz_slot_r == 0\nps-t0 = Resource_Tex0\nendif\n", chunks[0]);
@@ -5199,7 +5397,7 @@ public class ModBuilderTests : IDisposable
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        string list = ini[ini.IndexOf("[CommandListDraw_", StringComparison.Ordinal)..];
+        string list = ini[ini.IndexOf("[CommandListSkin_", StringComparison.Ordinal)..];
         var chunks = list.Split("drawindexed");
         Assert.Contains("if $zz_slot_a == 0\nps-t0 = Resource_Tex0\nendif\n", chunks[0]);
         // no flat map is asked for, declared or shipped: the anchor's own normal and RMO keep drawing
@@ -5245,7 +5443,7 @@ public class ModBuilderTests : IDisposable
         Assert.False(File.Exists(Path.Combine(r.OutDir, "neutral_rmo.dds")));
 
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        string list = ini[ini.IndexOf("[CommandListDraw_", StringComparison.Ordinal)..];
+        string list = ini[ini.IndexOf("[CommandListSkin_", StringComparison.Ordinal)..];
         var chunks = list.Split("drawindexed");
         Assert.Contains("if $zz_slot_n == 0\nps-t0 = Resource_NeutralN\nendif\n", chunks[0]);
         Assert.DoesNotContain("Resource_NeutralRMO", ini);
@@ -5384,8 +5582,8 @@ public class ModBuilderTests : IDisposable
 
     /// <summary>Two outfits of one character can carry the same part token over DIFFERENT meshes: a roster
     /// can reuse another outfit's slot name without reusing its mesh. Both edits ship in one mod: the
-    /// emitted name follows the mesh, so each Replace gets its own dump, its own capture section and its own
-    /// pipeline instead of the second one colliding with the first on a shared name.</summary>
+    /// emitted name follows the mesh, so each Replace gets its own sections, its own draw lists and its own
+    /// passes instead of the second one colliding with the first on a shared name.</summary>
     [Fact]
     public void Two_outfits_of_one_character_replace_a_same_named_part_over_different_meshes()
     {
@@ -5407,20 +5605,20 @@ public class ModBuilderTests : IDisposable
         string ssr01 = SkinnedKey("s0.bundle", "c_vesna01_body_lod0");
         string alt = SkinnedKey("ssametoken.bundle", "c_vesna01_body_lod0");
         Assert.NotEqual(ssr01, alt);
-        // one capture section per mesh, each named after the mesh it captures rather than the shared token —
+        // one draw section per mesh, each named after the mesh it draws at rather than the shared token —
         // and by its bare ib, since the two meshes share no index buffer and need no slot predicate
         var caps = System.Text.RegularExpressions.Regex
-            .Matches(ini, @"\[TextureOverride_Cap_(vesna_body[a-z0-9_]*)\]")
+            .Matches(ini, @"\[TextureOverride_Skin_(vesna_body[a-z0-9_]*)\]")
             .Select(m => m.Groups[1].Value).ToList();
         string ssr01Ib = DrawSelector.Parse(ssr01).Hash, altIb = DrawSelector.Parse(alt).Hash;
         Assert.NotEqual(ssr01Ib, altIb);
-        Assert.Equal(new[] { $"vesna_body_{ssr01Ib}", $"vesna_body_{ssr01Ib}_lod1", $"vesna_body_{altIb}" }
+        Assert.Equal(new[] { $"vesna_body_{ssr01Ib}", $"vesna_body_{ssr01Ib}_1", $"vesna_body_{altIb}" }
             .OrderBy(n => n, StringComparer.Ordinal), caps.OrderBy(n => n, StringComparer.Ordinal));
-        // and one pipeline each, so neither subject's replacement is dropped
+        // and one replacement each, so neither subject's replacement is dropped
         Assert.Equal(2, System.Text.RegularExpressions.Regex
-            .Matches(ini, @"\[CommandListDraw_vesna_body[a-z0-9_]*\]").Count);
-        Assert.Contains($"[CommandListDraw_vesna_body_{ssr01Ib}]", ini);
-        Assert.Contains($"[CommandListDraw_vesna_body_{altIb}]", ini);
+            .Matches(ini, @"\[CommandListSkin_vesna_body[a-z0-9_]*\]").Count);
+        Assert.Contains($"[CommandListSkin_vesna_body_{ssr01Ib}]", ini);
+        Assert.Contains($"[CommandListSkin_vesna_body_{altIb}]", ini);
     }
 
     [Fact]
@@ -5446,13 +5644,11 @@ public class ModBuilderTests : IDisposable
             },
         });
 
-        var exception = Assert.Throws<InvalidOperationException>(() =>
+        var exception = Assert.Throws<AuthoredRefusalException>(() =>
             ReleasedBuild.Build(project, env, _out, zip: false));
 
-        Assert.Equal("The original texture 'tex_body_d' is used by Detail color and Detail mask on "
-            + "'c_vesna01_body_lod0', so this edit cannot reach Detail color alone at this draw. "
-            + "Leave this picture out, or change the texture for every slot that draws it with a game-wide edit.",
-            exception.Message);
+        Assert.Equal(CoreStrings.BuildMapSharesTexture(CoreStrings.MapDetailColor, "body",
+            CoreStrings.MapDetailMask, "tex_body_d"), exception.Message);
     }
 
     // ---- tier suffix, pool identity, tag coexistence, and the un-bake ------------------------------
@@ -5572,96 +5768,13 @@ public class ModBuilderTests : IDisposable
     }
 
     [Fact]
-    public void A_variant_tier_keys_its_chain_by_lod_label_not_trailing_token()
-    {
-        // …_lod1_Fight is the lod1 link of its part's tier chain: the suffix keys the emitter's
-        // cross-part tier pairing and the per-frame flag, so the trailing token must not stand in.
-        var env = MakeSkinnedEnv(meshTail: "_Fight");
-        var p = NewProject("SwapVariant");
-        WriteDonorGlb();
-        AddReplaceTarget(p, "c_vesna01_body_lod0_Fight");
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        Assert.Contains("vesna_body_lod1", ini);
-        Assert.DoesNotContain("vesna_body_Fight", ini);
-    }
-
-    [Fact]
-    public void Two_pool_parts_sharing_one_index_buffer_refuse()
-    {
-        // One capture section serves one hash: two pool parts on the same ib would alias each
-        // other's posed captures, so the build refuses rather than ship wrong geometry.
-        var env = MakeSkinnedEnv(twinPart: true);
-        var p = NewProject("SwapTwin");
-        WriteDonorGlb(bones: BodyBones.Concat(TwinBones).ToArray());
-        AddReplaceTarget(p);
-
-        var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-        Assert.Matches(CatalogShape.Of(CoreStrings.BuildClaimantsNotTellableApart(CatalogShape.Any, CatalogShape.Any)),
-            ex.Message);
-    }
-
-    [Fact]
-    public void A_wardrobe_sibling_is_excluded_from_the_pool_and_named_in_the_refusal()
-    {
-        // End to end through BuildEnv.PartSchemeFor: the scheme marks body2 a wardrobe option, the
-        // presence filter keeps it out of the body's pool, and a donor riding its bones is told so.
-        // The uvSeed keeps the two signature-separable, so no twin refusal fires ahead of this one.
-        var env = MakeSkinnedEnv(twinPart: true, twinPartUvSeed: 7);
-        env = env with
-        {
-            PartSchemeFor = stem => stem == "VesnaSSR01"
-                ? new[]
-                {
-                    new Remold.Core.Tables.PartScheme.Slot(1, new[]
-                    {
-                        new Remold.Core.Tables.PartScheme.Variant(11, true, new[] { "body2" }),
-                        new Remold.Core.Tables.PartScheme.Variant(12, false, new[] { "body9" }),
-                    }),
-                }
-                : null,
-        };
-        var p = NewProject("WardrobePool");
-        WriteDonorGlb(bones: BodyBones.Concat(TwinBones).ToArray());
-        AddReplaceTarget(p);
-
-        var ex = Assert.ThrowsAny<Exception>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-        Assert.Contains("'c_vesna01_body2_lod0' · it is a wardrobe option", ex.Message);
-    }
-
-    [Fact]
-    public void A_shadow_off_sibling_is_excluded_from_the_pool_and_named_in_the_refusal()
-    {
-        // End to end through the roster probe: body2's renderer is outside the shadow pass, so the probe
-        // must carry that flag onto PoolDerive.PartBones for the third exclusion to fire, and the donor
-        // riding its bones is told which part it landed on. Pins ModBuilder's `CastsShadows: p.CastsShadows`
-        // pass-through — without it every part reads as casting and body2 pools as normal.
-        //
-        // The control is Twins_whose_vb1_differs_build_with_ib_and_bound_vb1_predicates: the SAME fixture with the
-        // flag left alone builds clean, so the flag alone decided this refusal. The uvSeed keeps the two
-        // signature-separable, so no twin refusal fires ahead of it, and no scheme is wired, so the
-        // presence rule that precedes this one admits body2.
-        var env = MakeSkinnedEnv(twinPart: true, twinPartUvSeed: 7, twinPartShadowOff: true);
-        var p = NewProject("ShadowOffPool");
-        WriteDonorGlb(bones: BodyBones.Concat(TwinBones).ToArray());
-        AddReplaceTarget(p);
-
-        var ex = Assert.ThrowsAny<Exception>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-
-        Assert.Contains("'c_vesna01_body2_lod0' · it casts no shadow, so the game stops drawing it the "
-            + "moment it leaves the camera, and only a mesh edit on that part itself can use it", ex.Message);
-    }
-
-    [Fact]
     public void Twins_whose_vb1_differs_build_with_ib_and_bound_vb1_predicates()
     {
         // Same triangle list, different geometry AND different stream-1 bytes: each mesh's sections keep the
         // shared ib as their match and test the one slot that tells the two apart — vb1 — and nothing more.
         var env = MakeSkinnedEnv(twinPart: true, twinPartUvSeed: 7);
         var p = NewProject("SwapTwinVb1");
-        WriteDonorGlb(bones: BodyBones.Concat(TwinBones).ToArray());
+        WriteDonorGlb();
         AddReplaceTarget(p);
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
@@ -5670,16 +5783,11 @@ public class ModBuilderTests : IDisposable
         string sharedIb = SkinnedIb("s0.bundle", "c_vesna01_body_lod0");
         string bodyVb1 = SkinnedVb1("s0.bundle", "c_vesna01_body_lod0");
         Assert.Equal(SkinnedIb("s2.bundle", "c_vesna01_body2_lod0"), sharedIb);
-        Assert.Contains($"[TextureOverride_Cap_vesna_body]\nhash = {sharedIb}\nmatch_priority = 0\n", ini);
-        Assert.Contains($"[TextureOverride_Cap_vesna_body2]\nhash = {sharedIb}\nmatch_priority = 0\n", ini);
-        foreach (var (section, bundle) in new[] { ("[TextureOverride_Cap_vesna_body]", "s0.bundle"),
-                     ("[TextureOverride_Cap_vesna_body2]", "s2.bundle") })
-        {
-            string body = SectionBody(ini, section);
-            string guard = Regex.Match(body, @"(?m)^if .*$").Value;
-            Assert.Equal($"if vb1 == {MigotoEmitter.RetexTag(SkinnedVb1(bundle, section.Contains("body2") ? "c_vesna01_body2_lod0" : "c_vesna01_body_lod0"))}",
-                guard.TrimEnd('\r'));
-        }
+        Assert.Contains($"[TextureOverride_Skin_vesna_body]\nhash = {sharedIb}\nmatch_priority = 0\n", ini);
+        // the twin is not replaced, so it has no section of its own
+        Assert.DoesNotContain("vesna_body2", ini);
+        string guard = Regex.Match(SectionBody(ini, "[TextureOverride_Skin_vesna_body]"), @"(?m)^if .*$").Value;
+        Assert.Equal($"if vb1 == {MigotoEmitter.RetexTag(bodyVb1)}", guard.TrimEnd('\r'));
         // the ib is the section's own match, never a predicate term, so no tag section is minted for it
         Assert.DoesNotContain("ib ==", ini);
         Assert.DoesNotContain($"[TextureOverride_DrawTag_{sharedIb}]", ini);
@@ -5713,7 +5821,7 @@ public class ModBuilderTests : IDisposable
         var p = NewProject("SkinOwners");
         if (edit == "replace")
         {
-            WriteDonorGlb(bones: BodyBones.Concat(twinBones).ToArray());
+            WriteDonorGlb();
             AddReplaceTarget(p);
         }
         else if (edit == "hide")
@@ -5733,12 +5841,17 @@ public class ModBuilderTests : IDisposable
         Assert.DoesNotContain("global $zz_tw_", ini);
         Assert.DoesNotContain(result.Warnings,
             CatalogShape.Of(CoreStrings.BuildHideAlsoHides(CatalogShape.Any, CatalogShape.Any)).IsMatch);
-        foreach (string key in new[] { a, b })
+        // a replaced body is the only owner there, and its predicate is what keeps the twin out
+        foreach (string key in edit == "replace" ? new[] { a } : new[] { a, b })
             Assert.Contains($"vb2 == {MigotoEmitter.RetexTag(DrawSelector.Parse(key).Vb2!)}", ini);
         if (edit == "replace")
         {
-            Assert.Contains("Resource_vesna_body_Posed = ref vb0", ini);
-            Assert.Contains("Resource_vesna_body2_Posed = ref vb0", ini);
+            Assert.Contains("[TextureOverride_SkinPass_vesna_body]", ini);
+            Assert.DoesNotContain("vesna_body2", ini);
+            // the skinning pass reads the same stream 2, by the one tag the predicate tests
+            string vb2 = DrawSelector.Parse(a).Vb2!;
+            Assert.Single(Regex.Matches(ini, $"\nhash = {vb2}\nfilter_index = {MigotoEmitter.RetexTag(vb2)}\n"));
+            Assert.Contains($"\nif vb2 == {MigotoEmitter.RetexTag(vb2)} && @so0 != 0\n", ini);
         }
         if (edit == "maps") Assert.Contains("Resource_Rtx", ini);
     }
@@ -5758,9 +5871,9 @@ public class ModBuilderTests : IDisposable
 
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
         string ib = SkinnedIb("s0.bundle", "c_vesna01_body_lod0");
-        Assert.Contains($"[TextureOverride_Cap_vesna_body]\nhash = {ib}\nmatch_priority = 0\n", ini);
+        Assert.Contains($"[TextureOverride_Skin_vesna_body]\nhash = {ib}\nmatch_priority = 0\n", ini);
         Assert.Equal("", DrawGuard(ini, ib));
-        Assert.DoesNotContain("\nif vb", ini);
+        Assert.DoesNotContain("\nif vb", WithoutSkinPasses(ini));
         Assert.DoesNotContain("[TextureOverride_DrawTag_", ini);
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(r.OutDir, "gf2mod.json")));
         var published = doc.RootElement.GetProperty("override_hashes").EnumerateArray()
@@ -5795,8 +5908,8 @@ public class ModBuilderTests : IDisposable
         Assert.DoesNotContain("vb2 ==", ini);
         // the bare mesh's own section is bare, and its hide says what else that section reaches
         Assert.Equal(2, Regex.Matches(ini, $"\nhash = {ib}\n").Count);
-        Assert.Contains(result.Warnings, w => w.Contains("Hiding 'c_vesna01_body2_lod0' also hides 'c_vesna01_body_lod0'"));
-        Assert.DoesNotContain(result.Warnings, w => w.Contains("Hiding 'c_vesna01_body_lod0' also hides"));
+        Assert.Contains(result.Warnings, w => w.Contains("Hiding 'body2' also hides 'body'"));
+        Assert.DoesNotContain(result.Warnings, w => w.Contains("Hiding 'body' also hides"));
     }
 
     /// <summary>The roster shapes the predicate too: another outfit's mesh on the same ib is excluded by the
@@ -5829,7 +5942,7 @@ public class ModBuilderTests : IDisposable
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
         string expected = slot == "vb1" ? body.Vb1! : body.Vb2!;
         Assert.Equal($"if {slot} == {MigotoEmitter.RetexTag(expected)}\n", DrawGuard(ini, ib));
-        Assert.DoesNotContain(slot == "vb1" ? "vb2 ==" : "vb1 ==", ini);
+        Assert.DoesNotContain(slot == "vb1" ? "vb2 ==" : "vb1 ==", WithoutSkinPasses(ini));
         Assert.DoesNotContain("zz_seen", ini);
     }
 
@@ -5944,8 +6057,8 @@ public class ModBuilderTests : IDisposable
 
         var result = ReleasedBuild.Build(p, env, _out, zip: false);
 
-        string warning = CoreStrings.BuildHideOnSiblings("c_vesna01_body_lod0", "Member B", "Member A");
-        string info = CoreStrings.BuildHideSharedDrawn("c_vesna01_body_lod0", "Member B", "VesnaSSR01");
+        string warning = CoreStrings.BuildHideOnSiblings("body", "Member B", "Member A");
+        string info = CoreStrings.BuildHideSharedDrawn("body", "Member B", "VesnaSSR01");
         Assert.Equal(disclosure == "warning", result.Warnings.Contains(warning));
         Assert.Equal(disclosure == "info", result.Infos.Contains(info));
         Assert.DoesNotContain(result.Infos, i => i.Contains("also drawn by Vesna."));
@@ -6030,10 +6143,10 @@ public class ModBuilderTests : IDisposable
         // the probe answers for BOTH siblings, which is what corrects the verdict after a wardrobe change
         Assert.Contains($"$zz_t = ps-t0\nif $zz_t == {own}\n${v} = 1\nendif\n"
             + $"if $zz_t == {mate}\n${v} = 2\nendif\n", cap);
-        // the capture AND the suppression sit inside the guard, and nothing else skips on this hash
-        Assert.Contains($"if ${v} == 1\nResource_vesna_body_Posed = ref vb0\nhandling = skip\n", cap);
+        // the suppression and the draw sit inside the guard, and nothing else skips on this hash
+        Assert.Contains($"if ${v} == 1\nif $PoolSkin_vesna_body[$zz_copy_vesna_body] == 1\nhandling = skip\n", cap);
         Assert.Equal(1, CountOf(cap, "handling = skip"));
-        Assert.EndsWith("run = CommandListDraw_vesna_body\nendif" + GuardClose(ini, shared), cap);
+        Assert.EndsWith("run = CommandListSkin_vesna_body\nendif\nendif" + GuardClose(ini, shared), cap);
         Assert.Contains(r.Diagnostics, d => d.Contains("'body' shares a draw signature with 'body2'")
             && d.Contains("act while its own textures answer for it"));
         AssertTwinVerdictIsProbedWhereItIsTested(ini);
@@ -6071,7 +6184,7 @@ public class ModBuilderTests : IDisposable
             + $"filter_index = {MigotoEmitter.RetexTag(_altTexHash)}\nmatch_priority = 100\n", ini);
         string cap = SectionOn(ini, shared);
         Assert.Contains($"$zz_t = ps-t0\nif $zz_t == 3301\n${v} = 1\nendif\n", cap);
-        Assert.Contains($"if ${v} == 1\nResource_vesna_body_Posed = ref vb0\n", cap);
+        Assert.Contains($"if ${v} == 1\nif $PoolSkin_vesna_body[$zz_copy_vesna_body] == 1\nhandling = skip\n", cap);
         AssertTwinVerdictIsProbedWhereItIsTested(ini);
         AssertStickyVerdictsSurviveTheFrame(ini);
     }
@@ -6087,102 +6200,7 @@ public class ModBuilderTests : IDisposable
         AddReplaceTarget(p);
 
         var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-        Assert.Equal(CoreStrings.BuildEditTwinOfMesh("c_vesna01_body_lod0", "body2"), ex.Message);
-    }
-
-    [Fact]
-    public void An_ambiguous_pool_part_whose_base_color_separates_it_captures_behind_a_guard()
-    {
-        // The ambiguous mesh is a Leave the Replace leans on for recovery, not the target. Its capture
-        // would otherwise hold whichever of the two drew last; the guard keeps it to its own draws.
-        var env = MakeSkinnedEnv(poolMate: true, clothWearer: true, clothTwinsMate: true, clothOwnAlbedo: true);
-        var p = NewProject("SwapPoolGuard");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        AddReplaceTarget(p);
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        AssertNoDuplicateSections(ini);
-        string shared = SkinnedIb("sm.bundle", "c_vesna01_mate_lod0");
-        Assert.Equal(SkinnedIb("sc.bundle", "c_vesna01_cloth_lod0"), shared);
-        string v = $"zz_tw_{SelectorKey(ini, shared)}";
-        // roster order numbers the siblings, so the cloth answers 1 and the pooled mate 2
-        int cloth = MigotoEmitter.RetexTag(_altTexHash), mate = MigotoEmitter.RetexTag(_stockTexHash);
-        string cap = SectionOn(ini, shared);
-        Assert.Contains($"$zz_t = ps-t0\nif $zz_t == {cloth}\n${v} = 1\nendif\n"
-            + $"if $zz_t == {mate}\n${v} = 2\nendif\n", cap);
-        Assert.Contains($"if ${v} == 2\nResource_vesna_mate_Posed = ref vb0\n", cap);
-        Assert.Contains(r.Diagnostics, d => d.Contains("'mate' shares a draw signature with 'cloth'"));
-        AssertTwinVerdictIsProbedWhereItIsTested(ini);
-        AssertStickyVerdictsSurviveTheFrame(ini);
-    }
-
-    [Fact]
-    public void An_ambiguous_pool_tier_whose_base_color_separates_it_is_guarded_rather_than_left_vanilla()
-    {
-        // The mate's lod1 draws on the body lod1's index buffer, so a capture on that hash would hold
-        // whichever of the two drew last. The two parts bind different base colors, so the tier keeps
-        // its section behind a guard instead of standing down to a vanilla draw.
-        var env = MakeSkinnedEnv(poolMate: true, mateTierTwin: true, mateOwnAlbedo: true);
-        var p = NewProject("TierTwinGuard");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        AddReplaceTarget(p);
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        AssertNoDuplicateSections(ini);
-        string tierIb = SkinnedIb("s1.bundle", "c_vesna01_body_lod1");
-        Assert.Equal(SkinnedIb("smt.bundle", "c_vesna01_mate_lod1"), tierIb);
-        string v = $"zz_tw_{SelectorKey(ini, tierIb)}";
-        Assert.DoesNotContain(r.Warnings,
-            CatalogShape.Of(CoreStrings.BuildTierKeepsOriginal(CatalogShape.Any, CatalogShape.Any)).IsMatch);
-        Assert.DoesNotContain(r.Warnings,
-            CatalogShape.Of(CoreStrings.BuildTierUnprepared(CatalogShape.Any, CatalogShape.Any)).IsMatch);
-        Assert.Contains("[TextureOverride_Cap_vesna_body_lod1]", ini);
-        Assert.Contains($"global ${v} = 0\n", ini);
-        string tier = SectionOn(ini, tierIb);
-        Assert.Contains($"$zz_t = ps-t0\nif $zz_t == {MigotoEmitter.RetexTag(_stockTexHash)}\n${v} = 1\nendif\n"
-            + $"if $zz_t == {MigotoEmitter.RetexTag(_altTexHash)}\n${v} = 2\nendif\n", tier);
-        Assert.Contains($"if ${v} == 1\nResource_vesna_body_lod1_Posed = ref vb0\n", tier);
-        AssertTwinVerdictIsProbedWhereItIsTested(ini);
-        AssertStickyVerdictsSurviveTheFrame(ini);
-    }
-
-    [Fact]
-    public void A_sighting_on_a_guarded_capture_section_records_ahead_of_the_guard()
-    {
-        // Presence is what the sighting records, and EITHER sibling's draw proves the outfit is on
-        // screen. Inside the guard it would miss every frame the other sibling drew, and the latch would
-        // read the outfit as absent.
-        var env = MakeSkinnedEnv(poolMate: true, clothWearer: true, clothTwinsMate: true, clothOwnAlbedo: true);
-        string body = SkinnedIb("s0.bundle", "c_vesna01_body_lod0");
-        string shared = SkinnedIb("sm.bundle", "c_vesna01_mate_lod0");
-        env = env with
-        {
-            Sharing = Measured(new Dictionary<string, int[]> { [body] = new[] { 0, 1 } },
-                new Dictionary<int, string[]> { [0] = new[] { shared } }),
-        };
-        var p = NewProject("SwapGuardSighting");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        AddReplaceTarget(p);
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        AssertNoDuplicateSections(ini);
-        Assert.DoesNotContain("[TextureOverride_Witness_", ini);
-        // the OUTFIT sighting rides ahead of the guard (either sibling's draw proves the outfit is on
-        // screen); the MESH latch sights INSIDE it — it witnesses the same event as the capture it
-        // gates, and a sibling's draw captures nothing, so it must not read as presence
-        Assert.Contains($"[TextureOverride_Cap_vesna_mate]\nhash = {shared}\nmatch_priority = 0\n{DrawGuard(ini, shared)}"
-            + "$zz_seen_vesnassr01 = 1\n$zz_t = ps-t0\n", ini);
-        Assert.Contains("Resource_vesna_mate_Posed = ref vb0\n"
-            + "Resource_vesna_mate_CB = copy vs-cb1\n$zz_seen_src_vesna_mate = 1\n",
-            SectionOn(ini, shared));
-        AssertTwinVerdictIsProbedWhereItIsTested(ini);
-        AssertStickyVerdictsSurviveTheFrame(ini);
+        Assert.Equal(CoreStrings.BuildEditTwinOfMesh("body", "body2"), ex.Message);
     }
 
     [Fact]
@@ -6419,7 +6437,7 @@ public class ModBuilderTests : IDisposable
         Assert.DoesNotContain("TwinTag", ini);
         Assert.Contains($"[TextureOverride_Hide_0]\nhash = "
             + $"{SkinnedIb("s2.bundle", "c_vesna01_body2_lod0")}\nmatch_priority = 0\n{DrawGuard(ini, SkinnedIb("s2.bundle", "c_vesna01_body2_lod0"))}handling = skip\n", ini);
-        Assert.Contains(CoreStrings.BuildHideAlsoHides("c_vesna01_body2_lod0", "c_vesna01_body_lod0"), r.Warnings);
+        Assert.Contains(CoreStrings.BuildHideAlsoHides("body2", "body"), r.Warnings);
     }
 
     [Fact]
@@ -6485,72 +6503,6 @@ public class ModBuilderTests : IDisposable
     };
 
     [Fact]
-    public void A_prefab_marked_part_keeps_its_own_mechanism_when_a_timeline_names_it_too()
-    {
-        // PRECEDENCE. Both inputs name body2: the prefab's own coat list, and a timeline hide list. The
-        // part's own marker answers first, so the refusal teaches the mechanism that is actually resident
-        // on the model rather than the one the build happened to read afterwards. Pins the
-        // `if (part.Visibility != None) return part.Visibility;` line — without it the answer falls
-        // through to the timeline and the refusal names the wrong data.
-        //
-        // The control is A_shadow_off_sibling-style: the same fixture with no marker at all builds (see
-        // Twins_whose_vb1_differs_build_with_ib_and_bound_vb1_predicates), so the marker alone decided this.
-        var env = WithTimelineHides(
-            MakeSkinnedEnv(twinPart: true, twinPartUvSeed: 7,
-                twinPartVisibility: Remold.Core.Model.VisibilityOverride.CoatList),
-            "c_vesna01_body2_lod0");
-        var p = NewProject("VisibilityPrecedence");
-        WriteDonorGlb(bones: BodyBones.Concat(TwinBones).ToArray());
-        AddReplaceTarget(p);
-
-        var ex = Assert.ThrowsAny<Exception>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-
-        Assert.Contains("'c_vesna01_body2_lod0' · the dorm dresses it on and off separately from the "
-            + "scene, so only a mesh edit on that part itself can use it", ex.Message);
-        // …and NOT the timeline's sentence, which is what a lost precedence would print
-        Assert.DoesNotContain("a dorm scene can hide or reveal it mid-pose", ex.Message);
-    }
-
-    [Fact]
-    public void A_timeline_naming_only_a_parts_SIBLING_TIER_still_demotes_the_whole_part()
-    {
-        // A timeline that can flip any ONE of a part's draws makes the whole part unsafe to lean on, so
-        // every tier name is offered to the match — not just the representative's. Here the hide list
-        // names ONLY c_vesna01_mate_lod1, and the part's own slot name appears in no list. Pins the
-        // sibling-tier arm of VisibilityOf; without it the mate reads as unwithheld and pools as normal.
-        //
-        // The control is A_timeline_naming_no_node_of_the_part_leaves_it_pooled below: the identical
-        // fixture with the list naming something else builds clean.
-        var env = WithTimelineHides(MakeSkinnedEnv(poolMate: true, mateTier: true),
-            "c_vesna01_mate_lod1");
-        var p = NewProject("TimelineTierDemotion");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        AddReplaceTarget(p);
-
-        var ex = Assert.ThrowsAny<Exception>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-
-        Assert.Contains("'c_vesna01_mate_lod0' · a dorm scene can hide or reveal it mid-pose, so only a "
-            + "mesh edit on that part itself can use it", ex.Message);
-    }
-
-    [Fact]
-    public void A_timeline_naming_no_node_of_the_part_leaves_it_pooled()
-    {
-        // The control for the test above: the SAME fixture and a timeline that really is read, naming a
-        // node this outfit does not carry. So it is the tier's name matching, and not the mere presence
-        // of a timeline resolver, that decided the demotion.
-        var env = WithTimelineHides(MakeSkinnedEnv(poolMate: true, mateTier: true),
-            "c_vesna01_nosuchnode_lod1");
-        var p = NewProject("TimelineNoMatch");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        AddReplaceTarget(p);
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        Assert.False(string.IsNullOrEmpty(r.OutDir));
-    }
-
-    [Fact]
     public void A_replace_on_a_wardrobe_twin_acts_while_its_option_is_sighted()
     {
         // Nothing bound at the shared draw tells the two options apart, but they are worn one at a time
@@ -6576,11 +6528,11 @@ public class ModBuilderTests : IDisposable
         // the guarded section reads the verdict and probes no slot for it
         string cap = SectionOn(ini, shared);
         Assert.DoesNotContain("ps-t0\n", cap);
-        Assert.StartsWith($"[TextureOverride_Cap_vesna_dress1]\nhash = {shared}\nmatch_priority = 0\n{DrawGuard(ini, shared)}if ${v} == 1\n"
-            + "Resource_vesna_dress1_Posed = ref vb0\n", cap);
+        Assert.StartsWith($"[TextureOverride_Skin_vesna_dress1]\nhash = {shared}\nmatch_priority = 0\n{DrawGuard(ini, shared)}"
+            + $"$zz_copy_vesna_dress1 = @vb0\nif ${v} == 1\n", cap);
         Assert.Equal(1, CountOf(cap, "handling = skip"));
-        Assert.Contains($"if ${v} == 1\nResource_vesna_dress1_Posed = ref vb0\nhandling = skip\n", cap);
-        Assert.EndsWith("run = CommandListDraw_vesna_dress1\nendif" + GuardClose(ini, shared), cap);
+        Assert.Contains($"if ${v} == 1\nif $PoolSkin_vesna_dress1[$zz_copy_vesna_dress1] == 1\nhandling = skip\n", cap);
+        Assert.EndsWith("run = CommandListSkin_vesna_dress1\nendif\nendif" + GuardClose(ini, shared), cap);
         // declared once, and never cleared: the option holds between wardrobe changes
         Assert.Contains($"global ${v} = 0\n", ini);
         AssertStickyVerdictsSurviveTheFrame(ini);
@@ -6616,7 +6568,7 @@ public class ModBuilderTests : IDisposable
 
         var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
 
-        Assert.Equal(CoreStrings.BuildEditTwinOfMesh("c_vesna01_dress1_lod0", "dress2"), ex.Message);
+        Assert.Equal(CoreStrings.BuildEditTwinOfMesh("dress1", "dress2"), ex.Message);
     }
 
     [Fact]
@@ -6671,7 +6623,7 @@ public class ModBuilderTests : IDisposable
 
         var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
 
-        Assert.Equal(CoreStrings.BuildEditTwinOfMesh("c_vesna01_dress1_lod0", "dress2"), ex.Message);
+        Assert.Equal(CoreStrings.BuildEditTwinOfMesh("dress1", "dress2"), ex.Message);
     }
 
     [Fact]
@@ -6687,7 +6639,7 @@ public class ModBuilderTests : IDisposable
 
         var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
 
-        Assert.Contains("'c_vesna01_dress1_lod0' and 'dress2' can't be told apart in game", ex.Message);
+        Assert.Contains("'dress1' and 'dress2' can't be told apart in game", ex.Message);
     }
 
     [Fact]
@@ -6709,7 +6661,7 @@ public class ModBuilderTests : IDisposable
 
         var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
 
-        Assert.Equal(CoreStrings.BuildEditTwinOfMesh("c_vesna01_dress1_lod0", "dress2"), ex.Message);
+        Assert.Equal(CoreStrings.BuildEditTwinOfMesh("dress1", "dress2"), ex.Message);
     }
 
     [Fact]
@@ -6727,30 +6679,6 @@ public class ModBuilderTests : IDisposable
 
         Assert.Matches(CatalogShape.Of(CoreStrings.BuildEditTwinOfMesh(CatalogShape.Any, CatalogShape.Any)), ex.Message);
         Assert.Contains("mate", ex.Message);
-    }
-
-    [Fact]
-    public void A_pooled_companion_writes_its_verdict_inside_its_own_capture_section()
-    {
-        // The donor rides the companion too, so its ib already owns a capture section. A second override
-        // on that hash would be dropped at parse time, so the sighting rides the capture — ahead of
-        // everything else in it, as a latch sighting does.
-        var env = WithWardrobeScheme(MakeSkinnedEnv(wardrobe: new()));
-        var p = NewProject("WardrobePooledWitness");
-        WriteDonorGlb(bones: DressBones.Concat(Belt1Bones).ToArray());
-        AddReplaceTarget(p, "c_vesna01_dress1_lod0");
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        AssertNoDuplicateSections(ini);
-        string v = $"zz_tw_{SelectorKey(ini, SkinnedIb("sd1.bundle", "c_vesna01_dress1_lod0"))}";
-        string belt1 = SkinnedIb("sb1.bundle", "c_vesna01_belt1_lod0");
-        Assert.Contains($"[TextureOverride_Cap_vesna_belt1]\nhash = {belt1}\nmatch_priority = 0\n{DrawGuard(ini, belt1)}${v} = 1\n"
-            + "Resource_vesna_belt1_Posed = ref vb0\n", ini);
-        Assert.DoesNotContain($"[TextureOverride_TwinWit_{SelectorKey(ini, belt1)}]", ini);
-        // the unpooled option's companion still mints one
-        Assert.Contains($"[TextureOverride_TwinWit_{SelectorKey(ini, SkinnedIb("sb2.bundle", "c_vesna01_belt2_lod0"))}]", ini);
     }
 
     [Fact]
@@ -6843,7 +6771,7 @@ public class ModBuilderTests : IDisposable
 
         var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
 
-        Assert.Equal(CoreStrings.BuildEditTwinOfMesh("c_vesna01_dress1_lod0", "dress2"), ex.Message);
+        Assert.Equal(CoreStrings.BuildEditTwinOfMesh("dress1", "dress2"), ex.Message);
     }
 
     [Fact]
@@ -6904,7 +6832,7 @@ public class ModBuilderTests : IDisposable
         p.SetHidden("Vesna", "VesnaSSR01", "c_vesna01_dress1_lod0", true);
         p.SetHidden("Vesna", "VesnaSSR01", "c_vesna01_dress2_lod0", true);
 
-        var ex = Assert.Throws<InvalidOperationException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
+        var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
 
         Assert.Contains("'dress1' and 'dress2' can't be told apart in game", ex.Message);
         Assert.Contains("would change the other", ex.Message);
@@ -6978,11 +6906,10 @@ public class ModBuilderTests : IDisposable
     // ---- parts the recoverable-skin rule holds back ----------------------------------------------
 
     [Fact]
-    public void A_one_influence_target_builds_through_palette_recovery()
+    public void A_one_influence_target_is_skinned_by_the_game()
     {
         // One stored influence is a full skin, not a missing one: the game poses the draw by that bone, so
-        // the target goes through capture and recovery like any other pooled part rather than taking a
-        // static swap that would freeze it at its bind pose.
+        // its own pass skins the replacement rather than a static swap freezing it at its bind pose.
         var env = MakeSkinnedEnv(bodySkinWidth: 1);
         var p = NewProject("SwapNarrow");
         WriteDonorGlb();
@@ -6993,111 +6920,61 @@ public class ModBuilderTests : IDisposable
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
         AssertNoDuplicateSections(ini);
         AssertEveryReferencedFileShips(ini, r.OutDir);
-        HlslCheck.EveryShaderCompilesClean(ini, r.OutDir);
-        Assert.Contains($"[TextureOverride_Cap_vesna_body]\nhash = {SkinnedIb("s0.bundle", "c_vesna01_body_lod0")}\nmatch_priority = 0\n{DrawGuard(ini, SkinnedIb("s0.bundle", "c_vesna01_body_lod0"))}", ini);
-        // its own pool and its own anchor: the per-copy pose passes recover and skin it
-        Assert.Contains("CustomShaderPosePalette_vesna_body_vesna_body", ini);
+        Assert.Contains($"[TextureOverride_Skin_vesna_body]\nhash = {SkinnedIb("s0.bundle", "c_vesna01_body_lod0")}\nmatch_priority = 0\n{DrawGuard(ini, SkinnedIb("s0.bundle", "c_vesna01_body_lod0"))}", ini);
+        Assert.Contains("[TextureOverride_SkinPass_vesna_body]", ini);
+        // one weight and one index per vertex, the part's own skin shape
+        Assert.Equal(6 * 8, new FileInfo(Path.Combine(r.OutDir, "skin_data_vesna_body.buf")).Length);
         Assert.DoesNotContain("Rigid", ini);
         Assert.Empty(Directory.GetFiles(r.OutDir, "rigid_*"));
     }
 
     [Fact]
-    public void A_two_influence_target_builds_through_palette_recovery()
+    public void A_two_influence_target_is_skinned_by_the_game()
     {
-        // The stored pair is the mesh's whole skin — its draws are posed by exactly those two influences —
-        // so it widens where it is read and the Replace derives and builds as a four-wide target does.
+        // The stored pair is the mesh's whole skin: its draws are posed by exactly those two influences, and
+        // its own pass skins the replacement at that width.
         var env = MakeSkinnedEnv(bodySkinWidth: 2);
         var p = NewProject("SwapPair");
         WriteDonorGlb();
         AddReplaceTarget(p);
-        var lines = new List<string>();
 
-        var r = ReleasedBuild.Build(p, env, _out, lines.Add, zip: false);
+        var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
-        // pooled like any measured part, not held back and not narrow-restricted
-        Assert.Contains("pool (vesna_body): c_vesna01_body_lod0 (anchor c_vesna01_body_lod0)", r.Diagnostics);
+        Assert.Contains("'c_vesna01_body_lod0' took the skinned replace route (2 submesh(es), 2 detail level(s))",
+            r.Diagnostics);
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
         AssertNoDuplicateSections(ini);
         AssertEveryReferencedFileShips(ini, r.OutDir);
-        HlslCheck.EveryShaderCompilesClean(ini, r.OutDir);
-        Assert.Contains("CustomShaderPosePalette_vesna_body_vesna_body", ini);
+        Assert.Contains("[TextureOverride_SkinPass_vesna_body]", ini);
+        Assert.Equal(6 * 16, new FileInfo(Path.Combine(r.OutDir, "skin_data_vesna_body.buf")).Length);
         Assert.DoesNotContain("Rigid", ini);
         Assert.Empty(Directory.GetFiles(r.OutDir, "rigid_*"));
     }
 
     [Fact]
-    public void A_one_influence_part_stays_out_of_another_parts_pool()
+    public void A_one_influence_part_replaced_on_itself_is_skinned_at_its_own_part()
     {
-        // It rides the shared bone at weight 1 on every vertex, so pooling it would hand it that bone's
-        // palette row — recovered from a draw that only fires while the accessory is on screen.
-        var env = MakeSkinnedEnv(narrowAccessory: true);
-        var p = NewProject("SwapNarrowMate");
-        WriteDonorGlb();
-        AddReplaceTarget(p);
-        var lines = new List<string>();
-
-        var r = ReleasedBuild.Build(p, env, _out, lines.Add, zip: false);
-
-        Assert.Contains("pool (vesna_body): c_vesna01_body_lod0 (anchor c_vesna01_body_lod0)", r.Diagnostics);
-        Assert.Contains(r.Diagnostics, d => d == "pool (vesna_body): left out: 'c_vesna01_acc_lod0' · "
-            + "it stores one influence per vertex, so only a mesh edit on that part itself can use it");
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        Assert.DoesNotContain("vesna_acc", ini);
-        // every union bone recovered from the body's own draw: the shape only such a pool takes
-        Assert.Contains("CustomShaderPosePalette_vesna_body_vesna_body", ini);
-        string union = File.ReadAllText(Path.Combine(r.OutDir, "union_vesna_body.json"));
-        Assert.Equal(1, union.Split("\"part\":").Length - 1);
-    }
-
-    [Fact]
-    public void A_one_influence_part_still_pools_for_a_replace_on_itself()
-    {
-        // The rule is about whose pool it may join, not whether it can be replaced: its own Replace derives
-        // and builds exactly as any other pooled target, and the replaced part hosts the draw.
+        // The accessory tables a bone the body tables too; its own Replace is skinned by its own pass and
+        // drawn at its own draws, and the body is left alone.
         var env = MakeSkinnedEnv(narrowAccessory: true);
         var p = NewProject("SwapNarrowSelf");
         WriteDonorGlb(bones: AccessoryBones);
         AddReplaceTarget(p, "c_vesna01_acc_lod0");
-        var lines = new List<string>();
-
-        var r = ReleasedBuild.Build(p, env, _out, lines.Add, zip: false);
-
-        // the body tables the shared bone too, so both pool — and the draw lands on the replaced part
-        Assert.Contains("pool (vesna_acc): c_vesna01_body_lod0, c_vesna01_acc_lod0 (anchor c_vesna01_acc_lod0)",
-            r.Diagnostics);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        AssertNoDuplicateSections(ini);
-        AssertEveryReferencedFileShips(ini, r.OutDir);
-        HlslCheck.EveryShaderCompilesClean(ini, r.OutDir);
-        // the body poses nothing the accessory's own draw does not, so it ships no capture and the
-        // accessory recovers and skins itself in the per-copy pose passes
-        Assert.DoesNotContain("Resource_vesna_body_Posed = ref vb0", ini);
-        Assert.Contains("CustomShaderPosePalette_vesna_acc_vesna_acc", ini);
-        Assert.DoesNotContain("Rigid", ini);
-    }
-
-    [Fact]
-    public void A_replacement_hosted_away_from_its_part_warns_about_the_foreign_material()
-    {
-        // The donor's weights reach only the body-exclusive bone, so the accessory's own Replace pools
-        // the body alone and the draw hosts there — the replacement renders in the body's material, and
-        // the modder hears it as a warning, never as a silently repainted mesh in game.
-        var env = MakeSkinnedEnv(narrowAccessory: true);
-        var p = NewProject("SwapForeignAnchor");
-        WriteDonorGlb(bones: new[] { 0x00000102u });
-        AddReplaceTarget(p, "c_vesna01_acc_lod0");
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
-        Assert.Contains("pool (vesna_acc): c_vesna01_body_lod0 (anchor c_vesna01_body_lod0)",
-            r.Diagnostics);
-        Assert.Single(r.Warnings, CatalogShape.Of(CoreStrings.BuildDrawnAsOtherPart(CatalogShape.Any, CatalogShape.Any))
-            .IsMatch);
-        Assert.Contains(CoreStrings.BuildDrawnAsOtherPart("c_vesna01_acc_lod0", "c_vesna01_body_lod0"), r.Warnings);
+        Assert.Contains(r.Diagnostics, d => d.StartsWith("'c_vesna01_acc_lod0' took the skinned replace route",
+            StringComparison.Ordinal));
+        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        AssertNoDuplicateSections(ini);
+        AssertEveryReferencedFileShips(ini, r.OutDir);
+        Assert.Contains("[TextureOverride_SkinPass_vesna_acc]", ini);
+        Assert.DoesNotContain("vesna_body", ini);
+        Assert.DoesNotContain("Rigid", ini);
     }
 
     [Theory]
-    [InlineData(21, 4, false)]
+    [InlineData(21, 4, true)]
     [InlineData(0, 1, true)]
     [InlineData(0, 2, true)]
     [InlineData(0, 4, true)]
@@ -7107,7 +6984,7 @@ public class ModBuilderTests : IDisposable
         // The target's own mesh failing the rule says nothing about how the donor was weighted, so the
         // refusal names the mesh and the rule rather than sending the author back to re-weight. Every
         // influence count 1–4 is one recovery accepts, so what reaches this is a count it does accept
-        // spelled in a shape it can't read — and the line says so.
+        // spelled in a shape it can't read — and the line says so, blend shapes or none.
         var env = MakeSkinnedEnv(bodyBlendShapes: blendShapes, bodySkinWidth: skinWidth,
             bodySharedSkinStream: sharedSkinStream);
         var p = NewProject("SwapBlocked");
@@ -7116,134 +6993,11 @@ public class ModBuilderTests : IDisposable
 
         var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
 
-        string why = blendShapes > 0
-            ? CoreStrings.SkinReasonBlendShapes(blendShapes)
-            : CoreStrings.SkinReasonUnreadableLayout;
-        Assert.Equal(CoreStrings.BuildCantBeReplaced("c_vesna01_body_lod0", why), ex.Message);
+        Assert.Equal(CoreStrings.BuildCantBeReplaced("body", CoreStrings.SkinReasonUnreadableLayout),
+            ex.Message);
         Assert.DoesNotContain("re-weight", ex.Message, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("armature", ex.Message, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("pool", ex.Message, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public void An_orphan_bone_a_held_back_part_owns_names_that_part_and_why()
-    {
-        // The build itself removed the part those bones belong to, so the armature reading would blame the
-        // author for a hole the build made.
-        var env = MakeSkinnedEnv(facePart: true);
-        var p = NewProject("SwapAcross");
-        WriteDonorGlb(bones: BodyBones.Concat(FaceBones).ToArray());
-        AddReplaceTarget(p);
-
-        var ex = Assert.Throws<InvalidDataException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-
-        Assert.Contains("2 bone(s) that no part this mod can build with has", ex.Message);
-        Assert.Contains("Left out: 'c_vesna01_face_lod0' · " + CoreStrings.SkinReasonBlendShapes(21), ex.Message);
-        Assert.DoesNotContain("different armature", ex.Message);
-    }
-
-    [Fact]
-    public void A_held_back_part_of_unknown_bones_is_named_over_any_orphan()
-    {
-        // Nothing read off the part, so nothing rules it out as the owner. Naming it beats an armature
-        // reading that would be a guess over the same missing evidence.
-        var env = MakeSkinnedEnv(ghostPart: true);
-        var p = NewProject("SwapGhost");
-        WriteDonorGlb(bones: BodyBones.Append(0x00000909u).ToArray());
-        AddReplaceTarget(p);
-
-        var ex = Assert.Throws<InvalidDataException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-
-        Assert.Contains("Left out: 'c_vesna01_ghost_lod0' · the game files for part", ex.Message);
-        Assert.DoesNotContain("different armature", ex.Message);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void An_orphan_bone_no_held_back_part_owns_still_reads_as_a_foreign_armature(bool facePart)
-    {
-        // A held-back part only re-diagnoses the orphans it could actually own — otherwise a roster that
-        // always holds one back would talk every foreign-armature donor out of the one advice that fixes it.
-        var env = MakeSkinnedEnv(facePart: facePart);
-        var p = NewProject("SwapForeign");
-        WriteDonorGlb(bones: BodyBones.Append(0x00000909u).ToArray());
-        AddReplaceTarget(p);
-
-        var ex = Assert.Throws<InvalidDataException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-
-        Assert.Equal("the new mesh uses 1 bone(s) that no part of this item has. It was weighted "
-            + "against a different armature. Open this item in Blender again and re-weight the mesh",
-            ex.Message);
-    }
-
-    [Fact]
-    public void A_donor_bone_the_outfit_only_tables_refuses_the_build()
-    {
-        // The whole route, not the rule in isolation: the probe measures which bones the body's lod0
-        // actually poses, and a donor riding one it merely LISTS gets the refusal rather than a swap that
-        // would tie those vertices to a bone the outfit never moves.
-        var env = MakeSkinnedEnv(bodyTabledOnly: new uint[] { 0x00000107 });
-        var p = NewProject("SwapTabled");
-        WriteDonorGlb(bones: BodyBones.Append(0x00000107u).ToArray());
-        AddReplaceTarget(p);
-
-        var ex = Assert.Throws<InvalidDataException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-
-        Assert.Equal("the new mesh uses 1 bone(s) that no part of this item moves. They are named by "
-            + "'c_vesna01_body_lod0' but never moved. Re-weight the mesh onto the bones this item moves",
-            ex.Message);
-    }
-
-    [Fact]
-    public void A_part_whose_weights_cant_be_read_is_held_back_with_the_bones_it_owns()
-    {
-        // The weight read fails past the skin rule, and the bone table was already in hand. Losing it
-        // would make the part a suspect in every orphan refusal on this subject and put the read's own
-        // .NET text where the diagnosis belongs.
-        var env = MakeSkinnedEnv(unreadableWeightsPart: true);
-        var p = NewProject("SwapUnread");
-        WriteDonorGlb(bones: BodyBones.Append(0x00000909u).ToArray());
-        AddReplaceTarget(p);
-
-        var ex = Assert.Throws<InvalidDataException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-
-        Assert.Equal("the new mesh uses 1 bone(s) that no part of this item has. It was weighted "
-            + "against a different armature. Open this item in Blender again and re-weight the mesh",
-            ex.Message);
-    }
-
-    [Fact]
-    public void A_part_whose_weights_cant_be_read_never_reaches_the_pool()
-    {
-        // Offered without a measured posed set, the part would answer the posed gate from its TABLE —
-        // exactly the answer that gate exists to refuse. It stays out, and the build log carries the read.
-        var env = MakeSkinnedEnv(unreadableWeightsPart: true);
-        var p = NewProject("SwapUnreadPool");
-        WriteDonorGlb(bones: BodyBones.Concat(UnreadBones).ToArray());
-        AddReplaceTarget(p);
-
-        var ex = Assert.Throws<InvalidDataException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-
-        Assert.Contains("Left out: 'c_vesna01_unread_lod0' · " + CoreStrings.SkinReasonWeightsUnread, ex.Message);
-        Assert.DoesNotContain("poses", ex.Message);
-    }
-
-    [Fact]
-    public void A_held_back_part_the_donor_never_rides_leaves_the_build_alone()
-    {
-        var env = MakeSkinnedEnv(facePart: true);
-        var p = NewProject("SwapPastFace");
-        WriteDonorGlb();
-        AddReplaceTarget(p);
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        Assert.Contains(r.Diagnostics, d =>
-            d.Contains("part 'face' excluded from pool derivation") && d.Contains("21 blend shapes"));
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        Assert.DoesNotContain("vesna_face", ini);
-        AssertNoDuplicateSections(ini);
     }
 
     [Fact]
@@ -7302,13 +7056,13 @@ public class ModBuilderTests : IDisposable
         WriteDonorGlb();
         AddReplaceTarget(p1);
         var r1 = ReleasedBuild.Build(p1, MakeSkinnedEnv(), _out, zip: false);
-        byte[] plain = File.ReadAllBytes(Directory.GetFiles(r1.OutDir, "combined_bind_*.buf").Single());
+        byte[] plain = File.ReadAllBytes(Directory.GetFiles(r1.OutDir, "skin_vb0_*.buf").Single());
 
         var p2 = NewProject("SwapBaked");
         WriteDonorGlb(rotate: g);
         AddReplaceTarget(p2, bakedRest: RestBake.ToList(g));
         var r2 = ReleasedBuild.Build(p2, MakeSkinnedEnv(), _out, zip: false);
-        byte[] unbaked = File.ReadAllBytes(Directory.GetFiles(r2.OutDir, "combined_bind_*.buf").Single());
+        byte[] unbaked = File.ReadAllBytes(Directory.GetFiles(r2.OutDir, "skin_vb0_*.buf").Single());
 
         Assert.Equal(plain, unbaked);
 
@@ -7328,7 +7082,7 @@ public class ModBuilderTests : IDisposable
             asset.Shift = Remold.Core.Workbench.HiddenPart.ToList(centre);
             asset.HiddenCentred = true;
         });
-        Assert.Equal(plain, File.ReadAllBytes(Directory.GetFiles(r3.OutDir, "combined_bind_*.buf").Single()));
+        Assert.Equal(plain, File.ReadAllBytes(Directory.GetFiles(r3.OutDir, "skin_vb0_*.buf").Single()));
         // and the repair record states the centre and the relation, for an import to put back
         string repair = File.ReadAllText(Path.Combine(r3.OutDir, "repair.json"));
         Assert.Contains("\"shift\"", repair);
@@ -7361,14 +7115,14 @@ public class ModBuilderTests : IDisposable
 
         var r = ReleasedBuild.Build(p, MakeSkinnedEnv(), _out, zip: false);
 
-        Assert.Contains(CoreStrings.BuildRestPoseUnapplied("c_vesna01_body_lod0"), r.Warnings);
+        Assert.Contains(CoreStrings.BuildRestPoseUnapplied("body"), r.Warnings);
         // and it landed where a target with no bake at all lands
         var plainProject = NewProject("SwapNoRest");
         WriteDonorGlb();
         AddReplaceTarget(plainProject);
         var plain = ReleasedBuild.Build(plainProject, MakeSkinnedEnv(), _out, zip: false);
-        Assert.Equal(File.ReadAllBytes(Directory.GetFiles(plain.OutDir, "combined_bind_*.buf").Single()),
-                     File.ReadAllBytes(Directory.GetFiles(r.OutDir, "combined_bind_*.buf").Single()));
+        Assert.Equal(File.ReadAllBytes(Directory.GetFiles(plain.OutDir, "skin_vb0_*.buf").Single()),
+                     File.ReadAllBytes(Directory.GetFiles(r.OutDir, "skin_vb0_*.buf").Single()));
     }
 
     // ---- one hash, one TextureOverride ------------------------------------------------------------
@@ -7406,6 +7160,12 @@ public class ModBuilderTests : IDisposable
         return match.Success ? match.Value.TrimEnd('\r') + "\n" : "";
     }
 
+    /// <summary>The ini with every skinning pass section left out: a pass tests slot 2 for its own stream,
+    /// which is no draw predicate.</summary>
+    internal static string WithoutSkinPasses(string ini) =>
+        string.Concat(Regex.Split(ini, @"(?m)(?=^\[)")
+            .Where(s => !s.StartsWith("[TextureOverride_SkinPass_", StringComparison.Ordinal)));
+
     /// <summary>The <c>endif</c> closing <see cref="DrawGuard"/>'s predicate at the end of the section keyed
     /// on <paramref name="hash"/> — empty when that mesh keys on its bare ib and has none.</summary>
     internal static string GuardClose(string ini, string hash) =>
@@ -7433,34 +7193,11 @@ public class ModBuilderTests : IDisposable
             witnesses.ToDictionary(p => p.Key, p => p.Value.Select(FixtureSelector).ToArray()));
 
     [Fact]
-    public void A_shared_animation_source_does_not_describe_the_private_replacement_as_shared()
-    {
-        var env = MakeSkinnedEnv(poolMate: true);
-        string body = SkinnedIb("s0.bundle", "c_vesna01_body_lod0");
-        string mate = SkinnedIb("sm.bundle", "c_vesna01_mate_lod0");
-        env = env with
-        {
-            Sharing = Measured(new Dictionary<string, int[]> { [mate] = new[] { 0, 1 } },
-                new Dictionary<int, string[]> { [0] = new[] { body } }),
-        };
-        var p = NewProject("PrivateReplacement");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        AddReplaceTarget(p);
-
-        var result = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        Assert.Contains(result.Diagnostics, d => d.Contains("pool (") && d.Contains("mate"));
-        Assert.DoesNotContain(result.Infos, CatalogShape.Of(
-            CoreStrings.BuildReplacementSharesMeshes(CatalogShape.Any, CatalogShape.Any, CatalogShape.Any)).IsMatch);
-        Assert.Contains("$zz_gate_vesnassr01", File.ReadAllText(Path.Combine(result.OutDir, "mod.ini")));
-    }
-
-    [Fact]
     public void A_witness_that_is_the_pipelines_own_mesh_records_inside_that_capture_section()
     {
-        // A latched Replace's own pool routinely contains the private mesh that witnesses the outfit. Two
+        // A latched Replace's own tiers routinely include the private mesh that witnesses the outfit. Two
         // sections on that ib would leave one of them dropped at parse time, and which one is not
-        // something the emission decides — so the sighting rides the capture.
+        // something the emission decides — so the sighting rides the replacement's own section.
         var env = MakeSkinnedEnv();
         string lod0 = SkinnedIb("s0.bundle", "c_vesna01_body_lod0");
         string lod1 = SkinnedIb("s1.bundle", "c_vesna01_body_lod1");
@@ -7479,44 +7216,10 @@ public class ModBuilderTests : IDisposable
         Assert.Contains(r.Infos, i => i.Contains("shares meshes with Karst"));
         AssertNoDuplicateSections(ini);
         Assert.DoesNotContain("[TextureOverride_Witness_", ini);
-        Assert.Contains($"[TextureOverride_Cap_vesna_body_lod1]\nhash = {lod1}\nmatch_priority = 0\n{DrawGuard(ini, lod1)}"
-            + "Resource_vesna_body_lod1_Posed = ref vb0\n$zz_seen_vesnassr01 = 1\n", ini);
+        Assert.Contains($"[TextureOverride_Skin_vesna_body_1]\nhash = {lod1}\nmatch_priority = 0\n{DrawGuard(ini, lod1)}"
+            + "$zz_seen_vesnassr01 = 1\n$zz_copy_vesna_body = @vb0\n", ini);
         // and the latch still gates the suppression it was built for
-        Assert.Contains("if $zz_gate_vesnassr01 == 1\nhandling = skip\n", ini);
-    }
-
-    [Fact]
-    public void A_scoped_retexture_on_a_pooled_leave_binds_inside_that_parts_capture_section()
-    {
-        // The retextured part rides the Replace's pool as a Leave, so its ib already owns a capture
-        // section. The scoped bind block is self-contained (save, probe, bind, restore), so it runs
-        // there rather than minting a second override on the same hash.
-        var env = MakeSkinnedEnv(poolMate: true);
-        string mate = SkinnedIb("sm.bundle", "c_vesna01_mate_lod0");
-        env = env with
-        {
-            Sharing = Measured(new Dictionary<string, int[]>(), new Dictionary<int, string[]>(),
-                tex: new Dictionary<string, int[]> { [_stockTexHash] = new[] { 0, 1 } }),
-        };
-        var p = NewProject("SwapLeaveRetex");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        AddReplaceTarget(p);
-        AddEditedTexture(p, user: "c_vesna01_mate_lod0");
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        AssertNoDuplicateSections(ini);
-        Assert.DoesNotContain("[TextureOverride_RetexScope_", ini);
-        // the block landed in the capture section that owns the mate's hash, after its chain lines
-        string cap = ini[ini.IndexOf($"hash = {mate}", StringComparison.Ordinal)..];
-        cap = cap[..cap.IndexOf("\n\n", StringComparison.Ordinal)];
-        Assert.Contains("Resource_RtxSave0 = ref ps-t0\n", cap);
-        Assert.Contains($"if $zz_rt == {MigotoEmitter.RetexTag(_stockTexHash)}\n$zz_rslot = 0\nendif\n", cap);
-        Assert.Contains("if $zz_rslot == 0\nps-t0 = Resource_Rtx0\n$zz_bt0 = 1\nendif\n", cap);
-        Assert.Contains("post ps-t0 = Resource_RtxSave0\n", cap);
-        // the tag section the probe reads back still stands on its own
-        Assert.Contains($"[TextureOverride_RetexTag_{_stockTexHash}]", ini);
+        Assert.Contains("if $zz_gate_vesnassr01 == 1\nif $PoolSkin_vesna_body[$zz_copy_vesna_body] == 1\nhandling = skip\n", ini);
     }
 
     [Fact]
@@ -7557,20 +7260,22 @@ public class ModBuilderTests : IDisposable
 
     /// <summary>Two subjects whose pools' SECOND parts draw one index buffer. Their meshes differ, so one
     /// capture section cannot serve both: each pipeline's recovery would read whichever wearer drew
-    /// last.</summary>
+    /// last. Each replaced part tables its second part's bones without moving them.</summary>
     private BuildEnv MakeTwoSubjectSharedPoolEnv()
     {
         var bytes = new Dictionary<string, byte[]>();
         var addresses = new Dictionary<string, string>();
-        void Mesh(string bundleKey, string file, string mesh, int seed, int verts, uint[] bones, string address)
+        void Mesh(string bundleKey, string file, string mesh, int seed, int verts, uint[] bones, string address,
+            uint[]? tabledOnly = null)
         {
             string path = Path.Combine(_root, file);
-            SyntheticBundle.BuildOneSkinnedMesh(path, mesh, Cloud(verts, seed), WrappedTris(verts), bones);
+            SyntheticBundle.BuildOneSkinnedMesh(path, mesh, Cloud(verts, seed), WrappedTris(verts), bones,
+                tabledOnlyBones: tabledOnly);
             bytes[bundleKey] = File.ReadAllBytes(path);
             addresses[address] = bundleKey;
         }
-        Mesh("vBody", "tv0.bundle", "c_vesna01_body_lod0", 5, 32, BodyBones, "addr_v_body");
-        Mesh("kBody", "tk0.bundle", "c_karst01_torso_lod0", 7, 28, ClothBones, "addr_k_torso");
+        Mesh("vBody", "tv0.bundle", "c_vesna01_body_lod0", 5, 32, BodyBones, "addr_v_body", TwinBones);
+        Mesh("kBody", "tk0.bundle", "c_karst01_torso_lod0", 7, 28, ClothBones, "addr_k_torso", MateBones);
         // same vertex COUNT and so the same wrapped triangle list: two different meshes, one index buffer
         Mesh("vAcc", "tv1.bundle", "c_vesna01_acc_lod0", 13, 16, TwinBones, "addr_v_acc");
         Mesh("kAcc", "tk1.bundle", "c_karst01_acc_lod0", 21, 16, MateBones, "addr_k_acc");
@@ -7597,51 +7302,25 @@ public class ModBuilderTests : IDisposable
             AppVersion: "test-1.0").Exact();
     }
 
-    [Fact]
-    public void Two_pipelines_pooling_meshes_that_share_an_index_buffer_refuse()
-    {
-        // The refusal has to span the whole build, not one Replace: the capture sections are merged by
-        // hash ACROSS pipelines, so two subjects' pools colliding aliases just as badly as one pool's.
-        var env = MakeTwoSubjectSharedPoolEnv();
-        var p = NewProject("TwoPools");
-        p.Selection.Add(new SelectionEntry { Character = "Karst", Outfit = "KarstDorm" });
-        WriteDonorGlb("donor_v.glb", BodyBones.Concat(TwinBones).ToArray());
-        WriteDonorGlb("donor_k.glb", ClothBones.Concat(MateBones).ToArray());
-        p.Targets.Add(new ProjectTarget
-        {
-            AssetType = "Mesh", Bundle = "vBody", ObjectName = "c_vesna01_body_lod0",
-            SubjectCharacter = "Vesna", SubjectOutfit = "VesnaSSR01", ReplaceFile = "donor_v.glb",
-        });
-        p.Targets.Add(new ProjectTarget
-        {
-            AssetType = "Mesh", Bundle = "kBody", ObjectName = "c_karst01_torso_lod0",
-            SubjectCharacter = "Karst", SubjectOutfit = "KarstDorm", ReplaceFile = "donor_k.glb",
-        });
-
-        var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-
-        Assert.Matches(CatalogShape.Of(CoreStrings.BuildClaimantsNotTellableApart(CatalogShape.Any, CatalogShape.Any)),
-            ex.Message);
-        Assert.Contains("KarstDorm", ex.Message);
-        Assert.Contains("VesnaSSR01", ex.Message);
-    }
-
     /// <summary>Two subjects whose pools' second parts have DISTINCT lod0 index buffers but lod1 tiers that
     /// draw one. The capture merge is by hash whatever tier minted the section, so the collision aliases
-    /// exactly as a pool part's does.</summary>
+    /// exactly as a pool part's does. Each replaced part tables its second part's bones without moving
+    /// them.</summary>
     private BuildEnv MakeTwoSubjectSharedTierEnv()
     {
         var bytes = new Dictionary<string, byte[]>();
         var addresses = new Dictionary<string, string>();
-        void Mesh(string bundleKey, string file, string mesh, int seed, int verts, uint[] bones, string address)
+        void Mesh(string bundleKey, string file, string mesh, int seed, int verts, uint[] bones, string address,
+            uint[]? tabledOnly = null)
         {
             string path = Path.Combine(_root, file);
-            SyntheticBundle.BuildOneSkinnedMesh(path, mesh, Cloud(verts, seed), WrappedTris(verts), bones);
+            SyntheticBundle.BuildOneSkinnedMesh(path, mesh, Cloud(verts, seed), WrappedTris(verts), bones,
+                tabledOnlyBones: tabledOnly);
             bytes[bundleKey] = File.ReadAllBytes(path);
             addresses[address] = bundleKey;
         }
-        Mesh("vBody", "sv0.bundle", "c_vesna01_body_lod0", 5, 32, BodyBones, "addr_v_body");
-        Mesh("kBody", "sk0.bundle", "c_karst01_torso_lod0", 7, 28, ClothBones, "addr_k_torso");
+        Mesh("vBody", "sv0.bundle", "c_vesna01_body_lod0", 5, 32, BodyBones, "addr_v_body", TwinBones);
+        Mesh("kBody", "sk0.bundle", "c_karst01_torso_lod0", 7, 28, ClothBones, "addr_k_torso", MateBones);
         // distinct vertex counts, so the two pools' lod0 draws stay apart
         Mesh("vAcc", "sv1.bundle", "c_vesna01_acc_lod0", 13, 16, TwinBones, "addr_v_acc");
         Mesh("kAcc", "sk1.bundle", "c_karst01_acc_lod0", 21, 20, MateBones, "addr_k_acc");
@@ -7674,36 +7353,6 @@ public class ModBuilderTests : IDisposable
     }
 
     [Fact]
-    public void Two_pipelines_whose_tiers_share_an_index_buffer_refuse()
-    {
-        var env = MakeTwoSubjectSharedTierEnv();
-        var p = NewProject("TwoTiers");
-        p.Selection.Add(new SelectionEntry { Character = "Karst", Outfit = "KarstDorm" });
-        WriteDonorGlb("donor_v.glb", BodyBones.Concat(TwinBones).ToArray());
-        WriteDonorGlb("donor_k.glb", ClothBones.Concat(MateBones).ToArray());
-        p.Targets.Add(new ProjectTarget
-        {
-            AssetType = "Mesh", Bundle = "vBody", ObjectName = "c_vesna01_body_lod0",
-            SubjectCharacter = "Vesna", SubjectOutfit = "VesnaSSR01", ReplaceFile = "donor_v.glb",
-        });
-        p.Targets.Add(new ProjectTarget
-        {
-            AssetType = "Mesh", Bundle = "kBody", ObjectName = "c_karst01_torso_lod0",
-            SubjectCharacter = "Karst", SubjectOutfit = "KarstDorm", ReplaceFile = "donor_k.glb",
-        });
-
-        var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
-
-        Assert.Matches(CatalogShape.Of(CoreStrings.BuildClaimantsNotTellableApart(CatalogShape.Any, CatalogShape.Any)),
-            ex.Message);
-        Assert.Contains("KarstDorm", ex.Message);
-        Assert.Contains("VesnaSSR01", ex.Message);
-        // the TIER is what collided, not either pool's lod0
-        Assert.Contains("karst_acc_lod1", ex.Message);
-        Assert.Contains("vesna_acc_lod1", ex.Message);
-    }
-
-    [Fact]
     public void A_target_whose_tier_shares_anothers_draw_signature_refuses()
     {
         // The mate's lod1 is a different mesh on the body lod1's index buffer. Every section on that
@@ -7717,7 +7366,7 @@ public class ModBuilderTests : IDisposable
         var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
 
         Assert.Matches(CatalogShape.Of(CoreStrings.BuildEditTwinOfMesh(CatalogShape.Any, CatalogShape.Any)), ex.Message);
-        Assert.Contains("c_vesna01_body_lod0", ex.Message);
+        Assert.Contains("'body'", ex.Message);
         Assert.Contains("mate", ex.Message);
     }
 
@@ -7726,322 +7375,6 @@ public class ModBuilderTests : IDisposable
         System.Text.RegularExpressions.Regex.Split(ini, @"(?m)(?=^\[)")
             .Count(s => s.Split('\n').Any(l => l.Trim() == $"hash = {ibHash}")
                 && !s.Contains("[TextureOverride_DrawTag_", StringComparison.Ordinal));
-
-    [Fact]
-    public void Two_replaces_on_one_outfit_ride_one_capture_per_shared_pool_part()
-    {
-        // Several Replaces on ONE outfit is the shape the app is for, and their pools span the same parts
-        // by construction. The second pipeline re-reaches the first's hashes on the very same meshes, so
-        // it rides those capture sections — a hash claimed twice by one mesh is not a collision.
-        var env = Rooted(MakeSkinnedEnv(poolMate: true));
-        var p = NewProject("TwoOnOne");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        AddReplaceTarget(p);
-        AddReplaceTarget(p, "c_vesna01_mate_lod0");
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        AssertNoDuplicateSections(ini);
-        AssertEveryReferencedFileShips(ini, r.OutDir);
-        HlslCheck.EveryShaderCompilesClean(ini, r.OutDir);
-        // both Replaces draw each copy from its own pose, each taking the other one's part as a source
-        Assert.Contains("if $zz_drew_vesna_mate == 1\n", ini);
-        Assert.Contains("run = CustomShaderPosePalette_vesna_mate_vesna_body\n", ini);
-        Assert.Contains("if $zz_drew_vesna_body == 1\n", ini);
-        Assert.Contains("run = CustomShaderPosePalette_vesna_body_vesna_mate\n", ini);
-        Assert.Contains("run = CommandListDraw_vesna_body\n", ini);
-        Assert.Contains("run = CommandListDraw_vesna_mate\n", ini);
-        Assert.DoesNotContain("zz_done_", ini);
-        Assert.Contains(r.Diagnostics, d => d.StartsWith("vesna_body: copies of the replaced part each keep their own pose", StringComparison.Ordinal));
-        Assert.Contains(r.Diagnostics, d => d.StartsWith("vesna_mate: copies of the replaced part each keep their own pose", StringComparison.Ordinal));
-        // one capture per pooled part, merged across the two pipelines rather than emitted per pipeline: the
-        // part's own passes and its ring slot for the other Replace ride the same section
-        Assert.Equal(1, SectionsOn(ini, SkinnedIb("s0.bundle", "c_vesna01_body_lod0")));
-        Assert.Equal(1, SectionsOn(ini, SkinnedIb("sm.bundle", "c_vesna01_mate_lod0")));
-        Assert.Contains("run = CustomShaderRingBlock_vesna_body\n", SectionBody(ini, "[TextureOverride_Cap_vesna_body]"));
-        Assert.Contains("run = CustomShaderRingBlock_vesna_mate\n", SectionBody(ini, "[TextureOverride_Cap_vesna_mate]"));
-        Assert.Single(System.Text.RegularExpressions.Regex.Matches(ini, @"^\[CustomShaderRingBlock_vesna_body\]$",
-            System.Text.RegularExpressions.RegexOptions.Multiline));
-    }
-
-    [Fact]
-    public void Two_replaces_on_one_outfit_ride_one_capture_per_shared_tier()
-    {
-        // The tier walk claims on the pool part's terms, so it rides the same way: both pipelines reach
-        // both parts' lod1 tiers, and the second finds each hash held by the mesh it is claiming for.
-        var env = Rooted(MakeSkinnedEnv(poolMate: true, mateTier: true));
-        var p = NewProject("TwoOnOneTiers");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        AddReplaceTarget(p);
-        AddReplaceTarget(p, "c_vesna01_mate_lod0");
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        AssertNoDuplicateSections(ini);
-        AssertEveryReferencedFileShips(ini, r.OutDir);
-        HlslCheck.EveryShaderCompilesClean(ini, r.OutDir);
-        Assert.Equal(1, SectionsOn(ini, SkinnedIb("s1.bundle", "c_vesna01_body_lod1")));
-        Assert.Equal(1, SectionsOn(ini, SkinnedIb("smo.bundle", "c_vesna01_mate_lod1")));
-        // each tier's one section runs its own Replace's passes at that detail level, and the ring slot the
-        // other Replace reads it through
-        string bodyTier = SectionBody(ini, "[TextureOverride_Cap_vesna_body_lod1]");
-        Assert.Contains("run = CustomShaderPoseBlock_vesna_body_lod1_vesna_body\n", bodyTier);
-        Assert.Contains("run = CustomShaderPoseAnchorMat_vesna_body\n", PoseRouteEmissionTests.PoseBlock(ini, "vesna_body_lod1_vesna_body"));
-        Assert.Contains("run = CustomShaderRingBlock_vesna_body_lod1\n", bodyTier);
-        string mateTier = SectionBody(ini, "[TextureOverride_Cap_vesna_mate_lod1]");
-        Assert.Contains("run = CustomShaderPoseBlock_vesna_mate_lod1_vesna_mate\n", mateTier);
-        Assert.Contains("run = CustomShaderPoseAnchorMat_vesna_mate\n", PoseRouteEmissionTests.PoseBlock(ini, "vesna_mate_lod1_vesna_mate"));
-        Assert.Contains("run = CustomShaderRingBlock_vesna_mate_lod1\n", mateTier);
-        Assert.DoesNotContain("zz_done_", ini);
-    }
-
-    [Fact]
-    public void A_zero_use_tier_carrier_ships_suppression_only_without_recovery_machinery()
-    {
-        // The union palette is built from the POOLED parts' top LODs, while each part's other tiers are
-        // recovered against that same palette. Here the body's lod1 poses a cloth bone its own lod0 does
-        // not, so the pool the donor's weights ask for has no slot to pose that tier in. The cloth draws
-        // at lod1 too, so it can write that bone's row where the body's lod1 needs it.
-        var env = MakeSkinnedEnv(clothWearer: true, clothTier: true,
-            bodyTierBones: BodyBones.Append(ClothBones[0]).ToArray());
-        var p = NewProject("TierCover");
-        WriteDonorGlb();                     // rides the BODY's bones alone: the cloth is no donor's part
-        AddReplaceTarget(p);
-        var lines = new List<string>();
-
-        var r = ReleasedBuild.Build(p, env, _out, lines.Add, zip: false);
-
-        // the cloth part joins the pool, at its roster position
-        Assert.Contains(r.Diagnostics, d => d.StartsWith(
-            "pool (vesna_body): c_vesna01_body_lod0, c_vesna01_cloth_lod0", StringComparison.Ordinal));
-        // build-log only: the modder sees nothing about a part the mod doesn't change
-        Assert.Contains(r.Diagnostics, d => d.Contains("'c_vesna01_cloth_lod0' is built alongside")
-            && d.Contains("It is not changed"));
-        Assert.DoesNotContain(r.Infos, i => i.Contains("is built alongside"));
-
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        AssertNoDuplicateSections(ini);
-        // The draw section remains because routing/suppression ownership is independent of recovery.
-        Assert.Contains($"[TextureOverride_Cap_vesna_cloth]\nhash = {SkinnedIb("sc.bundle", "c_vesna01_cloth_lod0")}\nmatch_priority = 0\n{DrawGuard(ini, SkinnedIb("sc.bundle", "c_vesna01_cloth_lod0"))}", ini);
-        var clothSection = SectionBody(ini, "[TextureOverride_Cap_vesna_cloth]");
-        Assert.DoesNotContain("Resource_vesna_cloth_Posed", clothSection);
-        Assert.DoesNotContain("Resource_vesna_cloth_CB", clothSection);
-        Assert.DoesNotContain("[CustomShaderRecover_vesna_cloth_vesna_body]", ini);
-        Assert.False(File.Exists(Path.Combine(r.OutDir, "vesna_cloth_cpinv.buf")));
-        Assert.False(File.Exists(Path.Combine(r.OutDir, "vesna_cloth_map_vesna_body.buf")));
-        Assert.False(File.Exists(Path.Combine(r.OutDir, "recover_vesna_cloth_cs.hlsl")));
-        var paletteLine = Assert.Single(r.Diagnostics,
-            d => d.StartsWith("palette: vesna_body/vesna_cloth ", StringComparison.Ordinal));
-        Assert.Contains("0/2 rows used - ships nothing", paletteLine, StringComparison.Ordinal);
-        Assert.NotEmpty(SkipGuards(SectionBody(ini, "[TextureOverride_Cap_vesna_body]")));
-        // and the tier that needed it recovers rather than being left vanilla
-        Assert.Contains("[TextureOverride_Cap_vesna_body_lod1]", ini);
-    }
-
-    [Fact]
-    public void A_tier_bone_the_tier_never_poses_leaves_the_pool_alone()
-    {
-        // The body's lod1 TABLES a cloth bone that moves none of its vertices. A cloth that could have
-        // covered it stays out: the pool would have bought a capture, an operator and a cb slot to pose
-        // nothing, and the emitter has to build the tier's scatter map without that bone's union slot.
-        var env = MakeSkinnedEnv(clothWearer: true, clothTier: true,
-            bodyTierTabledOnly: new[] { ClothBones[0] });
-        var p = NewProject("TierTabledOnly");
-        WriteDonorGlb();
-        AddReplaceTarget(p);
-        var lines = new List<string>();
-
-        var r = ReleasedBuild.Build(p, env, _out, lines.Add, zip: false);
-
-        Assert.Contains(r.Diagnostics, d => d == "pool (vesna_body): c_vesna01_body_lod0 (anchor c_vesna01_body_lod0)");
-        Assert.DoesNotContain(r.Diagnostics, d => d.Contains("is built alongside"));
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        AssertNoDuplicateSections(ini);
-        Assert.DoesNotContain("[TextureOverride_Cap_vesna_cloth]", ini);
-        // the tier still recovers — the unposed bone cost it nothing
-        Assert.Contains("[TextureOverride_Cap_vesna_body_lod1]", ini);
-    }
-
-    [Fact]
-    public void A_carrier_from_another_outfit_state_classifies_merged_and_builds_with_a_friendly_warning()
-    {
-        // The only part carrying the bone the body's lod1 poses is the DORM cloth, which never draws in
-        // the frames this body draws in. Pooling it would pair the body's lod1 against a capture that
-        // never fires, so its table classifies the row as merged without becoming a pool source. This
-        // fixture has a null skeleton, pinning the build-log-only no-suffix diagnostic and its hash.
-        var tierBones = BodyBones.Append(ClothBones[0]).ToArray();
-        var env = MakeSkinnedEnv(clothWearer: true, clothTier: true, clothTail: "_Dorm",
-            bodyTierBones: tierBones);
-        var p = NewProject("TierCrossContext");
-        WriteDonorGlb();
-        AddReplaceTarget(p);
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        Assert.Equal(
-            CoreStrings.EmitterMergedTierWarning("body", "'cloth_Dorm'"),
-            Assert.Single(r.Warnings,
-                CatalogShape.Of(CoreStrings.EmitterMergedTierWarning(CatalogShape.Any, CatalogShape.Any)).IsMatch));
-        Assert.Contains(r.Diagnostics, d => d.Contains(
-            "affected part 'c_vesna01_body_lod0'; tier mesh 'c_vesna01_body_lod1'; owning parts "
-            + "'c_vesna01_cloth_lod0_Dorm'; bones no matching chain suffix (0x00000201)",
-            StringComparison.Ordinal));
-        var map = File.ReadAllBytes(Path.Combine(r.OutDir, "vesna_body_lod1_map_vesna_body.buf"));
-        AssertSentinelAtCompactBone(map, tierBones, ClothBones[0]);
-    }
-
-    [Fact]
-    public void A_carrier_that_does_not_draw_at_the_asking_tier_classifies_merged_and_builds()
-    {
-        // Same bone, same carrier, but the cloth ships only a top LOD: the tier chain would fall back to
-        // its lod0 recovery, whose capture a frame drawing only the body's lod1 never fires.
-        var tierBones = BodyBones.Append(ClothBones[0]).ToArray();
-        var env = MakeSkinnedEnv(clothWearer: true, bodyTierBones: tierBones);
-        var p = NewProject("TierNoLodMate");
-        WriteDonorGlb();
-        AddReplaceTarget(p);
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        Assert.Contains(r.Warnings, w => w.Contains(
-            "some geometry from 'cloth'", StringComparison.Ordinal));
-        var map = File.ReadAllBytes(Path.Combine(r.OutDir, "vesna_body_lod1_map_vesna_body.buf"));
-        AssertSentinelAtCompactBone(map, tierBones, ClothBones[0]);
-    }
-
-    [Fact]
-    public void A_tier_bone_no_readable_sibling_tables_classifies_lod1_only_and_builds_silently()
-    {
-        // Nothing in the outfit carries the bone, so there is no pool that poses this tier. The refusal
-        // says what was needed and not found rather than reporting a union that came up short.
-        var tierBones = BodyBones.Append(ClothBones[0]).ToArray();
-        var env = MakeSkinnedEnv(bodyTierBones: tierBones);
-        var p = NewProject("TierUncovered");
-        WriteDonorGlb();
-        AddReplaceTarget(p);
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        Assert.DoesNotContain(r.Warnings,
-            CatalogShape.Of(CoreStrings.EmitterMergedTierWarning(CatalogShape.Any, CatalogShape.Any)).IsMatch);
-        var map = File.ReadAllBytes(Path.Combine(r.OutDir, "vesna_body_lod1_map_vesna_body.buf"));
-        AssertSentinelAtCompactBone(map, tierBones, ClothBones[0]);
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void The_same_tier_world_warns_for_a_posing_sibling_and_is_silent_for_a_tabling_only_sibling(
-        bool siblingPoses)
-    {
-        var tierBones = BodyBones.Append(ClothBones[0]).ToArray();
-        var env = MakeSkinnedEnv(clothWearer: true,
-            bodyTierBones: tierBones,
-            clothBoneHashes: siblingPoses ? ClothBones : new[] { ClothBones[1] },
-            clothTabledOnly: siblingPoses ? null : new[] { ClothBones[0] });
-        var p = NewProject(siblingPoses ? "TierSiblingPoses" : "TierSiblingTables");
-        WriteDonorGlb();
-        AddReplaceTarget(p);
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        if (siblingPoses)
-            Assert.Contains(r.Warnings,
-                CatalogShape.Of(CoreStrings.EmitterMergedTierWarning(CatalogShape.Any, "'cloth'")).IsMatch);
-        else
-            Assert.DoesNotContain(r.Warnings,
-                CatalogShape.Of(CoreStrings.EmitterMergedTierWarning(CatalogShape.Any, CatalogShape.Any)).IsMatch);
-        var map = File.ReadAllBytes(Path.Combine(r.OutDir, "vesna_body_lod1_map_vesna_body.buf"));
-        AssertSentinelAtCompactBone(map, tierBones, ClothBones[0]);
-    }
-
-    [Fact]
-    public void A_merged_own_tier_keeps_the_chain_suffix_in_the_log_and_out_of_the_warning()
-    {
-        const string suffix = "Shoes01_L/Shoes02_L";
-        uint foldedBone = BoneTable.Hash(suffix);
-        var tierBones = BodyBones.Append(foldedBone).ToArray();
-        var skeleton = new SubjectSkeleton(new[]
-        {
-            new SubjectBone("Prefab", -1),
-            new SubjectBone("Toes_L", 0),
-            new SubjectBone("Shoes01_L", 1),
-            new SubjectBone("Shoes02_L", 2),
-        });
-        var env = MakeSkinnedEnv(clothWearer: true,
-            bodyTierBones: tierBones,
-            clothBoneHashes: new[] { foldedBone }, skeleton: skeleton);
-        var p = NewProject("TierMergedNamed");
-        WriteDonorGlb();
-        AddReplaceTarget(p);
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        string warning = Assert.Single(r.Warnings,
-            CatalogShape.Of(CoreStrings.EmitterMergedTierWarning(CatalogShape.Any, CatalogShape.Any)).IsMatch);
-        Assert.Equal(
-            CoreStrings.EmitterMergedTierWarning("body", "'cloth'"),
-            warning);
-        Assert.DoesNotContain("Shoes01_L/Shoes02_L", warning, StringComparison.Ordinal);
-        Assert.DoesNotContain(r.Warnings, w => w.Contains("0x", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(r.Diagnostics, d => d.Contains("tier mesh 'c_vesna01_body_lod1'", StringComparison.Ordinal)
-            && d.Contains($"'Shoes01_L/Shoes02_L' (0x{foldedBone:x8})", StringComparison.Ordinal));
-        var map = File.ReadAllBytes(Path.Combine(r.OutDir, "vesna_body_lod1_map_vesna_body.buf"));
-        AssertSentinelAtCompactBone(map, tierBones, foldedBone);
-    }
-
-    [Fact]
-    public void A_pool_mates_uncovered_tier_row_builds_silently_and_keeps_the_original_tier_draw()
-    {
-        var tierBones = MateBones.Append(ClothBones[0]).ToArray();
-        var env = MakeSkinnedEnv(poolMate: true, mateTier: true, mateTierBones: tierBones);
-        var p = NewProject("TierMateRow");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        AddReplaceTarget(p);
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        Assert.DoesNotContain(r.Warnings,
-            CatalogShape.Of(CoreStrings.EmitterMergedTierWarning(CatalogShape.Any, CatalogShape.Any)).IsMatch);
-        var map = File.ReadAllBytes(Path.Combine(r.OutDir, "vesna_mate_lod1_map_vesna_body.buf"));
-        AssertSentinelAtCompactBone(map, tierBones, ClothBones[0]);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        Assert.DoesNotContain("handling = skip",
-            SectionBody(ini, "[TextureOverride_Cap_vesna_mate_lod1]"));
-    }
-
-    [Fact]
-    public void A_target_merged_row_survives_a_mate_first_shared_tier_capture()
-    {
-        var sharedTierBones = MateBones.Append(ClothBones[0]).ToArray();
-        var targetTierBones = BodyBones.Append(ClothBones[0]).ToArray();
-        var env = Rooted(MakeSkinnedEnv(clothWearer: true, poolMate: true, mateTierTwin: true,
-            bodyTierBones: targetTierBones,
-            mateTierBones: sharedTierBones, mateOwnAlbedo: true, poolMateFirst: true,
-            mateTierBlendShapes: 1));
-        var p = NewProject("TierMateFirstSharedCapture");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        AddReplaceTarget(p);
-        var lines = new List<string>();
-
-        var r = ReleasedBuild.Build(p, env, _out, lines.Add, zip: false);
-
-        Assert.Contains(r.Diagnostics, d => d.StartsWith(
-            "pool (vesna_body): c_vesna01_mate_lod0, c_vesna01_body_lod0",
-            StringComparison.Ordinal));
-        Assert.Contains(CoreStrings.EmitterMergedTierWarning("body", "'cloth'"), r.Warnings);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        Assert.Contains("[TextureOverride_Cap_vesna_body_lod1]", ini);
-        var map = File.ReadAllBytes(Path.Combine(r.OutDir, "vesna_body_lod1_map_vesna_body.buf"));
-        AssertSentinelAtCompactBone(map, targetTierBones, ClothBones[0]);
-        // with the parts it takes rows from placed, the replacement draws each copy from its own pose
-        Assert.Contains(r.Diagnostics, d => d.StartsWith("vesna_body: copies of the replaced part each keep their own pose",
-            StringComparison.Ordinal));
-        AssertEveryReferencedFileShips(ini, r.OutDir);
-        HlslCheck.EveryShaderCompilesClean(ini, r.OutDir);
-    }
 
     /// <summary>Assert the semantic row by its bone identity in the expected compact source order. A length
     /// check cannot distinguish retaining this write-nothing row from pruning it and retaining another.</summary>
@@ -8082,22 +7415,23 @@ public class ModBuilderTests : IDisposable
     [Fact]
     public void Two_keyed_replaces_on_one_outfit_skip_each_part_under_its_own_key()
     {
-        // Each pipeline suppresses only the part IT replaces. The other pipeline pools that part for
-        // recovery, and a pooling pipeline that also suppressed it would put the mate's key on the body's
-        // skip: turning the mate off would leave the body's vanilla draw skipped by nobody's replacement.
+        // Each replacement suppresses only the part IT replaces: the mate's key on the body's skip would
+        // leave the body's original draw skipped by nobody's replacement whenever the mate was off.
         var env = Rooted(MakeSkinnedEnv(poolMate: true));
         var p = NewProject("TwoOnOneKeyed");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
+        WriteDonorGlb();
+        WriteDonorGlb("donor-mate.glb", MateBones);
         AddReplaceTarget(p);
         AddReplaceTarget(p, "c_vesna01_mate_lod0");
+        p.Targets[^1].ReplaceFile = "donor-mate.glb";
         p.SetChangeKey("Vesna", "VesnaSSR01", "c_vesna01_body_lod0", EditVerbs.Replace, "F6");
         p.SetChangeKey("Vesna", "VesnaSSR01", "c_vesna01_mate_lod0", EditVerbs.Replace, "F7");
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        var bodySkips = SkipGuards(SectionBody(ini, "[TextureOverride_Cap_vesna_body]"));
-        var mateSkips = SkipGuards(SectionBody(ini, "[TextureOverride_Cap_vesna_mate]"));
+        var bodySkips = SkipGuards(SectionBody(ini, "[TextureOverride_Skin_vesna_body]"));
+        var mateSkips = SkipGuards(SectionBody(ini, "[TextureOverride_Skin_vesna_mate]"));
         Assert.NotEmpty(bodySkips);
         Assert.NotEmpty(mateSkips);
         Assert.All(bodySkips, g =>
@@ -8110,37 +7444,10 @@ public class ModBuilderTests : IDisposable
             Assert.Contains("if $zz_key_f7 == 0", g);
             Assert.DoesNotContain("if $zz_key_f6 == 0", g);
         });
-        // each part's ring slot is written only while the OTHER part's Replace, the one reading it, is on
-        Assert.Contains("if $zz_key_f6 == 0\nrun = CustomShaderRingBlock_vesna_mate\n$zz_drew_vesna_mate = 1\n",
-            SectionBody(ini, "[TextureOverride_Cap_vesna_mate]"));
-        Assert.Contains("if $zz_key_f7 == 0\nrun = CustomShaderRingBlock_vesna_body\n$zz_drew_vesna_body = 1\n",
-            SectionBody(ini, "[TextureOverride_Cap_vesna_body]"));
-        // and the frame number advances while either is on
-        Assert.Contains("if ($zz_key_f6 == 0) || ($zz_key_f7 == 0)\nrun = CustomShaderPoseFrame\n", ini);
-    }
-
-    [Fact]
-    public void An_unkeyed_replace_does_not_unconditionally_skip_its_pool_mates_draw()
-    {
-        // The un-keyed pipeline's gate is always-on, so a suppression it contributed to the OTHER
-        // pipeline's part would collapse that part's skip to an unconditional one — the keyed part would
-        // vanish outright the moment its key is off: no vanilla draw and no replacement.
-        var env = MakeSkinnedEnv(poolMate: true);
-        var p = NewProject("TwoOnOneHalfKeyed");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
-        AddReplaceTarget(p);
-        AddReplaceTarget(p, "c_vesna01_mate_lod0");
-        p.SetChangeKey("Vesna", "VesnaSSR01", "c_vesna01_body_lod0", EditVerbs.Replace, "F6");
-
-        var r = ReleasedBuild.Build(p, env, _out, zip: false);
-
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        var bodySkips = SkipGuards(SectionBody(ini, "[TextureOverride_Cap_vesna_body]"));
-        var mateSkips = SkipGuards(SectionBody(ini, "[TextureOverride_Cap_vesna_mate]"));
-        Assert.NotEmpty(bodySkips);
-        Assert.All(bodySkips, g => Assert.Contains("if $zz_key_f6 == 0", g));
-        // the un-keyed pipeline's own target keeps its unconditional skip
-        Assert.Contains(mateSkips, g => g.Length == 0);
+        // each part's pass runs under no key: an element no draw reads shows nothing
+        Assert.DoesNotContain("zz_key", IniSection(ini, "[TextureOverride_SkinPass_vesna_body]"));
+        Assert.DoesNotContain("zz_key", IniSection(ini, "[TextureOverride_SkinPass_vesna_mate]"));
+        AssertNoDuplicateSections(ini);
     }
 
     [Fact]
@@ -8159,13 +7466,16 @@ public class ModBuilderTests : IDisposable
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
-        string body = SectionBody(ini, "[TextureOverride_Cap_vesna_body]");
+        string body = SectionBody(ini, "[TextureOverride_Skin_vesna_body]");
         Assert.All(SkipGuards(body), g =>
         {
             Assert.Contains("if $zz_key_f6 == 0", g);
             Assert.DoesNotContain("if $zz_key_f7 == 0", g);
+            // and it holds whether or not the pass wrote this copy's buffer
+            Assert.DoesNotContain(g, term => term.Contains("PoolSkin", StringComparison.Ordinal));
         });
-        Assert.Contains("if $zz_key_f6 == 0\nif $zz_key_f7 == 0\nrun = CustomShaderPoseBlock_vesna_body_", body);
+        Assert.Contains("if $zz_key_f6 == 0\nif $zz_key_f7 == 0\nif $PoolSkin_vesna_body[$zz_copy_vesna_body] == 1\n"
+            + "run = CommandListSkin_vesna_body\n", body);
     }
 
     [Fact]
@@ -8181,12 +7491,14 @@ public class ModBuilderTests : IDisposable
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
         string body = SectionBody(File.ReadAllText(Path.Combine(r.OutDir, "mod.ini")),
-            "[TextureOverride_Cap_vesna_body]");
+            "[TextureOverride_Skin_vesna_body]");
         Assert.NotEmpty(SkipGuards(body));
         Assert.All(SkipGuards(body), g =>
         {
             Assert.Contains("if $zz_key_f6 == 0", g);
             Assert.Contains("if $zz_key_f7 == 0", g);
+            // a copy the pass did not write keeps its original draw
+            Assert.Contains("if $PoolSkin_vesna_body[$zz_copy_vesna_body] == 1", g);
         });
     }
 
@@ -8224,9 +7536,11 @@ public class ModBuilderTests : IDisposable
     {
         var env = MakeSkinnedEnv(poolMate: true);
         var p = NewProject("StartDisagreement");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
+        WriteDonorGlb();
+        WriteDonorGlb("donor-mate.glb", MateBones);
         AddReplaceTarget(p);
         AddReplaceTarget(p, "c_vesna01_mate_lod0");
+        p.Targets[^1].ReplaceFile = "donor-mate.glb";
         p.SetChangeKey("Vesna", "VesnaSSR01", "c_vesna01_body_lod0", EditVerbs.Replace, "F7",
             startsOff: bodyStartsOff);
         p.SetChangeKey("Vesna", "VesnaSSR01", "c_vesna01_mate_lod0", EditVerbs.Replace, "F7",
@@ -8244,9 +7558,11 @@ public class ModBuilderTests : IDisposable
     {
         var env = MakeSkinnedEnv(poolMate: true);
         var p = NewProject("StartAgreement");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
+        WriteDonorGlb();
+        WriteDonorGlb("donor-mate.glb", MateBones);
         AddReplaceTarget(p);
         AddReplaceTarget(p, "c_vesna01_mate_lod0");
+        p.Targets[^1].ReplaceFile = "donor-mate.glb";
         p.SetChangeKey("Vesna", "VesnaSSR01", "c_vesna01_body_lod0", EditVerbs.Replace, "F7",
             startsOff: true);
         p.SetChangeKey("Vesna", "VesnaSSR01", "c_vesna01_mate_lod0", EditVerbs.Replace, "F7",
@@ -8463,7 +7779,7 @@ public class ModBuilderTests : IDisposable
         var env = MakeSkinnedEnv(midTier: true, midTierLod: "lodm0", midTierVerts: 24,
             poolMate: true, mateTierTwin: true, mateTierLod: "lodm0", mateOwnAlbedo: true);
         var p = NewProject("CrossPartMidGuard");
-        WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
+        WriteDonorGlb();
         AddReplaceTarget(p);
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
@@ -8492,7 +7808,7 @@ public class ModBuilderTests : IDisposable
             () => ReleasedBuild.Build(p, env, _out, zip: false));
 
         Assert.Matches(CatalogShape.Of(CoreStrings.BuildEditTwinOfMesh(CatalogShape.Any, CatalogShape.Any)), ex.Message);
-        Assert.Contains("c_vesna01_body_lod0", ex.Message);
+        Assert.Contains("'body'", ex.Message);
         Assert.Contains("mate", ex.Message);
     }
 }

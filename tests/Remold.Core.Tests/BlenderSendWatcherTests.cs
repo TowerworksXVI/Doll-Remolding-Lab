@@ -147,6 +147,39 @@ public class BlenderSendWatcherTests
         Assert.False(any);
     }
 
+    // ---- one send is one send, however many file events its sidecar raised ------
+
+    [Fact]
+    public void ASendTakenSlowlyIsOneEditAndNoError()
+    {
+        // Writing one sidecar raises more than one file event. When taking the send outlasts the window
+        // that collapses them, the later event arrives for a sidecar the first one already consumed. That
+        // is a send already taken, not a file that never finished writing.
+        using var t = new TempGame();
+        var glb = t.At("body1_lod0.glb");
+        MeshGltf.ExportGlb(Triangle("body1_lod0"), glb);
+
+        using var w = new BlenderSendWatcher(t.Root);
+        int received = 0;
+        string? error = null;
+        using var taken = new ManualResetEventSlim();
+        using var errored = new ManualResetEventSlim();
+        w.EditReceived += _ =>
+        {
+            Interlocked.Increment(ref received);
+            Thread.Sleep(700);   // past the window, so the sidecar's next event is read as a new one
+            taken.Set();
+        };
+        w.Error += (_, failure) => { error = failure.Message; errored.Set(); };
+
+        File.WriteAllText(BlenderBridge.SidecarPath(glb), "{\"source\":\"blender-send\"}");
+
+        Assert.True(taken.Wait(TimeSpan.FromSeconds(10)), "the watcher never took the send");
+        // long enough for a second read to spend its whole retry budget on the missing sidecar
+        Assert.False(errored.Wait(TimeSpan.FromMilliseconds(2500)), $"a taken send was reported: {error}");
+        Assert.Equal(1, Volatile.Read(ref received));
+    }
+
     // ---- a send that will never settle is reported, not waited out -------------
 
     [Fact]

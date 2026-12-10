@@ -129,7 +129,8 @@ public partial class MainWindow : Window
         if (DataContext is not MainWindowViewModel vm) return;
         if (!PickRowOpenTarget(e.Source as Control, out object? row)) return;
         e.Handled = true;
-        vm.OpenSubjectInEdit(row!);
+        if (row is GameSearchRowVm found) vm.GameSearch.Open(found);
+        else vm.OpenSubjectInEdit(row!);
     }
 
     /// <summary>Whether a double-click landing on <paramref name="source"/> means "open this row": yes
@@ -142,7 +143,7 @@ public partial class MainWindow : Window
     internal static bool PickRowOpenTarget(Control? source, out object? row)
     {
         row = source?.DataContext;
-        if (row is not (OutfitVm or CharacterVm { IsSingleOutfit: true })) return false;
+        if (row is not (OutfitVm or CharacterVm { IsSingleOutfit: true } or GameSearchRowVm)) return false;
         if (row is OutfitVm { IsLoading: true } or CharacterVm { IsLoading: true }) return false;
         bool sawContent = false;
         for (Visual? c = source; c is not null; c = c.GetVisualParent())

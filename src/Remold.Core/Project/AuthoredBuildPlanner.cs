@@ -155,6 +155,11 @@ public interface IAuthoredBuildBackend
     /// lists more materials than its mesh has submeshes draws the last submesh once per extra material, over
     /// one range. Null from a backend that cannot read the part: the build judges every tier again.</summary>
     string? StockDrawBlock(TargetSlot currentSlot) => null;
+
+    /// <summary>Whether replacing the geometry of this slot's mesh leaves the game's expressions off the
+    /// replacement: the mesh carries blend shapes, and the replacement is skinned from its bind pose. False
+    /// from a backend that cannot read the mesh.</summary>
+    bool ReplaceLosesExpressions(TargetSlot currentSlot) => false;
 }
 
 public sealed record PlannedBinding(
@@ -375,6 +380,7 @@ public static class AuthoredBuildPlanner
                     rows.Add(PlanMaterialEffect(backend, activation.Edit, effect, gate));
                 rows = RouteMaterialValues(project, backend, activation.Edit, rows, warnings, owners);
                 rows = DropGamePicturesOnReplacement(activation.Edit, rows, warnings, owners);
+                WarnExpressionsLost(backend, activation.Edit, rows, warnings, owners);
                 foreach (var row in rows)
                 {
                     partBindings.Add(row);
@@ -558,8 +564,7 @@ public static class AuthoredBuildPlanner
                 ?? value.AuthoredSlot.MaterialSlotIndex
                 ?? value.AuthoredSlot.SubmeshIndex
                 ?? -1;
-            if (position >= 0 && (value.CurrentSlot?.DrawIndexCount == 0
-                || counts is not null && position >= counts.Length))
+            if (position >= 0 && (value.CurrentSlot?.DrawIndexCount == 0 || NoFaceUses(position)))
             {
                 string warning = CoreStrings.PlanShadingValueNoFaces(EditName(edit), position);
                 warnings.Add(warning);
@@ -570,6 +575,22 @@ public static class AuthoredBuildPlanner
         return dropped.Count == 0 ? rows
             : rows.Select(row => dropped.TryGetValue(row, out string? reason)
                 ? Drop(row, reason) : row).ToList();
+
+        // No range of the replacement that holds triangles draws under the material. Where the install's
+        // own counts are known the ranges are folded as the build folds them (MaterialFold), so a range
+        // drawing under a later material than its own still counts for that one; where they are not, a
+        // range answers for its own position alone.
+        bool NoFaceUses(int position)
+        {
+            if (counts is null) return false;
+            if (replacement.CurrentSlot?.MaterialIndexCounts is not { Count: > 0 } stock)
+                return position >= counts.Length || counts[position] == 0;
+            for (int range = 0; range < counts.Length; range++)
+                if (counts[range] > 0 && MaterialFold.MaterialPosition(range, stock.Count,
+                        material => stock[material] > 0) == position)
+                    return false;
+            return true;
+        }
 
         static PlannedBinding Drop(PlannedBinding row, string reason) => row with
         {
@@ -640,6 +661,22 @@ public static class AuthoredBuildPlanner
         warnings.Add(warning);
         owners.Own(warning, edit.Id);
         return rows.Where(row => !pictures.Contains(row)).ToList();
+    }
+
+    /// <summary>A replacement of a mesh the game drives expressions on shows none of them: the edit says so,
+    /// once, as a warning that does not block. Asked of every geometry row the edit replaces and builds, so
+    /// a part whose expressions sit on one detail level only is still named.</summary>
+    private static void WarnExpressionsLost(IAuthoredBuildBackend backend, EditDefinition edit,
+        IReadOnlyList<PlannedBinding> rows, List<string> warnings, IssueOwners owners)
+    {
+        if (!rows.Any(row => row.AuthoredSlot.Input == TargetInputKind.Geometry
+                && !row.Decision.BlocksBuild
+                && row.EffectiveValue?.Kind is EffectiveValueKind.ProjectAsset or EffectiveValueKind.SourceGameSlot
+                && row.CurrentSlot is { } slot && backend.ReplaceLosesExpressions(slot)))
+            return;
+        string warning = CoreStrings.PlanReplaceLosesExpressions(ShownPartName(edit.Target));
+        warnings.Add(warning);
+        owners.Own(warning, edit.Id);
     }
 
     private sealed record AuthoredPlacement(PlanCondition Condition, string Name);
@@ -788,7 +825,9 @@ public static class AuthoredBuildPlanner
 
     /// <summary>What a plan line calls a part: <see cref="ShownPartToken"/> read in the UI language
     /// (<see cref="PartNames"/>).</summary>
-    internal static string ShownPartName(TargetPart part) => PartNames.Display(ShownPartToken(part));
+    internal static string ShownPartName(TargetPart part) =>
+        // a part that names no renderer is a single image's one image, called by the image's name
+        part.RendererSlot.Length == 0 ? part.Outfit : PartNames.Display(ShownPartToken(part));
 
     /// <summary>The renderer slot with the subject prefix and detail-level segment taken off, in the slot's
     /// own case; null for a slot that carries neither.</summary>

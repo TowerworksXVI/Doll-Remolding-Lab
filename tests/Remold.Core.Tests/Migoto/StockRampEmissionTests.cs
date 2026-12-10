@@ -19,7 +19,13 @@ public class StockRampEmissionTests : IDisposable
         "gf2-stock-ramp-" + Guid.NewGuid().ToString("N"));
 
     public StockRampEmissionTests() => Directory.CreateDirectory(_root);
-    public void Dispose() { try { Directory.Delete(_root, recursive: true); } catch { } }
+    /// <summary>Every build this test left behind is scanned for what would make the host check every draw
+    /// again after it, then removed.</summary>
+    public void Dispose()
+    {
+        try { PostCheckScan.AssertNoneUnder(_root); }
+        finally { try { Directory.Delete(_root, recursive: true); } catch { } }
+    }
 
     private static readonly IReadOnlyList<int> StockSlots = ShaderSlotPlan.Shipped.StockMaps;
     private static readonly IReadOnlyList<int> RampSlots = ShaderSlotPlan.Shipped.Ramp;
@@ -102,8 +108,9 @@ public class StockRampEmissionTests : IDisposable
         }
     }
 
-    /// <summary>Every ramp register is saved before anything binds, and put back after the draw only where
-    /// this section bound it: a section that bound nothing leaves the register to whoever did.</summary>
+    /// <summary>Every ramp register is saved before anything binds, and put back after the section's own draw
+    /// only where this section bound it: a section that bound nothing leaves the register to whoever did, and
+    /// leaves the game's draw alone.</summary>
     [Fact]
     public void Each_ramp_register_is_restored_only_where_the_section_bound_it()
     {
@@ -116,13 +123,18 @@ public class StockRampEmissionTests : IDisposable
             Assert.Contains($"[Resource_SrSave{s}]\n", ini);
             Assert.Contains($"local $zz_bt{s} = 0\n", section);
             Assert.Contains($"Resource_SrSave{s} = ref ps-t{s}\n", section);
-            Assert.Contains($"if $zz_bt{s} == 1\npost ps-t{s} = Resource_SrSave{s}\nendif\n", section);
-            Assert.DoesNotContain($"\npost ps-t{s} = Resource_SrSave{s}\n\n", section);
+            Assert.Contains($"if $zz_bt{s} == 1\nps-t{s} = Resource_SrSave{s}\nendif\n", section);
+            Assert.DoesNotContain($"\nps-t{s} = Resource_SrSave{s}\n\n", section);
         }
-        // the saves come before the range test, the restores after it closes
+        Assert.DoesNotContain("post ", section);
+        // the saves come before the range test; the section's own draw, where it bound anything, and the
+        // restores after it closes
         int range = section.IndexOf("if first_index ==", StringComparison.Ordinal);
+        int redraw = section.IndexOf("\nif $zz_skip == 0 && (" + string.Join(" || ", RampSlots.Order().Select(s => $"$zz_bt{s} == 1"))
+            + ")\n" + SharedNoPostTests.Redraw, StringComparison.Ordinal);
         Assert.True(section.IndexOf($"Resource_SrSave{RampSlots[0]} = ref", StringComparison.Ordinal) < range);
-        Assert.True(section.IndexOf($"post ps-t{RampSlots[0]}", StringComparison.Ordinal) > range);
+        Assert.True(redraw > range, $"range {range}, redraw {redraw}");
+        Assert.True(section.IndexOf($"\nps-t{RampSlots[0]} = Resource_SrSave", StringComparison.Ordinal) > redraw);
         // and nothing is saved outside the ramp's own range: the picture maps are untouched here
         foreach (int s in StockSlots.Except(RampSlots))
             Assert.DoesNotContain($"[Resource_SrSave{s}]", ini);
@@ -167,7 +179,11 @@ public class StockRampEmissionTests : IDisposable
         Assert.Contains($"if ${ModKeys.VariableFor("F6")} == 0\n"
             + $"if ${ModKeys.VariableFor("F7")} == 0\nif $zz_gate_vesna == 1\n", section);
         foreach (int s in RampSlots)
-            Assert.Contains($"if $zz_bt{s} == 1\npost ps-t{s} = Resource_SrSave{s}\nendif\n", section);
+            Assert.Contains($"if $zz_bt{s} == 1\nps-t{s} = Resource_SrSave{s}\nendif\n", section);
+        // the section's own draw stands on what it bound, never on a key: with the gates off nothing is
+        // bound and the game's draw runs alone
+        Assert.Contains("\nif $zz_skip == 0 && ($zz_bt", section);
+        Assert.DoesNotContain("$zz_key_", section[section.IndexOf("\nif $zz_skip == 0 && (", StringComparison.Ordinal)..]);
         // the keys the emission declares include the bind's own
         Assert.Contains($"global ${ModKeys.VariableFor("F7")} = 0\n", ini);
     }
@@ -231,7 +247,8 @@ public class StockRampEmissionTests : IDisposable
         Assert.True(section.IndexOf("= Resource_Rtx0\n", StringComparison.Ordinal) > second);
         // one save/restore pair for the section, whatever it carries
         Assert.Equal(1, Count(ini, $"Resource_SrSave{RampSlots[0]} = ref ps-t{RampSlots[0]}\n"));
-        Assert.Equal(1, Count(ini, $"post ps-t{RampSlots[0]} = Resource_SrSave{RampSlots[0]}\n"));
+        Assert.Equal(1, Count(ini, $"\nps-t{RampSlots[0]} = Resource_SrSave{RampSlots[0]}\n"));
+        Assert.Equal(1, Count(ini, "draw = from_caller\n"));
     }
 
     /// <summary>The part's other LOD tiers each draw on a mesh of their own, and each takes its own
@@ -310,19 +327,23 @@ public class StockRampEmissionTests : IDisposable
     }
 
     /// <summary>…and each register the section can touch is put back exactly once, from the save of the
-    /// family that took it first. Post commands run in source order, so a register named twice is restored
+    /// family that took it first. Restores run in source order, so a register named twice would be restored
     /// from whichever restore came last.</summary>
     [Fact]
     public void A_section_carrying_both_restores_each_register_once()
     {
         var restores = BothSection().Split('\n').Select(l => l.Trim())
-            .Where(l => l.StartsWith("post ps-t", StringComparison.Ordinal)).ToList();
+            .Where(l => l.StartsWith("ps-t", StringComparison.Ordinal)
+                && (l.Contains("= Resource_RtxSave", StringComparison.Ordinal)
+                    || l.Contains("= Resource_SrSave", StringComparison.Ordinal))).ToList();
 
         var registers = restores
-            .Select(l => int.Parse(l["post ps-t".Length..].Split(' ')[0])).ToList();
+            .Select(l => int.Parse(l["ps-t".Length..].Split(' ')[0])).ToList();
         Assert.Equal(StockSlots.Union(RampSlots).OrderBy(s => s), registers.OrderBy(s => s));
         foreach (int s in StockSlots)
-            Assert.Contains($"post ps-t{s} = Resource_RtxSave{s}", restores);
+            Assert.Contains($"ps-t{s} = Resource_RtxSave{s}", restores);
+        // one draw of the game's draw for the whole section, whatever it carries
+        Assert.Single(BothSection().Split('\n'), l => l == "draw = from_caller");
     }
 
     /// <summary>A scoped bind raises the bound flag of the register it wrote, the same as a ramp bind.</summary>

@@ -229,6 +229,12 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   <data name="BlenderOpenedEditMissing" xml:space="preserve">
     <value>打开此部件所用的修改已不存在。没有任何更改。</value>
   </data>
+  <data name="BlenderOpenedPart" xml:space="preserve">
+    <value>已在Blender中打开部件。</value>
+  </data>
+  <data name="BlenderOpenedParts" xml:space="preserve">
+    <value>已在Blender中打开部件。</value>
+  </data>
   <data name="BlenderPartMeshNotFound" xml:space="preserve">
     <value>找不到{0}的网格。</value>
   </data>
@@ -273,6 +279,15 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   </data>
   <data name="BlenderReturnModClosed" xml:space="preserve">
     <value>Blender为“{0}”传回了更改。打开“{0}”以应用这些更改。</value>
+  </data>
+  <data name="BlenderReturnOffTable" xml:space="preserve">
+    <value>从Blender传回的“{0}”绑定了该部件没有的骨骼：{1}。在Blender中将这些顶点绑定到该部件自己的骨骼，然后重新发送网格。</value>
+  </data>
+  <data name="BlenderReturnOffTableBone_One" xml:space="preserve">
+    <value>“{0}”（{1}个顶点）</value>
+  </data>
+  <data name="BlenderReturnOffTableBone_Other" xml:space="preserve">
+    <value>“{0}”（{1}个顶点）</value>
   </data>
   <data name="BlenderReturnReadRefused" xml:space="preserve">
     <value>无法读取从Blender传回的文件：{0}没有任何更改。</value>
@@ -352,11 +367,23 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   <data name="BlenderUvBaselineUnreadable" xml:space="preserve">
     <value>无法读取打开{0}时所用的文件，因此保留了传回的所有UV层。</value>
   </data>
-  <data name="BlenderWardrobeUnreadable" xml:space="preserve">
-    <value>无法读取游戏的衣装表，因此本次会话中可绘制权重的骨骼可能少于生成时实际接受的骨骼。</value>
-  </data>
   <data name="Browse" xml:space="preserve">
     <value>浏览…</value>
+  </data>
+  <data name="BuildAboutGpuSkinning" xml:space="preserve">
+    <value>关于GPU蒙皮</value>
+  </data>
+  <data name="BuildAboutGpuSkinningBuild" xml:space="preserve">
+    <value>“生成”会生成适用于GPU蒙皮的Mod。替换网格的Mod通常需要开启GPU蒙皮，并使用基于XXMI 1.2.3或更高版本的Mod加载器。昙花Mod加载器和MIMITools两者都具备。</value>
+  </data>
+  <data name="BuildAboutGpuSkinningCompatibility" xml:space="preserve">
+    <value>“以兼容模式生成”会生成无需GPU蒙皮即可运行的Mod。它可能较慢，并且无法替换脸或带弹簧骨骼的部件。</value>
+  </data>
+  <data name="BuildAboutGpuSkinningTitle" xml:space="preserve">
+    <value>GPU蒙皮</value>
+  </data>
+  <data name="BuildAboutGpuSkinningWhat" xml:space="preserve">
+    <value>GPU蒙皮是一项游戏设置。它在游戏中默认关闭，Mod加载器可以将其开启。</value>
   </data>
   <data name="BuildAddEditMenu" xml:space="preserve">
     <value>＋ 添加修改 ▾</value>
@@ -424,6 +451,18 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   <data name="BuildChipRemoveTip" xml:space="preserve">
     <value>从此处移除此修改。</value>
   </data>
+  <data name="BuildCompatibilityButton" xml:space="preserve">
+    <value>以兼容模式生成</value>
+  </data>
+  <data name="BuildCompatibilityCantReplace" xml:space="preserve">
+    <value>“{0}”只能在GPU蒙皮下替换：{1}。</value>
+  </data>
+  <data name="BuildCompatibilityReady" xml:space="preserve">
+    <value>生成无需GPU蒙皮即可运行的Mod。</value>
+  </data>
+  <data name="BuildCompatibilitySame" xml:space="preserve">
+    <value>不需要。此Mod本来就无需GPU蒙皮即可运行。</value>
+  </data>
   <data name="BuildCountBlocked" xml:space="preserve">
     <value>受阻{0}</value>
   </data>
@@ -484,8 +523,14 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   <data name="BuildEditsTitle" xml:space="preserve">
     <value>修改</value>
   </data>
+  <data name="BuildFailedDiskFull" xml:space="preserve">
+    <value>磁盘已满。释放一些空间，然后再次生成</value>
+  </data>
+  <data name="BuildFailedFileInUse" xml:space="preserve">
+    <value>生成读取或写入的某个文件正在其他程序中打开，或为只读。关闭正在使用Mod文件的程序，然后再次生成</value>
+  </data>
   <data name="BuildFailedPlainly" xml:space="preserve">
-    <value>无法生成此Mod</value>
+    <value>发生意外错误。向开发者报告此问题，并附上生成日志</value>
   </data>
   <data name="BuildFixLoaderPath" xml:space="preserve">
     <value>修复3DMigoto路径…</value>
@@ -679,6 +724,9 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   <data name="BuildReadyLead" xml:space="preserve">
     <value>就绪：</value>
   </data>
+  <data name="BuildReadyNeedsGpuSkinning" xml:space="preserve">
+    <value>生成Mod文件夹和用于分享的压缩包。该Mod只能在开启GPU蒙皮且使用XXMI 1.2.3或更高版本时运行。</value>
+  </data>
   <data name="BuildRemoveStateEmpty" xml:space="preserve">
     <value>此状态中没有修改。</value>
   </data>
@@ -850,6 +898,9 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   <data name="EditBoundTo" xml:space="preserve">
     <value>{0}现在是{1}的{2}。</value>
   </data>
+  <data name="EditCompatibilityWarning" xml:space="preserve">
+    <value>此修改无法在不使用GPU蒙皮的情况下生成：{0}。</value>
+  </data>
   <data name="EditCopied" xml:space="preserve">
     <value>已为{0}创建副本。</value>
   </data>
@@ -952,6 +1003,9 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   <data name="EditEditCount_Other" xml:space="preserve">
     <value>{0}项修改</value>
   </data>
+  <data name="EditExpressionsWarning" xml:space="preserve">
+    <value>新网格在游戏中不会改变表情。</value>
+  </data>
   <data name="EditFallbackName" xml:space="preserve">
     <value>该修改</value>
   </data>
@@ -1044,6 +1098,9 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   </data>
   <data name="EditNotUsedYet" xml:space="preserve">
     <value>尚未使用。</value>
+  </data>
+  <data name="EditOffTableWarning" xml:space="preserve">
+    <value>无法生成此修改。新网格绑定了该部件没有的骨骼：{0}。在Blender中将这些顶点绑定到该部件自己的骨骼，然后重新发送网格。</value>
   </data>
   <data name="EditOpenAllFirstEditTip" xml:space="preserve">
     <value>每个部件从其生效的修改或第一项修改打开；没有修改的部件按原样打开。</value>
@@ -1152,6 +1209,21 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   </data>
   <data name="EditShadingLabel" xml:space="preserve">
     <value>着色</value>
+  </data>
+  <data name="EditSharedImages_One" xml:space="preserve">
+    <value>贴图与另外{0}个对象共用</value>
+  </data>
+  <data name="EditSharedImages_Other" xml:space="preserve">
+    <value>贴图与另外{0}个对象共用</value>
+  </data>
+  <data name="EditSharedMesh_One" xml:space="preserve">
+    <value>网格与另外{0}个对象共用</value>
+  </data>
+  <data name="EditSharedMesh_Other" xml:space="preserve">
+    <value>网格与另外{0}个对象共用</value>
+  </data>
+  <data name="EditSharingUnknown" xml:space="preserve">
+    <value>在游戏搜索标签页中搜索游戏之前，无法得知还有哪些对象使用此部件的网格和贴图。</value>
   </data>
   <data name="EditShowInFolder" xml:space="preserve">
     <value>在文件夹中显示</value>
@@ -1268,6 +1340,69 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   </data>
   <data name="GameRunningNoticeDetail" xml:space="preserve">
     <value>游戏打开时无法读取其文件。关闭游戏，然后重新扫描。</value>
+  </data>
+  <data name="GameSearchButton" xml:space="preserve">
+    <value>搜索</value>
+  </data>
+  <data name="GameSearchFilesUnreadable" xml:space="preserve">
+    <value>无法搜索游戏：部分游戏文件无法读取。</value>
+  </data>
+  <data name="GameSearchImageNoHash" xml:space="preserve">
+    <value>Mod无法替换此格式的贴图。</value>
+  </data>
+  <data name="GameSearchImageNotEditable" xml:space="preserve">
+    <value>无法编辑此格式的贴图。</value>
+  </data>
+  <data name="GameSearchImageSize" xml:space="preserve">
+    <value>{0}×{1}</value>
+  </data>
+  <data name="GameSearchImages" xml:space="preserve">
+    <value>贴图</value>
+  </data>
+  <data name="GameSearchInMod" xml:space="preserve">
+    <value>此Mod中</value>
+  </data>
+  <data name="GameSearchKindGameModel" xml:space="preserve">
+    <value>游戏模型</value>
+  </data>
+  <data name="GameSearchKindImage" xml:space="preserve">
+    <value>贴图</value>
+  </data>
+  <data name="GameSearchLimit" xml:space="preserve">
+    <value>显示前{0:N0}个对象，共{1:N0}个。</value>
+  </data>
+  <data name="GameSearchMeshes" xml:space="preserve">
+    <value>网格</value>
+  </data>
+  <data name="GameSearchModelUnreadable" xml:space="preserve">
+    <value>无法读取此模型的任何部件。</value>
+  </data>
+  <data name="GameSearchMoreNames" xml:space="preserve">
+    <value>{0}，另有{1:N0}个</value>
+  </data>
+  <data name="GameSearchNotStored" xml:space="preserve">
+    <value>无法保存搜索读取的内容，下次启动时将重新读取游戏文件。</value>
+  </data>
+  <data name="GameSearchParts_One" xml:space="preserve">
+    <value>{0:N0}个部件</value>
+  </data>
+  <data name="GameSearchParts_Other" xml:space="preserve">
+    <value>{0:N0}个部件</value>
+  </data>
+  <data name="GameSearchQuery" xml:space="preserve">
+    <value>网格或贴图名称</value>
+  </data>
+  <data name="GameSearchReading" xml:space="preserve">
+    <value>正在读取游戏文件…{0:N0}/{1:N0}</value>
+  </data>
+  <data name="GameSearchStopped" xml:space="preserve">
+    <value>已停止搜索。</value>
+  </data>
+  <data name="GameSearchVertices_One" xml:space="preserve">
+    <value>{0:N0}个顶点</value>
+  </data>
+  <data name="GameSearchVertices_Other" xml:space="preserve">
+    <value>{0:N0}个顶点</value>
   </data>
   <data name="GameUsingFiles" xml:space="preserve">
     <value>游戏正在使用这些文件。关闭游戏后再试。</value>
@@ -1556,6 +1691,9 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   <data name="MapNoDrawableCarrier" xml:space="preserve">
     <value>此部件上没有任何内容使用此材质绘制，因此这里的图片不会被使用。</value>
   </data>
+  <data name="MapNoFacesUseMaterial" xml:space="preserve">
+    <value>替换网格中没有使用此材质的面，因此这里的图片不会被使用。</value>
+  </data>
   <data name="MapNoPreview" xml:space="preserve">
     <value>无预览</value>
   </data>
@@ -1703,12 +1841,6 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   <data name="ModNameWatermark" xml:space="preserve">
     <value>Mod名称</value>
   </data>
-  <data name="MoreTextures_One" xml:space="preserve">
-    <value>另外{0}张贴图</value>
-  </data>
-  <data name="MoreTextures_Other" xml:space="preserve">
-    <value>另外{0}张贴图</value>
-  </data>
   <data name="NoPictureBehindSlot" xml:space="preserve">
     <value>这里还没有图片。将.png拖放到此卡片上即可添加。</value>
   </data>
@@ -1762,6 +1894,12 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   </data>
   <data name="OpenedModEdits_Other" xml:space="preserve">
     <value>已打开“{0}”。{1}项修改。</value>
+  </data>
+  <data name="OpenTexturesUnread_One" xml:space="preserve">
+    <value>无法读取{2}上{1}的{0}。它不会在Blender中显示，在Mod中保持不变。</value>
+  </data>
+  <data name="OpenTexturesUnread_Other" xml:space="preserve">
+    <value>无法读取{2}上{1}的{0}。它们不会在Blender中显示，在Mod中保持不变。</value>
   </data>
   <data name="OutfitsUnreadableDetail_One" xml:space="preserve">
     <value>无法读取{0}个衣装，因此未列出。使用“工具 · 重新扫描游戏文件”重试。</value>
@@ -1840,6 +1978,12 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   </data>
   <data name="PickTabEnemiesCount" xml:space="preserve">
     <value>敌人（{0}）</value>
+  </data>
+  <data name="PickTabGameSearch" xml:space="preserve">
+    <value>游戏搜索</value>
+  </data>
+  <data name="PickTabGameSearchCount" xml:space="preserve">
+    <value>游戏搜索（{0}）</value>
   </data>
   <data name="PickTabSupportTeams" xml:space="preserve">
     <value>支援小队</value>
@@ -1998,6 +2142,12 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   </data>
   <data name="RampPickerTitle" xml:space="preserve">
     <value>选择渐变贴图</value>
+  </data>
+  <data name="RampPickerUnread_One" xml:space="preserve">
+    <value>无法读取{0}个渐变贴图。该贴图未列出。</value>
+  </data>
+  <data name="RampPickerUnread_Other" xml:space="preserve">
+    <value>无法读取{0}个渐变贴图。这些贴图未列出。</value>
   </data>
   <data name="RampRequirement" xml:space="preserve">
     <value>渐变贴图是256×16 RGBAHalf格式的.dds。</value>
@@ -2629,12 +2779,6 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   <data name="SupportTeamListUnreadableDetail" xml:space="preserve">
     <value>无法读取支援小队列表，因此支援小队标签页为空。使用“工具 · 重新扫描游戏文件”重试。</value>
   </data>
-  <data name="TexturesUnreadable_One" xml:space="preserve">
-    <value>无法读取{0}。该材质以无贴图方式打开。</value>
-  </data>
-  <data name="TexturesUnreadable_Other" xml:space="preserve">
-    <value>无法读取{0}。这些材质以无贴图方式打开。</value>
-  </data>
   <data name="UntitledModDisplay" xml:space="preserve">
     <value>未命名Mod</value>
   </data>
@@ -2667,5 +2811,17 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   </data>
   <data name="ZipFilesFilter" xml:space="preserve">
     <value>Zip压缩包</value>
+  </data>
+  <data name="GameSearchKindScene" xml:space="preserve">
+    <value>场景</value>
+  </data>
+  <data name="GameSearchKindMesh" xml:space="preserve">
+    <value>网格</value>
+  </data>
+  <data name="GameSearchSceneUnreadable" xml:space="preserve">
+    <value>无法读取此场景的任何部件。</value>
+  </data>
+  <data name="GameSearchMeshUnreadable" xml:space="preserve">
+    <value>无法读取此网格。</value>
   </data>
 </root>

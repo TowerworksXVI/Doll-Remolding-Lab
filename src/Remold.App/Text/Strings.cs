@@ -140,6 +140,10 @@ public static class Strings
     public static string BlenderOpenAllReady => Catalog.Get(Rm, nameof(BlenderOpenAllReady));
     /// <summary>error · ② Edit page status line, when the edit a part was opened from no longer exists · "The edit this part was opened from no longer exists. Nothing was changed."</summary>
     public static string BlenderOpenedEditMissing => Catalog.Get(Rm, nameof(BlenderOpenedEditMissing));
+    /// <summary>status · ② Edit page status line, after one part opens in Blender · "Opened the part in Blender."</summary>
+    public static string BlenderOpenedPart => Catalog.Get(Rm, nameof(BlenderOpenedPart));
+    /// <summary>status · ② Edit page status line, after several parts open in Blender · "Opened the parts in Blender."</summary>
+    public static string BlenderOpenedParts => Catalog.Get(Rm, nameof(BlenderOpenedParts));
     /// <summary>error · ② Edit page status line, when a part's mesh cannot be found for Blender · "Couldn't find {0}'s mesh." · {0}=part name</summary>
     public static string BlenderPartMeshNotFound(object? partName) => Catalog.Format(Rm, nameof(BlenderPartMeshNotFound), partName);
     /// <summary>status · ② Edit page status line, after Open in Blender on a part that cannot come back · "This part cannot be sent back from Blender."</summary>
@@ -170,6 +174,12 @@ public static class Strings
     public static string BlenderReturnLost(object? modName) => Catalog.Format(Rm, nameof(BlenderReturnLost), modName);
     /// <summary>status · ② Edit page status line, when Blender sends back for a mod that is not open · "Blender sent back changes for '{0}'. Open '{0}' to apply them." · {0}=mod name</summary>
     public static string BlenderReturnModClosed(object? modName) => Catalog.Format(Rm, nameof(BlenderReturnModClosed), modName);
+    /// <summary>error · ② Edit page status line, when a part of a Blender send weights a bone outside its own and is not taken · "'{0}' came back weighted to bones the part doesn't have: {1}. Weight those vertices to the part's own bones in Blender, then send the mesh back." · {0}=part name; {1}=the bones, each with its vertex count, as a list</summary>
+    public static string BlenderReturnOffTable(object? partName, object? theBonesEachWithItsVertexCountAsAList) => Catalog.Format(Rm, nameof(BlenderReturnOffTable), partName, theBonesEachWithItsVertexCountAsAList);
+    /// <summary>error · ② Edit page status line, one entry of the bone list inside BlenderReturnOffTable, one vertex · "'{0}' ({1} vertex)" · {0}=bone name as Blender lists it; {1}=count of vertices, 1</summary>
+    public static string BlenderReturnOffTableBone_One(object? boneNameAsBlenderListsIt, object? countOfVertices1) => Catalog.Format(Rm, nameof(BlenderReturnOffTableBone_One), boneNameAsBlenderListsIt, countOfVertices1);
+    /// <summary>error · ② Edit page status line, one entry of the bone list inside BlenderReturnOffTable, several vertices · "'{0}' ({1} vertices)" · {0}=bone name as Blender lists it; {1}=count of vertices</summary>
+    public static string BlenderReturnOffTableBone_Other(object? boneNameAsBlenderListsIt, object? countOfVertices) => Catalog.Format(Rm, nameof(BlenderReturnOffTableBone_Other), boneNameAsBlenderListsIt, countOfVertices);
     /// <summary>error · ② Edit page status line, when the model refuses a Blender send while reading it · "Couldn't read the file sent back from Blender: {0} Nothing was changed." · {0}=the reason, a whole sentence</summary>
     public static string BlenderReturnReadRefused(object? theReasonAWholeSentence) => Catalog.Format(Rm, nameof(BlenderReturnReadRefused), theReasonAWholeSentence);
     /// <summary>error · ② Edit page status line, when the model refuses a Blender send · "Couldn't apply the file sent back from Blender: {0} Nothing was changed." · {0}=the reason, a whole sentence</summary>
@@ -222,10 +232,18 @@ public static class Strings
     public static string BlenderUnchangedParts_Other(object? numberOfParts) => Catalog.Format(Rm, nameof(BlenderUnchangedParts_Other), numberOfParts);
     /// <summary>note · ② Edit page, a part's return warnings, when the opened file cannot be read · "Couldn't read the file {0} was opened from, so every UV layer that came back was kept." · {0}=part name</summary>
     public static string BlenderUvBaselineUnreadable(object? partName) => Catalog.Format(Rm, nameof(BlenderUvBaselineUnreadable), partName);
-    /// <summary>note · ② Edit page status line and the Blender session notes, when the wardrobe tables cannot be read · "Could not read the game's wardrobe tables, so this session may offer fewer bones to paint on than a build would accept."</summary>
-    public static string BlenderWardrobeUnreadable => Catalog.Get(Rm, nameof(BlenderWardrobeUnreadable));
     /// <summary>button · Settings window rows, ③ Build page Preview panel and ② Edit page map cards, the Browse button · "Browse…"</summary>
     public static string Browse => Catalog.Get(Rm, nameof(Browse));
+    /// <summary>tooltip · ③ Build page, footer, the info mark directly after Build in compatibility mode, which opens the GPU skinning explainer · "About GPU skinning"</summary>
+    public static string BuildAboutGpuSkinning => Catalog.Get(Rm, nameof(BuildAboutGpuSkinning));
+    /// <summary>note · ③ Build page, the GPU skinning explainer, second paragraph: what the Build button makes · "Build makes a mod for GPU skinning. A mod that replaces a mesh usually needs GPU skinning on and a mod loader based on XXMI 1.2.3 or later. Epiphyllum Mod Loader and MIMITools have both."</summary>
+    public static string BuildAboutGpuSkinningBuild => Catalog.Get(Rm, nameof(BuildAboutGpuSkinningBuild));
+    /// <summary>note · ③ Build page, the GPU skinning explainer, third paragraph: what the Build in compatibility mode button makes · "Build in compatibility mode makes a mod that runs without GPU skinning. It can be slower, and it cannot replace a face or a part with spring bones."</summary>
+    public static string BuildAboutGpuSkinningCompatibility => Catalog.Get(Rm, nameof(BuildAboutGpuSkinningCompatibility));
+    /// <summary>title · ③ Build page, the GPU skinning explainer, its heading · "GPU skinning"</summary>
+    public static string BuildAboutGpuSkinningTitle => Catalog.Get(Rm, nameof(BuildAboutGpuSkinningTitle));
+    /// <summary>note · ③ Build page, the GPU skinning explainer, first paragraph: what GPU skinning is · "GPU skinning is a game setting. It is off in the original game, and a mod loader can turn it on."</summary>
+    public static string BuildAboutGpuSkinningWhat => Catalog.Get(Rm, nameof(BuildAboutGpuSkinningWhat));
     /// <summary>button · ③ Build page, Behavior panel, under Always and under each state · "＋ Add edit ▾"</summary>
     public static string BuildAddEditMenu => Catalog.Get(Rm, nameof(BuildAddEditMenu));
     /// <summary>button · ③ Build page, Behavior panel, under a key group's states · "＋ State"</summary>
@@ -270,6 +288,14 @@ public static class Strings
     public static string BuildChipOpenTip => Catalog.Get(Rm, nameof(BuildChipOpenTip));
     /// <summary>tooltip · ③ Build page, Behavior panel, an edit chip's remove button · "Remove this edit from here."</summary>
     public static string BuildChipRemoveTip => Catalog.Get(Rm, nameof(BuildChipRemoveTip));
+    /// <summary>button · ③ Build page, footer, directly after Build · "Build in compatibility mode"</summary>
+    public static string BuildCompatibilityButton => Catalog.Get(Rm, nameof(BuildCompatibilityButton));
+    /// <summary>tooltip · ③ Build page, the Build in compatibility mode button, when the mod replaces a part that mode cannot build · "'{0}' can only be replaced with GPU skinning: {1}." · {0}=the first such part; {1}=why, a clause</summary>
+    public static string BuildCompatibilityCantReplace(object? theFirstSuchPart, object? whyAClause) => Catalog.Format(Rm, nameof(BuildCompatibilityCantReplace), theFirstSuchPart, whyAClause);
+    /// <summary>tooltip · ③ Build page, the Build in compatibility mode button, when it can build · "Build the mod so it runs without GPU skinning."</summary>
+    public static string BuildCompatibilityReady => Catalog.Get(Rm, nameof(BuildCompatibilityReady));
+    /// <summary>tooltip · ③ Build page, the Build in compatibility mode button, when the mod replaces no part the game skins · "Not needed. This mod already runs without GPU skinning."</summary>
+    public static string BuildCompatibilitySame => Catalog.Get(Rm, nameof(BuildCompatibilitySame));
     /// <summary>label · ③ Build page footer counts and the build check list's Blocked heading · "Blocked {0}" · {0}=number of blocking problems</summary>
     public static string BuildCountBlocked(object? numberOfBlockingProblems) => Catalog.Format(Rm, nameof(BuildCountBlocked), numberOfBlockingProblems);
     /// <summary>label · ③ Build page footer counts and the build check list's Info heading · "Info {0}" · {0}=number of notes</summary>
@@ -310,7 +336,11 @@ public static class Strings
     public static string BuildEditsNeedAttention => Catalog.Get(Rm, nameof(BuildEditsNeedAttention));
     /// <summary>label · ③ Build page, Edits panel title · "Edits"</summary>
     public static string BuildEditsTitle => Catalog.Get(Rm, nameof(BuildEditsTitle));
-    /// <summary>error · ③ Build page footer, after Build stopped:, when the build stopped without a reason of its own · "this mod couldn't be built"</summary>
+    /// <summary>error · ③ Build page footer, after Build stopped:, when a file the build writes did not fit on the disk · "the disk is full. Free some space, then build again"</summary>
+    public static string BuildFailedDiskFull => Catalog.Get(Rm, nameof(BuildFailedDiskFull));
+    /// <summary>error · ③ Build page footer, after Build stopped:, when Windows refused the build a file it reads or writes · "a file the build reads or writes is open in another program, or is read-only. Close any program using the mod's files, then build again"</summary>
+    public static string BuildFailedFileInUse => Catalog.Get(Rm, nameof(BuildFailedFileInUse));
+    /// <summary>error · ③ Build page footer, after Build stopped:, when the build stopped on an error it has no sentence for · "an unexpected error occurred. Report it to the developer with the build log"</summary>
     public static string BuildFailedPlainly => Catalog.Get(Rm, nameof(BuildFailedPlainly));
     /// <summary>button · ③ Build page footer, in place of Install, when the 3DMigoto loader is not usable · "Fix 3DMigoto path…"</summary>
     public static string BuildFixLoaderPath => Catalog.Get(Rm, nameof(BuildFixLoaderPath));
@@ -440,6 +470,8 @@ public static class Strings
     public static string BuildReadyKeys_Other(object? numberOfKeys) => Catalog.Format(Rm, nameof(BuildReadyKeys_Other), numberOfKeys);
     /// <summary>label · ③ Build page footer, before the counts, when the mod can build · "Ready:"</summary>
     public static string BuildReadyLead => Catalog.Get(Rm, nameof(BuildReadyLead));
+    /// <summary>tooltip · ③ Build page, the Build button, when the mod can build and replaces a part the game skins · "Build the mod folder and a zip for sharing. The mod only runs with GPU skinning on and XXMI 1.2.3 or later."</summary>
+    public static string BuildReadyNeedsGpuSkinning => Catalog.Get(Rm, nameof(BuildReadyNeedsGpuSkinning));
     /// <summary>confirmation · ③ Build page, the remove-state confirmation, when the state holds no edits · "This state has no edits in it."</summary>
     public static string BuildRemoveStateEmpty => Catalog.Get(Rm, nameof(BuildRemoveStateEmpty));
     /// <summary>tooltip · ③ Build page, Behavior panel, a state's remove button · "Remove this state. The edits used in it are kept."</summary>
@@ -554,6 +586,8 @@ public static class Strings
     public static string EditBoneCount_Other(object? numberOfBones) => Catalog.Format(Rm, nameof(EditBoneCount_Other), numberOfBones);
     /// <summary>status · ② Edit page status line, after a picture or toon ramp lands on an edit · "{0} is now {1}'s {2}." · {0}=file or ramp name; {1}=edit name; {2}=the map and its material</summary>
     public static string EditBoundTo(object? fileOrRampName, object? editName, object? theMapAndItsMaterial) => Catalog.Format(Rm, nameof(EditBoundTo), fileOrRampName, editName, theMapAndItsMaterial);
+    /// <summary>note · ② Edit page, an edit with a replaced mesh, its row warning and inspector line · "This edit can't be built without GPU skinning: {0}." · {0}=why, a clause</summary>
+    public static string EditCompatibilityWarning(object? whyAClause) => Catalog.Format(Rm, nameof(EditCompatibilityWarning), whyAClause);
     /// <summary>status · ② Edit page status line, after Duplicate · "Copied {0}." · {0}=edit name</summary>
     public static string EditCopied(object? editName) => Catalog.Format(Rm, nameof(EditCopied), editName);
     /// <summary>status · ② Edit page status line, after Copy from material · "Copied shading from {0}." · {0}=the material copied from</summary>
@@ -622,6 +656,8 @@ public static class Strings
     public static string EditEditCount_One(object? numberOfEdits) => Catalog.Format(Rm, nameof(EditEditCount_One), numberOfEdits);
     /// <summary>label · ② Edit page, inspector, a part's detail line, several edits · "{0} edits" · {0}=number of edits</summary>
     public static string EditEditCount_Other(object? numberOfEdits) => Catalog.Format(Rm, nameof(EditEditCount_Other), numberOfEdits);
+    /// <summary>note · ② Edit page, an edit with a replaced mesh on a part with expressions, its row warning and inspector line · "The new mesh doesn't change expression in game."</summary>
+    public static string EditExpressionsWarning => Catalog.Get(Rm, nameof(EditExpressionsWarning));
     /// <summary>other · ③ Build and ② Edit status lines, an edit's name in a sentence, when the edit cannot be found · "the edit"</summary>
     public static string EditFallbackName => Catalog.Get(Rm, nameof(EditFallbackName));
     /// <summary>tooltip · ② Edit page, tree filter box, the clear button · "Clear filter"</summary>
@@ -684,6 +720,8 @@ public static class Strings
     public static string EditNotInList(object? theItemPartOrEditName) => Catalog.Format(Rm, nameof(EditNotInList), theItemPartOrEditName);
     /// <summary>label · ② Edit page, inspector, where an edit is used, and the status line after an edit is added · "Not used yet."</summary>
     public static string EditNotUsedYet => Catalog.Get(Rm, nameof(EditNotUsedYet));
+    /// <summary>note · ② Edit page, an edit with a replaced mesh, its row warning and inspector line, when the new mesh is weighted to bones outside its part's own · "This edit can't be built. The new mesh is weighted to bones this part doesn't have: {0}. Weight those vertices to the part's own bones in Blender, then send the mesh back." · {0}=the bones, each with its vertex count, as a list</summary>
+    public static string EditOffTableWarning(object? theBonesEachWithItsVertexCountAsAList) => Catalog.Format(Rm, nameof(EditOffTableWarning), theBonesEachWithItsVertexCountAsAList);
     /// <summary>tooltip · ② Edit page, inspector, Open All (Include Edited) on an item · "Each part opens from its active or first edit; parts without edits open from stock."</summary>
     public static string EditOpenAllFirstEditTip => Catalog.Get(Rm, nameof(EditOpenAllFirstEditTip));
     /// <summary>button · ② Edit page, inspector, on an item · "Open all parts in Blender"</summary>
@@ -756,6 +794,16 @@ public static class Strings
     public static string EditShadingEdited => Catalog.Get(Rm, nameof(EditShadingEdited));
     /// <summary>label · ② Edit page, inspector, the shading row label · "Shading"</summary>
     public static string EditShadingLabel => Catalog.Get(Rm, nameof(EditShadingLabel));
+    /// <summary>note · ② Edit page inspector, a game model's part or edit, when one other item uses one of its images; follows the mesh half after · · "Images shared with {0} other item" · {0}=how many other items</summary>
+    public static string EditSharedImages_One(object? howManyOtherItems) => Catalog.Format(Rm, nameof(EditSharedImages_One), howManyOtherItems);
+    /// <summary>note · ② Edit page inspector, a game model's part or edit, when other items use its images; follows the mesh half after · · "Images shared with {0} other items" · {0}=how many other items</summary>
+    public static string EditSharedImages_Other(object? howManyOtherItems) => Catalog.Format(Rm, nameof(EditSharedImages_Other), howManyOtherItems);
+    /// <summary>note · ② Edit page inspector, a game model's part or edit, when one other item uses its mesh; joined to the images half by · · "Mesh shared with {0} other item" · {0}=how many other items</summary>
+    public static string EditSharedMesh_One(object? howManyOtherItems) => Catalog.Format(Rm, nameof(EditSharedMesh_One), howManyOtherItems);
+    /// <summary>note · ② Edit page inspector, a game model's part or edit, when other items use its mesh; joined to the images half by · · "Mesh shared with {0} other items" · {0}=how many other items</summary>
+    public static string EditSharedMesh_Other(object? howManyOtherItems) => Catalog.Format(Rm, nameof(EditSharedMesh_Other), howManyOtherItems);
+    /// <summary>note · ② Edit page inspector, a game model's part or edit, when the game search has not read this game version · "Which other items use this part's mesh and images isn't known until the game is searched on the Game Search tab."</summary>
+    public static string EditSharingUnknown => Catalog.Get(Rm, nameof(EditSharingUnknown));
     /// <summary>button · ② Edit page, inspector, on an item · "Show in folder"</summary>
     public static string EditShowInFolder => Catalog.Get(Rm, nameof(EditShowInFolder));
     /// <summary>tooltip · ② Edit page, inspector, an item's Show in folder button · "Show this item's files in File Explorer"</summary>
@@ -832,6 +880,56 @@ public static class Strings
     public static string GameRunningNotice => Catalog.Get(Rm, nameof(GameRunningNotice));
     /// <summary>note · status bar notice detail, when the running game holds its files · "Cannot read the game's files while it's open. Close the game, then Rescan."</summary>
     public static string GameRunningNoticeDetail => Catalog.Get(Rm, nameof(GameRunningNoticeDetail));
+    /// <summary>button · ① Pick page, Game Search tab, runs the search · "Search"</summary>
+    public static string GameSearchButton => Catalog.Get(Rm, nameof(GameSearchButton));
+    /// <summary>error · ① Pick page, Game Search tab, when reading every game file did not finish · "Couldn't search the game: some of its files couldn't be read."</summary>
+    public static string GameSearchFilesUnreadable => Catalog.Get(Rm, nameof(GameSearchFilesUnreadable));
+    /// <summary>tooltip · ① Pick page, Game Search tab, an image row's greyed checkbox when the image's format has no hash a mod can match · "A mod can't replace an image in this format."</summary>
+    public static string GameSearchImageNoHash => Catalog.Get(Rm, nameof(GameSearchImageNoHash));
+    /// <summary>tooltip · ① Pick page, Game Search tab, an image row's greyed checkbox when the image's format cannot be decoded for editing or encoded back · "Images in this format can't be edited."</summary>
+    public static string GameSearchImageNotEditable => Catalog.Get(Rm, nameof(GameSearchImageNotEditable));
+    /// <summary>label · ① Pick page, Game Search tab, an image row's detail when another image row has its name · "{0}×{1}" · {0}=width in pixels; {1}=height in pixels</summary>
+    public static string GameSearchImageSize(object? widthInPixels, object? heightInPixels) => Catalog.Format(Rm, nameof(GameSearchImageSize), widthInPixels, heightInPixels);
+    /// <summary>label · ① Pick page, Game Search tab, the choice to search image names · "Images"</summary>
+    public static string GameSearchImages => Catalog.Get(Rm, nameof(GameSearchImages));
+    /// <summary>label · ① Pick page, Game Search tab, the heading of the list of items this tab put into the mod, above the search's rows · "In this mod"</summary>
+    public static string GameSearchInMod => Catalog.Get(Rm, nameof(GameSearchInMod));
+    /// <summary>label · ① Pick page, Game Search tab, what a row's item is when no other tab lists it · "Game model"</summary>
+    public static string GameSearchKindGameModel => Catalog.Get(Rm, nameof(GameSearchKindGameModel));
+    /// <summary>label · ① Pick page, Game Search tab, what a single image's row is, after its name · "Image"</summary>
+    public static string GameSearchKindImage => Catalog.Get(Rm, nameof(GameSearchKindImage));
+    /// <summary>label · ① Pick page, Game Search tab, what a row's item is when it is a mesh no other item draws · "Mesh"</summary>
+    public static string GameSearchKindMesh => Catalog.Get(Rm, nameof(GameSearchKindMesh));
+    /// <summary>label · ① Pick page, Game Search tab, what a row's item is when it is a scene · "Scene"</summary>
+    public static string GameSearchKindScene => Catalog.Get(Rm, nameof(GameSearchKindScene));
+    /// <summary>status · ① Pick page, Game Search tab, above the rows when a search found more items than are shown · "Showing the first {0:N0} of {1:N0} items." · {0}=rows shown; {1}=items found</summary>
+    public static string GameSearchLimit(object? rowsShown, object? itemsFound) => Catalog.Format(Rm, nameof(GameSearchLimit), rowsShown, itemsFound);
+    /// <summary>tooltip · ① Pick page, Game Search tab, a mesh row's disabled checkbox, when the mesh could not be read · "This mesh can't be read."</summary>
+    public static string GameSearchMeshUnreadable => Catalog.Get(Rm, nameof(GameSearchMeshUnreadable));
+    /// <summary>label · ① Pick page, Game Search tab, the choice to search mesh names · "Meshes"</summary>
+    public static string GameSearchMeshes => Catalog.Get(Rm, nameof(GameSearchMeshes));
+    /// <summary>tooltip · ① Pick page, Game Search tab, a game model row's greyed checkbox · "No part of this model can be read."</summary>
+    public static string GameSearchModelUnreadable => Catalog.Get(Rm, nameof(GameSearchModelUnreadable));
+    /// <summary>label · ① Pick page, Game Search tab, the matched names under a row · "{0} and {1:N0} more" · {0}=the first matched names, joined; {1}=how many more matched</summary>
+    public static string GameSearchMoreNames(object? theFirstMatchedNamesJoined, object? howManyMoreMatched) => Catalog.Format(Rm, nameof(GameSearchMoreNames), theFirstMatchedNamesJoined, howManyMoreMatched);
+    /// <summary>error · ① Pick page, Game Search tab, when the read game files could not be saved for later sessions · "Couldn't save what the search read, so the next session reads the game files again."</summary>
+    public static string GameSearchNotStored => Catalog.Get(Rm, nameof(GameSearchNotStored));
+    /// <summary>label · ① Pick page, Game Search tab, a game model row's detail when another game model has its name, one part · "{0:N0} part" · {0}=number of parts</summary>
+    public static string GameSearchParts_One(object? numberOfParts) => Catalog.Format(Rm, nameof(GameSearchParts_One), numberOfParts);
+    /// <summary>label · ① Pick page, Game Search tab, a game model row's detail when another game model has its name, several parts · "{0:N0} parts" · {0}=number of parts</summary>
+    public static string GameSearchParts_Other(object? numberOfParts) => Catalog.Format(Rm, nameof(GameSearchParts_Other), numberOfParts);
+    /// <summary>label · ① Pick page, Game Search tab query box, while empty · "Mesh or image name"</summary>
+    public static string GameSearchQuery => Catalog.Get(Rm, nameof(GameSearchQuery));
+    /// <summary>status · ① Pick page, Game Search tab, while the first search of a game version reads every game file · "Reading game files… {0:N0}/{1:N0}" · {0}=files read; {1}=files in all</summary>
+    public static string GameSearchReading(object? filesRead, object? filesInAll) => Catalog.Format(Rm, nameof(GameSearchReading), filesRead, filesInAll);
+    /// <summary>tooltip · ① Pick page, Game Search tab, a scene row's disabled checkbox, when no part of the scene could be read · "No part of this scene can be read."</summary>
+    public static string GameSearchSceneUnreadable => Catalog.Get(Rm, nameof(GameSearchSceneUnreadable));
+    /// <summary>status · ① Pick page, Game Search tab, after Cancel stopped the reading of the game files · "Search stopped."</summary>
+    public static string GameSearchStopped => Catalog.Get(Rm, nameof(GameSearchStopped));
+    /// <summary>label · ① Pick page, Game Search tab, a game model row's detail after its part count, one vertex · "{0:N0} vertex" · {0}=number of vertices in its meshes</summary>
+    public static string GameSearchVertices_One(object? numberOfVerticesInItsMeshes) => Catalog.Format(Rm, nameof(GameSearchVertices_One), numberOfVerticesInItsMeshes);
+    /// <summary>label · ① Pick page, Game Search tab, a game model row's detail after its part count, several vertices · "{0:N0} vertices" · {0}=number of vertices in its meshes</summary>
+    public static string GameSearchVertices_Other(object? numberOfVerticesInItsMeshes) => Catalog.Format(Rm, nameof(GameSearchVertices_Other), numberOfVerticesInItsMeshes);
     /// <summary>error · ② Edit page status line, when the running game holds the files Blender needs · "The game is using these files. Close the game and try again."</summary>
     public static string GameUsingFiles => Catalog.Get(Rm, nameof(GameUsingFiles));
     /// <summary>error · ② Edit page, under a mesh preview whose file is gone · "{0} isn't in the mod folder. Send it back from Blender again, or use Revert mesh." · {0}=file name</summary>
@@ -1012,7 +1110,7 @@ public static class Strings
     public static string MapExportGameFilesUnreadable => Catalog.Get(Rm, nameof(MapExportGameFilesUnreadable));
     /// <summary>error · ② Edit page status line, the reason after "Couldn't prepare {0}:", when the texture is gone · "it isn't in the game files any more"</summary>
     public static string MapExportGone => Catalog.Get(Rm, nameof(MapExportGone));
-    /// <summary>error · ② Edit page, under a map card whose file is gone · "{0} isn't in the mod folder. Put the file back." · {0}=file name</summary>
+    /// <summary>error · ② Edit page, under a map card whose file is gone, and the toon ramp picker, on the row of the ramp in use when its file is gone · "{0} isn't in the mod folder. Put the file back." · {0}=file name</summary>
     public static string MapFileMissing(object? fileName) => Catalog.Format(Rm, nameof(MapFileMissing), fileName);
     /// <summary>tooltip · ② Edit page, a map card that is a float-format texture · "This map is a float-format texture and cannot be edited here."</summary>
     public static string MapFloatFormat => Catalog.Get(Rm, nameof(MapFloatFormat));
@@ -1022,6 +1120,8 @@ public static class Strings
     public static string MapMissingTile => Catalog.Get(Rm, nameof(MapMissingTile));
     /// <summary>note · ② Edit page, a map card whose material nothing on the part draws · "Nothing on this part draws with this material, so a picture here would not be used."</summary>
     public static string MapNoDrawableCarrier => Catalog.Get(Rm, nameof(MapNoDrawableCarrier));
+    /// <summary>note · ② Edit page, an original map card under a material the edit's replacement mesh has no faces on; also the status line after a picture is dropped there · "No faces in the replacement mesh use this material, so a picture here would not be used."</summary>
+    public static string MapNoFacesUseMaterial => Catalog.Get(Rm, nameof(MapNoFacesUseMaterial));
     /// <summary>empty-state · ② Edit page, a map card's thumbnail, when there is no picture · "No preview"</summary>
     public static string MapNoPreview => Catalog.Get(Rm, nameof(MapNoPreview));
     /// <summary>tooltip · ② Edit page, a stand-in map card, UV button · "No UV guide here: the layout would be the original mesh's, not the replacement's."</summary>
@@ -1120,10 +1220,6 @@ public static class Strings
     public static string ModFolderNotFound => Catalog.Get(Rm, nameof(ModFolderNotFound));
     /// <summary>label · ③ Build page Mod panel name box and the New mod and Save mod as prompts, while empty · "Mod name"</summary>
     public static string ModNameWatermark => Catalog.Get(Rm, nameof(ModNameWatermark));
-    /// <summary>other · ② Edit page status line, the last item of the unreadable textures list, when one texture is left out · "{0} more texture" · {0}=count of textures left out</summary>
-    public static string MoreTextures_One(object? countOfTexturesLeftOut) => Catalog.Format(Rm, nameof(MoreTextures_One), countOfTexturesLeftOut);
-    /// <summary>other · ② Edit page status line, the last item of the unreadable textures list, when several textures are left out · "{0} more textures" · {0}=count of textures left out</summary>
-    public static string MoreTextures_Other(object? countOfTexturesLeftOut) => Catalog.Format(Rm, nameof(MoreTextures_Other), countOfTexturesLeftOut);
     /// <summary>tooltip · ② Edit page, a replacement's map card with nothing on it yet, Open button · "There is no image here yet. Drop a .png on this card to add one."</summary>
     public static string NoPictureBehindSlot => Catalog.Get(Rm, nameof(NoPictureBehindSlot));
     /// <summary>note · status bar notice detail, when Locate game picked a folder that is not the game · "The folder isn't a GF2 install."</summary>
@@ -1154,6 +1250,10 @@ public static class Strings
     public static string OpenModPickerTitle => Catalog.Get(Rm, nameof(OpenModPickerTitle));
     /// <summary>note · the open-failed notice, when the mod's folder is gone · "Removed from Recent mods because the folder no longer exists."</summary>
     public static string OpenRemovedFromRecents => Catalog.Get(Rm, nameof(OpenRemovedFromRecents));
+    /// <summary>note · ② Edit page status line and the Blender session notes, when one map of a material could not be read as Blender opened · "Could not read the {0} for {1} on {2}. It is not shown in Blender and stays as it is in the mod." · {0}=map name; {1}=material name; {2}=part name</summary>
+    public static string OpenTexturesUnread_One(object? mapName, object? materialName, object? partName) => Catalog.Format(Rm, nameof(OpenTexturesUnread_One), mapName, materialName, partName);
+    /// <summary>note · ② Edit page status line and the Blender session notes, when several maps of a material could not be read as Blender opened · "Could not read the {0} for {1} on {2}. They are not shown in Blender and stay as they are in the mod." · {0}=map names, as a list; {1}=material name; {2}=part name</summary>
+    public static string OpenTexturesUnread_Other(object? mapNamesAsAList, object? materialName, object? partName) => Catalog.Format(Rm, nameof(OpenTexturesUnread_Other), mapNamesAsAList, materialName, partName);
     /// <summary>status · ② Edit page status line, after a mod opens with no edits · "Opened '{0}'." · {0}=mod name</summary>
     public static string OpenedMod(object? modName) => Catalog.Format(Rm, nameof(OpenedMod), modName);
     /// <summary>status · ② Edit page status line, after a mod opens with one edit · "Opened '{0}'. {1} edit." · {0}=mod name; {1}=number of edits</summary>
@@ -1212,6 +1312,10 @@ public static class Strings
     public static string PickTabEnemies => Catalog.Get(Rm, nameof(PickTabEnemies));
     /// <summary>label · ① Pick page, Enemies tab header, when the mod has enemies · "Enemies ({0})" · {0}=number of enemies in the mod</summary>
     public static string PickTabEnemiesCount(object? numberOfEnemiesInTheMod) => Catalog.Format(Rm, nameof(PickTabEnemiesCount), numberOfEnemiesInTheMod);
+    /// <summary>label · ① Pick page, the Game Search tab header · "Game Search"</summary>
+    public static string PickTabGameSearch => Catalog.Get(Rm, nameof(PickTabGameSearch));
+    /// <summary>label · ① Pick page, the Game Search tab header while the mod holds items only this tab lists · "Game Search ({0})" · {0}=how many</summary>
+    public static string PickTabGameSearchCount(object? howMany) => Catalog.Format(Rm, nameof(PickTabGameSearchCount), howMany);
     /// <summary>label · ① Pick page, Support Teams tab header · "Support Teams"</summary>
     public static string PickTabSupportTeams => Catalog.Get(Rm, nameof(PickTabSupportTeams));
     /// <summary>label · ① Pick page, Support Teams tab header, when the mod has team members · "Support Teams ({0})" · {0}=number of team members in the mod</summary>
@@ -1316,6 +1420,10 @@ public static class Strings
     public static string RampPickerReading => Catalog.Get(Rm, nameof(RampPickerReading));
     /// <summary>title · toon ramp picker window title bar · "Choose a toon ramp"</summary>
     public static string RampPickerTitle => Catalog.Get(Rm, nameof(RampPickerTitle));
+    /// <summary>error · toon ramp picker window, under the list, when one toon ramp could not be read · "Couldn't read {0} toon ramp. It is not listed." · {0}=count of toon ramps left off the list</summary>
+    public static string RampPickerUnread_One(object? countOfToonRampsLeftOffTheList) => Catalog.Format(Rm, nameof(RampPickerUnread_One), countOfToonRampsLeftOffTheList);
+    /// <summary>error · toon ramp picker window, under the list, when several toon ramps could not be read · "Couldn't read {0} toon ramps. They are not listed." · {0}=count of toon ramps left off the list</summary>
+    public static string RampPickerUnread_Other(object? countOfToonRampsLeftOffTheList) => Catalog.Format(Rm, nameof(RampPickerUnread_Other), countOfToonRampsLeftOffTheList);
     /// <summary>error · ② Edit page status line and the toon ramp picker, after a file that is not a toon ramp · "A toon ramp is a 256×16 RGBAHalf .dds."</summary>
     public static string RampRequirement => Catalog.Get(Rm, nameof(RampRequirement));
     /// <summary>tooltip · ② Edit page, an edit's toon-ramp card, Revert button · "Goes back to the original toon ramp"</summary>
@@ -1736,10 +1844,6 @@ public static class Strings
     public static string SupportTeamListUnreadable => Catalog.Get(Rm, nameof(SupportTeamListUnreadable));
     /// <summary>note · status bar notice detail, when the support team list could not be read · "The support team list couldn't be read, so the Support Teams tab is empty. Use Tools · Rescan game files to try again."</summary>
     public static string SupportTeamListUnreadableDetail => Catalog.Get(Rm, nameof(SupportTeamListUnreadableDetail));
-    /// <summary>note · ② Edit page status line and the Blender session notes, when one texture cannot be read · "Could not read {0}. That material opens untextured." · {0}=texture name</summary>
-    public static string TexturesUnreadable_One(object? textureName) => Catalog.Format(Rm, nameof(TexturesUnreadable_One), textureName);
-    /// <summary>note · ② Edit page status line and the Blender session notes, when several textures cannot be read · "Could not read {0}. Those materials open untextured." · {0}=texture names, as a list</summary>
-    public static string TexturesUnreadable_Other(object? textureNamesAsAList) => Catalog.Format(Rm, nameof(TexturesUnreadable_Other), textureNamesAsAList);
     /// <summary>label · inside sentences that name a mod the modder never named: the Quit/Leave save-failed dialogs and the status lines for a send to a closed mod · "untitled mod"</summary>
     public static string UntitledModDisplay => Catalog.Get(Rm, nameof(UntitledModDisplay));
     /// <summary>label · main window top bar, the mod name, when the mod has no name · "Untitled mod"</summary>

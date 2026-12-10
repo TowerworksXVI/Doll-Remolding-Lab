@@ -108,9 +108,8 @@ public sealed class BoneTable
         0x3663de6b, 0x6a3629cf, 0xb6a663c0, 0xd196f9b7, 0x2663be76, 0x84b6fae4, 0x2b587a92, // SpringB01–07
     };
 
-    /// <summary>Whether a mesh's bone set rides a runtime spring chain. Such a mesh takes its motion
-    /// from simulation the build does not author against, so its geometry is not offered for Replace;
-    /// retexture and hide are unaffected. Tested on hashes so the answer needs no name resolution.</summary>
+    /// <summary>Whether a mesh's bone set rides a runtime spring chain, whose motion the game simulates on
+    /// its own. Tested on hashes so the answer needs no name resolution.</summary>
     public static bool HasSpringChain(IEnumerable<uint> boneNameHashes) =>
         boneNameHashes.Any(SpringChainBones.Contains);
 

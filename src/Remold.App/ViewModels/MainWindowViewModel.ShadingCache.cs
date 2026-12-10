@@ -30,7 +30,7 @@ public partial class MainWindowViewModel
         material.PathId == 0 || string.IsNullOrWhiteSpace(material.Bundle) ? null : new GameAssetRef
         {
             GameBuild = vfs.CatalogVersion, LogicalBundle = material.Bundle,
-            PathId = material.PathId, Name = material.Name,
+            PathId = material.PathId, Name = material.Name, File = material.File,
         };
 
     /// <summary>Finish material capabilities before the model is published as ready. Shared materials
@@ -50,10 +50,12 @@ public partial class MainWindowViewModel
         return prepared;
     }
 
+    /// <summary>A subject build's bundle read. A held file propagates, so the build throws and nothing
+    /// memoizes a model missing the parts that file holds.</summary>
     private static byte[]? ReadSubjectBundle(GameVfs vfs, string logical)
     {
         try { return vfs.TryDeobfuscateLogical(logical); }
-        catch { return null; }
+        catch (Exception e) when (e is not GameFileHeldException) { return null; }
     }
 
     public EditShadingRead? PeekShading(TargetPart part, int materialSlotIndex,
@@ -66,6 +68,7 @@ public partial class MainWindowViewModel
             var state = SubjectReadState(part.Subject, part.Outfit);
             return state == EditSubjectRead.Reading ? null : new EditShadingRead(null,
                 state == EditSubjectRead.Unreadable ? GameFilesGate.SubjectUnreadable
+                    : state == EditSubjectRead.Held ? GameFilesGate.Held
                     : Strings.ShadingUnreadable);
         }
         var selected = model.Materials.ElementAtOrDefault(materialSlotIndex);

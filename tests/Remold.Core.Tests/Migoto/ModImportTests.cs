@@ -29,7 +29,7 @@ namespace Remold.Core.Tests.Migoto;
 /// <para>Everything else here pins a refusal by the sentence it shows, because a refusal that says the
 /// wrong thing sends the person holding the mod somewhere they cannot get to.</para>
 /// </summary>
-public class ModImportTests : IDisposable
+public partial class ModImportTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "gf2-mi-" + Guid.NewGuid().ToString("N"));
     private readonly string _proj;
@@ -46,7 +46,13 @@ public class ModImportTests : IDisposable
         Directory.CreateDirectory(_temp);
     }
 
-    public void Dispose() { try { Directory.Delete(_root, recursive: true); } catch { } }
+    /// <summary>Every build this test left behind is scanned for what would make the host check every draw
+    /// again after it, then removed.</summary>
+    public void Dispose()
+    {
+        try { PostCheckScan.AssertNoneUnder(_root); }
+        finally { try { Directory.Delete(_root, recursive: true); } catch { } }
+    }
 
     // ---- the world ---------------------------------------------------------------------------------
 
@@ -82,14 +88,19 @@ public class ModImportTests : IDisposable
     /// and ships nothing but what it does to the material's shading.</param>
     /// <param name="rampOnlyMate">the mate's material binds its toon ramp and no other picture, so a ramp
     /// picked on it is its edit's only change.</param>
+    /// <param name="bodyTabledOnly">hashes appended to the body lod0's bone table that no vertex of it
+    /// rides.</param>
     private BuildEnv MakeEnv(bool contextSiblings = false, bool ramps = false, bool lyingDown = false,
-        bool bareBody = false, bool rampOnlyMate = false)
+        bool bareBody = false, bool rampOnlyMate = false, uint[]? bodyTabledOnly = null,
+        bool ownMateAlbedo = false)
     {
         var bytes = new Dictionary<string, byte[]>();
-        void Mesh(string bundleKey, string file, string mesh, int verts, int seed, uint[] bones)
+        void Mesh(string bundleKey, string file, string mesh, int verts, int seed, uint[] bones,
+            uint[]? tabledOnly = null)
         {
             string path = Path.Combine(_root, file);
-            SyntheticBundle.BuildOneSkinnedMesh(path, mesh, Cloud(verts, seed), WrappedTris(verts), bones);
+            SyntheticBundle.BuildOneSkinnedMesh(path, mesh, Cloud(verts, seed), WrappedTris(verts), bones,
+                tabledOnlyBones: tabledOnly);
             bytes[bundleKey] = File.ReadAllBytes(path);
         }
         if (lyingDown)
@@ -108,12 +119,18 @@ public class ModImportTests : IDisposable
                 skinBones: new[] { 1, 2 });
             bytes["bundle0"] = File.ReadAllBytes(path);
         }
-        else Mesh("bundle0", "s0.bundle", "c_alpha01_body_lod0", 32, 5, BodyBones);
+        else Mesh("bundle0", "s0.bundle", "c_alpha01_body_lod0", 32, 5, BodyBones, bodyTabledOnly);
         Mesh("bundle1", "s1.bundle", "c_alpha01_body_lod1", 24, 9, BodyBones);
         Mesh("bundleM", "sm.bundle", "c_alpha01_mate_lod0", 20, 17, MateBones);
         string bt = Path.Combine(_root, "st.bundle");
         SyntheticBundle.BuildOneTexture(bt, "tex_body_d", 8, 8, 200, 100, 50, 255, colorSpace: 1);
         bytes["bundleT"] = File.ReadAllBytes(bt);
+        if (ownMateAlbedo)
+        {
+            string btm = Path.Combine(_root, "stm.bundle");
+            SyntheticBundle.BuildOneTexture(btm, "tex_mate_d", 8, 8, 30, 60, 90, 255, colorSpace: 1);
+            bytes["bundleTM"] = File.ReadAllBytes(btm);
+        }
         if (ramps)
         {
             string br = Path.Combine(_root, "sr.bundle");
@@ -142,7 +159,10 @@ public class ModImportTests : IDisposable
                 rampOnlyMate
                     ? new SubjectMaterial("m_mate", 1, "cab-mate",
                         new List<SubjectMap> { new("_RampMap", "tex_ramp", "bundleR") })
-                    : Mat("m_mate", "cab-mate"),
+                    : ownMateAlbedo
+                        ? new SubjectMaterial("m_mate", 1, "cab-mate",
+                            new List<SubjectMap> { new("_BaseMap", "tex_mate_d", "bundleTM") })
+                        : Mat("m_mate", "cab-mate"),
             }),
         };
         var addresses = new Dictionary<string, string>
@@ -261,8 +281,9 @@ public class ModImportTests : IDisposable
     /// <paramref name="adapted"/> states what only the authored project can carry before the first
     /// build.</summary>
     private (string First, string Second) RoundTrip(ModProject project, BuildEnv env,
-        Action<AuthoredProject>? adapted = null) =>
-        RoundTrip(ReleasedBuild.Build(project, env, _out, zip: false, adapted: adapted).OutDir, env);
+        Action<AuthoredProject>? adapted = null, BuildMode mode = BuildMode.GpuSkinning) =>
+        RoundTrip(ReleasedBuild.Build(project, env, _out, zip: false, adapted: adapted, mode: mode).OutDir, env,
+            mode: mode);
 
     /// <summary>The second half of the round trip, off a folder a build has already produced.</summary>
     /// <param name="effectEvidence">the material effects the install's own programs admit — what the plan
@@ -270,7 +291,7 @@ public class ModImportTests : IDisposable
     /// <param name="roster">the install's roster, as <see cref="Import"/> takes it.</param>
     private (string First, string Second) RoundTrip(string first, BuildEnv env,
         Func<TargetSlot, IReadOnlyList<MaterialEffectOperation>?>? effectEvidence = null,
-        IReadOnlyList<Remold.Core.Model.Character>? roster = null)
+        IReadOnlyList<Remold.Core.Model.Character>? roster = null, BuildMode mode = BuildMode.GpuSkinning)
     {
         var inspection = ModImport.Inspect(first, gameFilesRead: true, _temp);
         Assert.Null(inspection.Refusal?.Message);
@@ -286,7 +307,7 @@ public class ModImportTests : IDisposable
             new ProductionAuthoredBuildBackend(resolver.ResolvePart, effectEvidence: effectEvidence));
         string outTwo = Path.Combine(_root, "rebuild-" + Guid.NewGuid().ToString("N"));
         var second = ModBuilder.Build(AuthoredBuildExecution.Create(imported, plan), env, outTwo,
-            log: null, zip: false);
+            log: null, zip: false, mode: mode);
         return (first, second.OutDir);
     }
 
@@ -402,13 +423,13 @@ public class ModImportTests : IDisposable
     }
 
     [Fact]
-    public void A_pooled_replace_with_maps_rebuilds_to_the_same_files()
+    public void A_skinned_replace_with_maps_rebuilds_to_the_same_files()
     {
         // The whole bar in one case: the shipped streams are read back into a donor, the shipped maps into
         // authored pictures, and the rebuild lands on the same bytes.
         var env = MakeEnv();
         var p = NewProject();
-        WriteDonorGlb(BodyBones.Append(MateBones[0]).ToArray());
+        WriteDonorGlb(BodyBones);
         using (var img = new Image<Rgba32>(8, 8, new Rgba32(200, 100, 50, 255)))
             img.SaveAsPng(Path.Combine(_proj, "s0.png"));
         AddReplace(p, new List<SubmeshTextures>
@@ -496,21 +517,6 @@ public class ModImportTests : IDisposable
             asset.Kind == ProjectAssetKind.StructuredValue && asset.Value?.Value == "ship-as-authored");
         AssertRebuildsIdentically(first, second);
         AssertRepairDataMatches(first, second);
-    }
-
-    [Fact]
-    public void A_replace_over_a_coverage_group_rebuilds_to_the_same_files()
-    {
-        // The group bones ride palette slots past the union, and only the record says which bone each slot
-        // stands for. Read back against the union alone they would name the wrong bones — silently.
-        var env = MakeEnv(contextSiblings: true);
-        var p = NewProject("Group");
-        WriteDonorGlb(BodyBones.Append(GroupBone).ToArray());
-        AddReplace(p);
-
-        var (first, second) = RoundTrip(p, env);
-
-        AssertRebuildsIdentically(first, second);
     }
 
     [Fact]
@@ -702,9 +708,10 @@ public class ModImportTests : IDisposable
     [Fact]
     public void A_replacement_on_a_part_that_ships_lying_down_rebuilds_to_the_same_files()
     {
-        // The other arm: the part's OWN rig stands it up, so the union is stated in scene-rest space and
-        // the shipped floats are already stood up. The recorded rest is still what the file says about
-        // itself, and the import must carry it through without standing anything up a second time.
+        // The part's OWN rig stands it up, and the game skins the replacement in the part's own bind space:
+        // the build takes the recorded rest back off, so the bone table is stated in the part's own space.
+        // The recorded rest is still what the file says about itself, and the import must put it back on
+        // exactly once.
         var env = MakeEnv(lyingDown: true);
         var p = NewProject("Lying");
         WriteDonorGlb(BodyBones, uprighting: QuarterTurn);
@@ -715,7 +722,7 @@ public class ModImportTests : IDisposable
         var record = JsonDocument.Parse(File.ReadAllText(Path.Combine(first, "repair.json")))
             .RootElement.GetProperty("changes")[0];
         Assert.True(record.TryGetProperty("baked_rest", out _), "the fixture recorded no rest pose");
-        Assert.Equal("scene_rest", record.GetProperty("geometry").GetProperty("union")
+        Assert.Equal("anchor", record.GetProperty("geometry").GetProperty("union")
             .GetProperty("space").GetString());
         AssertRebuildsIdentically(first, second);
         AssertRepairDataMatches(first, second);
@@ -813,7 +820,7 @@ public class ModImportTests : IDisposable
 
         var (first, second) = RoundTrip(p, env);
 
-        Assert.Equal("scene_rest", JsonDocument.Parse(File.ReadAllText(Path.Combine(first, "repair.json")))
+        Assert.Equal("anchor", JsonDocument.Parse(File.ReadAllText(Path.Combine(first, "repair.json")))
             .RootElement.GetProperty("changes")[0].GetProperty("geometry").GetProperty("union")
             .GetProperty("space").GetString());
         ModBuilderTests.AssertOutputMatchesGolden(first, "own_part_recorded_rest_build_v1.json");
@@ -942,6 +949,69 @@ public class ModImportTests : IDisposable
     {
         Subject = "Alpha", Outfit = "AlphaSSR01", RendererSlot = "c_alpha01_mate_lod0",
     };
+
+    [Fact]
+    public void A_picture_edit_a_0_4_hide_record_covers_in_every_position_imports_with_the_hide()
+    {
+        // The mate's picture edit and a hide share the key's first position, so the picture never shows and
+        // the mod ships no file for it. 0.4 wrote the part's hide under the picture edit's name, and that
+        // record names the picture. The mod imports: the hide in that position, and the picture edit kept
+        // without the picture the mod never shipped.
+        var env = MakeEnv(ownMateAlbedo: true);
+        var p = NewProject("CoveredPictureFrom04");
+        FlatDds.Write(Path.Combine(_proj, "mate_skin.dds"), (40, 80, 120, 255));
+        p.Targets.Add(new ProjectTarget
+        {
+            AssetType = "Texture2D", Bundle = "bundleTM", ObjectName = "tex_mate_d",
+            ReplaceFile = "mate_skin.dds", SubjectCharacter = "Alpha", SubjectOutfit = "AlphaSSR01",
+            Users = new List<string> { "c_alpha01_mate_lod0" },
+        });
+        string built = ReleasedBuild.Build(p, env, _out, zip: false, adapted: project =>
+            project.Keyed(Mate, "F7").States[0].ActiveEditIds.Add(project.Hide(Mate))).OutDir;
+        string pictureEdit = AsZeroFourCoveredPicture(built);
+
+        var inspection = ModImport.Inspect(built, gameFilesRead: true, _temp);
+        Assert.Null(inspection.Refusal?.Message);
+        using var mod = inspection.Mod!;
+        var result = Import(mod, Path.Combine(_root, "imported-covered"), env);
+
+        var imported = AuthoredProjectSerializer.Load(result.ProjectFolder);
+        Assert.Empty(AuthoredProjectValidator.Errors(imported));
+        var group = Assert.Single(imported.KeyGroups);
+        var hide = Assert.Single(imported.EditDefinitions, edit => edit.Kind == EditDefinitionKind.Hide);
+        var content = Assert.Single(imported.EditDefinitions, edit => edit.Kind == EditDefinitionKind.Content);
+        Assert.Equal(pictureEdit, content.Id);
+        Assert.Contains(hide.Id, group.States[0].ActiveEditIds);
+        Assert.DoesNotContain(hide.Id, group.States[1].ActiveEditIds);
+        Assert.DoesNotContain(imported.ProjectAssets, asset => asset.Kind == ProjectAssetKind.Picture);
+        Assert.DoesNotContain(content.Bindings, binding => binding.ProjectAssetId is not null);
+
+        // and the import builds: the hide, and no picture
+        var resolver = new LegacyProjectResolver(env);
+        var plan = AuthoredBuildPlanner.Plan(imported, new ProductionAuthoredBuildBackend(resolver.ResolvePart));
+        var second = ModBuilder.Build(AuthoredBuildExecution.Create(imported, plan), env,
+            Path.Combine(_root, "rebuild-covered"), log: null, zip: false);
+        Assert.Contains("handling = skip\n", File.ReadAllText(Path.Combine(second.OutDir, "mod.ini")));
+        Assert.Empty(Directory.GetFiles(second.OutDir, "*.dds"));
+    }
+
+    /// <summary>The record a 0.4 build wrote for a part whose picture edit a hide covers in every position it
+    /// is placed in: the picture shipped nothing, so its change is the part's hide, stated under the picture
+    /// edit's intent. No picture file ships. Returns the picture edit's id.</summary>
+    private static string AsZeroFourCoveredPicture(string modFolder)
+    {
+        string? editId = null;
+        RewriteRecord(modFolder, record =>
+        {
+            var change = record["changes"]!.AsArray().Single(node =>
+                node!["mesh"]!.GetValue<string>() == "c_alpha01_mate_lod0")!.AsObject();
+            change["verb"] = "hide";
+            change.Remove("textures");
+            editId = change["intent"]!["edit_definition_id"]!.GetValue<string>();
+        });
+        foreach (string dds in Directory.GetFiles(modFolder, "*.dds")) File.Delete(dds);
+        return editId!;
+    }
 
     [Fact]
     public void A_keyed_ramp_pick_on_a_part_the_mod_does_not_replace_keeps_its_position()
@@ -1290,7 +1360,7 @@ public class ModImportTests : IDisposable
         WriteDonorGlb(BodyBones);
         AddReplace(p);
         var built = ReleasedBuild.Build(p, env, _out, zip: false);
-        string gone = Directory.GetFiles(built.OutDir, "combined_skin_*.buf").Single();
+        string gone = Path.Combine(built.OutDir, "skin_data_alpha_body.buf");
         File.Delete(gone);
 
         var inspection = ModImport.Inspect(built.OutDir, gameFilesRead: true, _temp);
@@ -1485,6 +1555,27 @@ public class ModImportTests : IDisposable
     }
 
     [Fact]
+    public void An_imported_picture_records_what_its_file_holds()
+    {
+        var env = MakeEnv();
+        var p = NewProject("Recorded");
+        WriteDonorGlb(BodyBones);
+        using (var img = new Image<Rgba32>(8, 8, new Rgba32(30, 60, 90, 255)))
+            img.SaveAsPng(Path.Combine(_proj, "paint.png"));
+        AddReplace(p, new List<SubmeshTextures> { new() { Submesh = 0, Albedo = "paint.png" } });
+        var built = ReleasedBuild.Build(p, env, _out, zip: false);
+        using var mod = ModImport.Inspect(built.OutDir, gameFilesRead: true, _temp).Mod!;
+        string dest = Path.Combine(_root, "recorded");
+
+        Import(mod, dest, env);
+        var imported = AuthoredProjectSerializer.Load(dest);
+
+        var picture = Assert.Single(imported.ProjectAssets, asset => asset.Kind == ProjectAssetKind.Picture);
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            File.ReadAllBytes(imported.Resolve(picture.File)))), picture.ContentSha256);
+    }
+
+    [Fact]
     public void A_failed_import_leaves_no_folder_behind()
     {
         var env = MakeEnv();
@@ -1494,7 +1585,7 @@ public class ModImportTests : IDisposable
         var built = ReleasedBuild.Build(p, env, _out, zip: false);
         using var mod = ModImport.Inspect(built.OutDir, gameFilesRead: true, _temp).Mod!;
         // the buffer is named by the record and present at inspection, then gone by the time it is read
-        File.Delete(Directory.GetFiles(built.OutDir, "combined_bind_*.buf").Single());
+        File.Delete(Directory.GetFiles(built.OutDir, "skin_vb0_*.buf").Single());
         string dest = Path.Combine(_root, "half");
 
         Assert.ThrowsAny<Exception>(() => Import(mod, dest, env));
@@ -1964,7 +2055,7 @@ public class ModImportTests : IDisposable
         // chain; a chain that ends at no game object leaves the asset with no history at all.
         var env = MakeEnv();
         var p = NewProject("History");
-        WriteDonorGlb(BodyBones.Append(MateBones[0]).ToArray());
+        WriteDonorGlb(BodyBones);
         using (var img = new Image<Rgba32>(8, 8, new Rgba32(200, 100, 50, 255)))
             img.SaveAsPng(Path.Combine(_proj, "s0.png"));
         AddReplace(p, new List<SubmeshTextures>
@@ -1988,42 +2079,26 @@ public class ModImportTests : IDisposable
 
     // ---- a part answered two ways -------------------------------------------------------------------
 
-    /// <summary>A part answered two ways: two content edits, each with its own replacement, in the two
-    /// positions of one key group. The second position carries a name of its own.</summary>
+    /// <summary>Two content edits, each with its own replacement, in the two positions of one key group: the
+    /// body in the first, the mate in the second. The second position carries a name of its own.</summary>
     private AuthoredProject TwoStateProject(BuildEnv env, string secondGlb)
     {
         var p = NewProject("Two states");
         WriteDonorGlb(BodyBones);
         AddReplace(p);
+        p.Targets.Add(new ProjectTarget
+        {
+            AssetType = "Mesh", Bundle = "bundleM", ObjectName = "c_alpha01_mate_lod0",
+            SubjectCharacter = "Alpha", SubjectOutfit = "AlphaSSR01", ReplaceFile = secondGlb,
+        });
         var project = LegacyProjectAdapter.Adapt(p, new LegacyProjectResolver(env).ResolvePart).Project;
         project.RootDir = _proj;
 
-        var first = project.EditDefinitions.Single(edit => edit.Kind == EditDefinitionKind.Content);
-        var geometrySlot = project.TargetSlots.Single(slot => slot.Input == TargetInputKind.Geometry);
-        project.ProjectAssets.Add(new ProjectAsset
-        {
-            Id = "mesh-second", Kind = ProjectAssetKind.Geometry, Label = "Second", File = secondGlb,
-        });
-        project.EditDefinitions.Add(new EditDefinition
-        {
-            Id = "edit-second",
-            Kind = EditDefinitionKind.Content,
-            Target = new TargetPart
-            {
-                Subject = first.Target.Subject,
-                Outfit = first.Target.Outfit,
-                RendererSlot = first.Target.RendererSlot,
-            },
-            Label = "Second",
-            Bindings = first.Bindings.Select(binding => new Binding
-            {
-                SlotId = binding.SlotId,
-                Kind = binding.Kind,
-                ProjectAssetId = string.Equals(binding.SlotId, geometrySlot.Id, StringComparison.Ordinal)
-                    ? "mesh-second" : binding.ProjectAssetId,
-            }).ToList(),
-        });
+        var edits = project.EditDefinitions.Where(edit => edit.Kind == EditDefinitionKind.Content).ToList();
+        var first = edits.Single(edit => !edit.Target.RendererSlot.Contains("mate", StringComparison.Ordinal));
+        var second = edits.Single(edit => edit.Target.RendererSlot.Contains("mate", StringComparison.Ordinal));
         project.Always.Remove(first.Id);
+        project.Always.Remove(second.Id);
         project.KeyGroups.Add(new KeyGroup
         {
             Id = "group-0001",
@@ -2035,7 +2110,7 @@ public class ModImportTests : IDisposable
                 {
                     Id = "state-0002",
                     Label = "Second look",
-                    ActiveEditIds = new List<string> { "edit-second" },
+                    ActiveEditIds = new List<string> { second.Id },
                 },
             },
         });
@@ -2044,14 +2119,15 @@ public class ModImportTests : IDisposable
     }
 
     /// <summary>Build a schema-2 project the way the app does.</summary>
-    private string BuildAuthored(AuthoredProject project, BuildEnv env, string outName)
+    private string BuildAuthored(AuthoredProject project, BuildEnv env, string outName,
+        BuildMode mode = BuildMode.GpuSkinning)
     {
         var resolver = new LegacyProjectResolver(env);
         var plan = AuthoredBuildPlanner.Plan(project,
             new ProductionAuthoredBuildBackend(resolver.ResolvePart));
         Assert.True(plan.CanBuild, string.Join(Environment.NewLine, plan.Conflicts));
         return ModBuilder.Build(AuthoredBuildExecution.Create(project, plan), env,
-            Path.Combine(_root, outName), log: null, zip: false).OutDir;
+            Path.Combine(_root, outName), log: null, zip: false, mode: mode).OutDir;
     }
 
     /// <summary>Point every geometry binding in the record at ONE asset id. A part replaced differently in
@@ -2085,7 +2161,7 @@ public class ModImportTests : IDisposable
         // One asset, two positions, two different meshes: each position's own buffers are in the mod, and
         // reading one mesh back for both of them answers one of the two positions with the other's work.
         var env = MakeEnv();
-        WriteDonorGlb(BodyBones, file: "donor2.glb", seed: 29);
+        WriteDonorGlb(MateBones, file: "donor2.glb", seed: 29);
         string built = BuildAuthored(TwoStateProject(env, "donor2.glb"), env, "two-states");
         NameOneAssetForEveryEdit(built);
 
@@ -2116,7 +2192,7 @@ public class ModImportTests : IDisposable
     public void A_named_key_group_position_comes_back_with_its_name()
     {
         var env = MakeEnv();
-        WriteDonorGlb(BodyBones, file: "donor2.glb", seed: 29);
+        WriteDonorGlb(MateBones, file: "donor2.glb", seed: 29);
         string built = BuildAuthored(TwoStateProject(env, "donor2.glb"), env, "named-state");
         using var mod = ModImport.Inspect(built, gameFilesRead: true, _temp).Mod!;
         string dest = Path.Combine(_root, "named-state-project");
@@ -2135,7 +2211,7 @@ public class ModImportTests : IDisposable
     public void A_state_shortcut_is_built_recorded_and_comes_back_on_its_state()
     {
         var env = MakeEnv();
-        WriteDonorGlb(BodyBones, file: "donor2.glb", seed: 29);
+        WriteDonorGlb(MateBones, file: "donor2.glb", seed: 29);
         var project = TwoStateProject(env, "donor2.glb");
         project.KeyGroups.Single().States[1].Shortcut = "CTRL F9";
         string built = BuildAuthored(project, env, "shortcut");

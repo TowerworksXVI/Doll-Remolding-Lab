@@ -180,12 +180,13 @@ public sealed partial class AuthoredEditSession
             ProjectAssetKind kind, string label, ProjectAssetNormalization normalization,
             ProjectAssetSource? source = null, int? replacementSubmeshCount = null,
             IReadOnlyList<float>? bakedRest = null, IReadOnlyList<float>? shift = null,
-            bool hiddenCentred = false)
+            bool hiddenCentred = false, IReadOnlyCollection<int>? replacementEmptySubmeshes = null)
         {
             ArgumentNullException.ThrowIfNull(ingress);
             ArgumentNullException.ThrowIfNull(normalization);
             var staged = StagePublish(_project, ingress, kind, label, normalization, source,
-                replacementSubmeshCount, new GeometrySpace(bakedRest, shift, hiddenCentred));
+                replacementSubmeshCount, new GeometrySpace(bakedRest, shift, hiddenCentred),
+                replacementEmptySubmeshes);
             if (staged is null)
                 return new ExactAssetPublishResult(ProjectAssetPublishResult.Unchanged, null, null);
             _files.Staging(staged.Staged);

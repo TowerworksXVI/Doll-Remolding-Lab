@@ -88,7 +88,7 @@ public sealed class LiteralNameChipTests
         public BuildLoaderState LoaderState() => throw new NotSupportedException();
         public string SubjectLabel(string subject, string outfit) => throw new NotSupportedException();
         public string PartToken(TargetPart part) => throw new NotSupportedException();
-        public Task<BuildRunResult> RunBuildAsync(IProgress<string> progress) => throw new NotSupportedException();
+        public Task<BuildRunResult> RunBuildAsync(IProgress<string> progress, Remold.Core.Migoto.BuildMode mode) => throw new NotSupportedException();
         public Task<BuildInstallResult> InstallBuildAsync(string builtDir, string package) =>
             throw new NotSupportedException();
         public Task ChooseLoaderAsync() => throw new NotSupportedException();

@@ -261,9 +261,11 @@ public sealed class SubjectScope
         // and root agree by construction
         try
         {
+            // and where the route names the root's own path id, that root and no other of its name
+            long rootPathId = ownPrefabSource && _rootName is not null ? _outfit.Route?.RootPathId ?? 0 : 0;
             prefab = _fillCache is null
-                ? PrefabReader.Read(dec, ownPrefabSource ? _rootName : null, out declined)
-                : _fillCache.Parse(bundle, dec, ownPrefabSource ? _rootName : null, out declined);
+                ? PrefabReader.Read(dec, ownPrefabSource ? _rootName : null, rootPathId, out declined)
+                : _fillCache.Parse(bundle, dec, ownPrefabSource ? _rootName : null, out declined, rootPathId);
         }
         catch (Exception e)
         {

@@ -94,7 +94,15 @@ public static class PrefabReader
     /// <param name="declinedRoot">True when a container root WAS found and declined for carrying no
     /// readable slots. That separates a bundle shipping no assembly prefab at all from one whose prefab
     /// this parse could make nothing of, which the two get different messages for.</param>
-    public static CharacterPrefab? Read(byte[] deobfuscatedBundle, string? rootName, out bool declinedRoot)
+    public static CharacterPrefab? Read(byte[] deobfuscatedBundle, string? rootName, out bool declinedRoot) =>
+        Read(deobfuscatedBundle, rootName, 0, out declinedRoot);
+
+    /// <inheritdoc cref="Read(byte[], string?, out bool)"/>
+    /// <param name="rootPathId">With a <paramref name="rootName"/>, the path id of the root to read where the
+    /// caller knows it: a bundle can file several roots of one name, and the name alone reads the first.
+    /// 0 reads by name.</param>
+    public static CharacterPrefab? Read(byte[] deobfuscatedBundle, string? rootName, long rootPathId,
+        out bool declinedRoot)
     {
         declinedRoot = false;
         var am = new AssetsManager();
@@ -129,6 +137,7 @@ public static class PrefabReader
         foreach (var (goInfo, goField, name) in roots)
         {
             if (rootName is not null && !string.Equals(name, rootName, StringComparison.Ordinal)) continue;
+            if (rootName is not null && rootPathId != 0 && goInfo.PathId != rootPathId) continue;
 
             HashSet<long>? subtree = null;
             if (roots.Count > 1)

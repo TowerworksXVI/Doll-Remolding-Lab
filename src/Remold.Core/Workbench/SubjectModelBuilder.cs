@@ -24,7 +24,7 @@ namespace Remold.Core.Workbench;
 /// <para>Deobfuscated bundles are memoized for the build's duration, reusing the same byte[] reference so
 /// <see cref="BundleReader"/>'s parse cache hits. No texture pixels or mesh vertices are decoded here.</para>
 /// </summary>
-public static class SubjectModelBuilder
+public static partial class SubjectModelBuilder
 {
     /// <summary>The subject-level problem for a prefab that resolved and yielded no usable renderer slot.
     /// Distinct from the absent-prefab sentence, because the two send the reader to different places.</summary>
@@ -32,12 +32,81 @@ public static class SubjectModelBuilder
         "No readable parts in this subject's assembly prefab. Its renderer slots carry no mesh this app can read.";
 
     /// <param name="catalog">the game's parsed catalog (address → bundle + dependency closures).</param>
-    /// <param name="tryDeobfuscate">non-throwing logical-bundle → plain bytes (null when absent/unreadable).</param>
+    /// <param name="tryDeobfuscate">logical-bundle → plain bytes (null when absent/unreadable). Its
+    /// <see cref="GameFileHeldException"/> is the one failure that throws out of the build.</param>
     /// <param name="outfit">the subject's outfit/model (its <see cref="Outfit.Stem"/> + mesh prefix).</param>
     /// <param name="character">the character's internal key (rendered friendly by the VM, never shown raw).</param>
     public static SubjectModel Build(
         CatalogIndex catalog, Func<string, byte[]?> tryDeobfuscate, Outfit outfit, string character)
     {
+        var model = Read(catalog, tryDeobfuscate, outfit, character);
+        // An item read by a route can hold renderers, meshes, materials and images of any name, where a
+        // roster outfit's are its own. The roster's content policy covers each of those names too.
+        return outfit.Route is null ? model : WithoutBlockedNames(model, outfit, tryDeobfuscate);
+    }
+
+    /// <summary>The content policy (<see cref="RosterBlacklist"/>) on what a routed item holds: a part whose
+    /// renderer, part name, mesh address or mesh is blocked is no part, a tier of such a name is no tier, a
+    /// blocked material stands as an empty position so the order of the rest holds, and a blocked image is no
+    /// map. Silent, as every use of that list is.</summary>
+    private static SubjectModel WithoutBlockedNames(SubjectModel model, Outfit outfit,
+        Func<string, byte[]?> tryDeobfuscate)
+    {
+        static bool Blocked(string? name) => name is { Length: > 0 } && RosterBlacklist.IsBlacklisted(name);
+
+        // A prefab's part is named after its renderer, so the mesh it draws is asked for its own name. A
+        // scene's and a single mesh's parts are named after their meshes already.
+        bool namedByMesh = outfit.Route is { IsScene: true } or { MeshPathId: not 0 };
+        var bytes = new Dictionary<string, byte[]?>(StringComparer.Ordinal);
+        BundleReader? reader = null;
+        bool MeshBlocked(SubjectPart part)
+        {
+            if (namedByMesh || part.MeshBundle is not { } bundle || part.MeshPathId == 0) return false;
+            if (!bytes.TryGetValue(bundle, out var plain))
+            {
+                try { plain = tryDeobfuscate(bundle); }
+                catch (Exception e) when (e is not GameFileHeldException) { plain = null; }
+                bytes[bundle] = plain;
+            }
+            return plain is not null
+                && (reader ??= new BundleReader()).MeshHead(plain, part.MeshPathId, part.MeshFile) is { } head
+                && Blocked(head.Name);
+        }
+
+        SubjectMaterial Clean(SubjectMaterial material) =>
+            material.IsPlaceholder ? material
+            : Blocked(material.Name) ? new SubjectMaterial("", 0, null, Array.Empty<SubjectMap>())
+            : material.Maps.Any(map => Blocked(map.TextureName))
+                ? material with { Maps = material.Maps.Where(map => !Blocked(map.TextureName)).ToList() }
+                : material;
+
+        var parts = new List<SubjectPart>(model.Parts.Count);
+        bool changed = false;
+        foreach (var part in model.Parts)
+        {
+            if (Blocked(part.SlotName) || Blocked(part.Token) || Blocked(part.MeshAddress) || MeshBlocked(part))
+            {
+                changed = true;
+                continue;
+            }
+            var materials = part.Materials.Select(Clean).ToList();
+            var tiers = part.SiblingTiers?.Where(tier => !Blocked(tier.SlotName) && !Blocked(tier.MeshAddress)).ToList();
+            bool same = materials.SequenceEqual(part.Materials)
+                && (tiers?.Count ?? 0) == (part.SiblingTiers?.Count ?? 0);
+            if (same) { parts.Add(part); continue; }
+            changed = true;
+            parts.Add(part with { Materials = materials, SiblingTiers = tiers });
+        }
+        return changed ? model with { Parts = parts } : model;
+    }
+
+    private static SubjectModel Read(
+        CatalogIndex catalog, Func<string, byte[]?> tryDeobfuscate, Outfit outfit, string character)
+    {
+        // a scene and a single mesh are no prefab: their own reads build the model
+        if (outfit.Route is { IsScene: true }) return BuildScene(tryDeobfuscate, outfit, character);
+        if (outfit.Route is { MeshPathId: not 0 }) return BuildMesh(tryDeobfuscate, outfit, character);
+
         var problems = new List<string>();
 
         var cache = new Dictionary<string, byte[]?>(StringComparer.Ordinal);
@@ -45,7 +114,9 @@ public static class SubjectModelBuilder
         {
             if (cache.TryGetValue(logical, out var hit)) return hit;
             byte[]? bytes;
-            try { bytes = tryDeobfuscate(logical); } catch { bytes = null; }
+            // A held file throws through: a model built without it would be memoized as the subject's
+            // answer, short the parts that file holds.
+            try { bytes = tryDeobfuscate(logical); } catch (Exception e) when (e is not GameFileHeldException) { bytes = null; }
             return cache[logical] = bytes;
         }
 

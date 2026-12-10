@@ -51,6 +51,40 @@ public static class BundleSegments
         return new WalkResult(segments, raw.Length - off);
     }
 
+    /// <summary><see cref="Walk(byte[])"/> over an open file, holding one segment in memory at a time: each
+    /// recognised segment is read, deobfuscated and handed to <paramref name="visitPlain"/> before the next
+    /// header is read. Same header rule and the same stop at the first unrecognisable header.</summary>
+    public static WalkResult WalkStream(Stream file, Action<Segment, byte[]> visitPlain)
+    {
+        var segments = new List<Segment>();
+        long length = file.Length;
+        long off = 0;
+        var head = new byte[0x40];
+        while (length - off >= 30)
+        {
+            int headLen = (int)Math.Min(head.Length, length - off);
+            file.Position = off;
+            file.ReadExactly(head, 0, headLen);
+            byte[] key;
+            try { key = BundleObfuscation.RecoverKey(head.AsSpan(0, headLen)); }
+            catch (ArgumentException) { break; }
+            catch (FormatException) { break; }
+            var plainHead = new byte[headLen];
+            for (int i = 0; i < headLen; i++) plainHead[i] = (byte)(head[i] ^ key[i % 16]);
+            long size = DeclaredSize(plainHead);
+            if (size <= 0 || off + size > length) break;
+            var slice = new byte[size];
+            file.Position = off;
+            file.ReadExactly(slice);
+            BundleObfuscation.Deobfuscate(slice);
+            var segment = new Segment(off, size);
+            segments.Add(segment);
+            visitPlain(segment, slice);
+            off += size;
+        }
+        return new WalkResult(segments, length - off);
+    }
+
     /// <summary>Slice one segment out of the raw file bytes and deobfuscate it (per-segment key from its
     /// own header; a no-op for a plain segment). The result is a standalone plain UnityFS bundle.</summary>
     public static byte[] ExtractPlain(byte[] raw, Segment segment)

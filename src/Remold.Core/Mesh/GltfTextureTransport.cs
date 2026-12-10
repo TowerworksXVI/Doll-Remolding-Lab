@@ -66,10 +66,12 @@ public static class GltfTextureTransport
     private const uint GlbMagic = 0x46546C67;
 
     /// <summary>Append every readable source as a glTF image and return the identical sidecar rows. A bad
-    /// picture costs only that binding and is named through <paramref name="onUnreadable"/>.</summary>
+    /// picture costs only that binding and is named through <paramref name="onUnreadable"/>;
+    /// <paramref name="unsent"/> receives the binding it would have been, with no outbound hash, for the
+    /// record to name its slot as not sent.</summary>
     public static IReadOnlyList<PreviewMaps.TransportBinding> Write(string glbPath,
         IEnumerable<TextureTransportSource>? sources, Action<string>? onUnreadable = null,
-        PreviewBlobMemo? previewMemo = null)
+        PreviewBlobMemo? previewMemo = null, ICollection<PreviewMaps.TransportBinding>? unsent = null)
     {
         var requested = sources?.ToList() ?? new List<TextureTransportSource>();
         if (requested.Count == 0) return Array.Empty<PreviewMaps.TransportBinding>();
@@ -83,6 +85,10 @@ public static class GltfTextureTransport
             catch (Exception e) when (e is not OutOfMemoryException and not OperationCanceledException)
             {
                 if (unreadable.Add(source.Png)) onUnreadable?.Invoke(source.Png);
+                unsent?.Add(new PreviewMaps.TransportBinding(source.Mesh, source.MaterialIndex,
+                    source.PrimitiveIndex, source.ShaderProperty, source.Kind, source.Png, "",
+                    new PreviewMaps.TransportStock(source.TextureName, source.Bundle ?? "", source.PathId),
+                    source.Srgb, source.Origin, source.Parameters, source.TexCoord, source.Drawable));
                 continue;
             }
             transformed.Add(new TransformedTextureTransportSource(source, preview.Bytes, preview.Hash));

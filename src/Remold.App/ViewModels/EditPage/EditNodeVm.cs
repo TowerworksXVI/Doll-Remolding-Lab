@@ -56,6 +56,47 @@ public sealed partial class EditNodeVm : ObservableObject
 
     public bool HasReturnWarning => !string.IsNullOrWhiteSpace(ReturnWarning);
 
+    /// <summary>That compatibility mode cannot build this edit's replacement, and why. Set on a content edit
+    /// that replaces its part's mesh, by the page, which reads the part lazily and keeps the answer across
+    /// rebuilds. It is the part's fact, so it stands without a build.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCompatibilityWarning))]
+    [NotifyPropertyChangedFor(nameof(RowWarning))]
+    [NotifyPropertyChangedFor(nameof(HasRowWarning))]
+    private string? _compatibilityWarning;
+
+    public bool HasCompatibilityWarning => !string.IsNullOrWhiteSpace(CompatibilityWarning);
+
+    /// <summary>That this edit's replacement shows none of the game's expressions. Set on a content edit that
+    /// replaces the mesh of a part the game drives expressions on, by the page, the same way as
+    /// <see cref="CompatibilityWarning"/>.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasExpressionsWarning))]
+    [NotifyPropertyChangedFor(nameof(RowWarning))]
+    [NotifyPropertyChangedFor(nameof(HasRowWarning))]
+    private string? _expressionsWarning;
+
+    public bool HasExpressionsWarning => !string.IsNullOrWhiteSpace(ExpressionsWarning);
+
+    /// <summary>That this edit's new mesh is weighted to bones outside its part's own, which the Build page
+    /// blocks. Set on a content edit that replaces its part's mesh, by the page, which reads the mesh file
+    /// off the UI thread.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasWeightsWarning))]
+    [NotifyPropertyChangedFor(nameof(RowWarning))]
+    [NotifyPropertyChangedFor(nameof(HasRowWarning))]
+    private string? _weightsWarning;
+
+    public bool HasWeightsWarning => !string.IsNullOrWhiteSpace(WeightsWarning);
+
+    /// <summary>Every warning this row carries, one per line, for the row's one ⚠ and its hover.</summary>
+    public string? RowWarning =>
+        string.Join("\n", new[] { ReturnWarning, WeightsWarning, ExpressionsWarning, CompatibilityWarning }
+                .Where(w => !string.IsNullOrWhiteSpace(w)))
+            is { Length: > 0 } all ? all : null;
+
+    public bool HasRowWarning => RowWarning is not null;
+
     /// <summary>Which subject's branch this row sits in, for grouping and for the skeleton read.</summary>
     public string Subject { get; init; } = "";
     public string Outfit { get; init; } = "";
@@ -92,6 +133,32 @@ public sealed partial class EditNodeVm : ObservableObject
     private string? _problem;
 
     public bool HasProblem => !string.IsNullOrEmpty(Problem);
+
+    /// <summary>Where the row's sharing note comes from, on part and edit rows; null elsewhere. It is asked
+    /// when the inspector first shows the row, never while the tree is built: the answer walks the game
+    /// search's index once per part, and one item can hold a thousand parts that are each redrawn many times
+    /// while its reads settle.</summary>
+    public Func<EditSharingNote?>? SharingSource { get; init; }
+
+    private EditSharingNote? _sharing;
+    private bool _sharingAsked;
+
+    /// <summary>Which other items an edit on this row's part also shows on, where the part's item says so;
+    /// null elsewhere. Asked of <see cref="SharingSource"/> once, the first time it is read.</summary>
+    public EditSharingNote? Sharing
+    {
+        get
+        {
+            if (!_sharingAsked)
+            {
+                _sharingAsked = true;
+                _sharing = SharingSource?.Invoke();
+            }
+            return _sharing;
+        }
+    }
+
+    public bool HasSharing => Sharing is not null;
 
     /// <summary>What the part-level refusal row says: the install's own refusal where there is one, else the
     /// mesh-edit gate's reason on a part with no edits, and then, on every row of a part the game starts
@@ -258,9 +325,14 @@ public sealed partial class EditNodeVm : ObservableObject
     /// mints Edit 1.</summary>
     public bool IsBarePart => IsPart && Children.Count == 0;
 
+    /// <summary>The row's part has a mesh, which is every part but the one image of a single image: that part
+    /// names no renderer and draws nothing. Its rows show no mesh, no Blender opens and no Hide. On an item's
+    /// own row, whether any of its parts has one.</summary>
+    public bool HasMesh { get; init; } = true;
+
     /// <summary>This row previews geometry: a content edit's own, or — on a part — the original,
     /// which is what its edits start from.</summary>
-    public bool ShowsMeshPreview => IsContentEdit || IsPart;
+    public bool ShowsMeshPreview => (IsContentEdit || IsPart) && HasMesh;
 
     /// <summary>The row glyph — a type marker, not a status badge. <c>✎</c> for a content edit, <c>∅</c> for
     /// a hide edit, <c>▧</c> for one of an edit's materials, the workbench's own markers for a part and the
@@ -332,7 +404,8 @@ public sealed partial class EditNodeVm : ObservableObject
     {
         EditSubjectRead.Unavailable => Strings.EditOriginalMapsUnavailable,
         EditSubjectRead.Reading => Strings.EditOriginalMapsReading,
-        EditSubjectRead.Unreadable => Strings.EditOriginalMapsUnreadable,
+        // the cards' own refusal names the running game; the heading only says the maps did not read
+        EditSubjectRead.Unreadable or EditSubjectRead.Held => Strings.EditOriginalMapsUnreadable,
         _ => Strings.EditOriginalMaps,
     };
 

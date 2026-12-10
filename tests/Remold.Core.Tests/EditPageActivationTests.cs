@@ -564,6 +564,8 @@ public class EditPageActivationTests
         var status = new ImmediateProgress();
 
         Assert.True(vm.EditPage.CanAcceptDrop(card));
+        // a map a mesh samples keeps its UV button while the button is off, with the reason as its hover line
+        Assert.True(card.ShowsUvGuide);
         Assert.False(card.CanOpenUvGuide);
         Assert.Equal(expected, card.UvHint);
         await vm.EditPage.HandleDropAsync(new[] { png }, card);

@@ -6,7 +6,7 @@
         x:Class="Remold.App.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Width="1200" Height="800"
-        MinWidth="920" MinHeight="480"
+        MinWidth="960" MinHeight="480"
         Background="{StaticResource HudBgBrush}"
         Icon="/Assets/icon.ico"
         Title="{x:Static t:Strings.AppName}">
@@ -358,6 +358,92 @@
                                IsVisible="{Binding HasSupportTeamsNoMatch}" />
                     <TreeView ItemsSource="{Binding SupportTeams}" Background="Transparent" Padding="6" />
                   </Panel>
+                </Border>
+              </Grid>
+            </TabItem>
+
+            <!-- ===== Game Search — any item of the game found by the name of a mesh it draws or an image it
+                 binds. A search runs on Enter or the button only: its first run reads every game file. Each
+                 row is one item with one checkbox, the same meaning as every other tab's; a roster item's
+                 checkbox is its own tab's. The list is flat and virtualized. Above it, the items this tab
+                 already put into the mod stay listed whatever is searched next, so one is always in reach
+                 to untick; roster items are not repeated there, each has its own tab. ===== -->
+            <TabItem Header="{Binding GameSearchTabHeader}">
+              <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="0,8,0,0" DataContext="{Binding GameSearch}"
+                    x:DataType="vm:GameSearchVm">
+                <!-- one row template for both lists: an item, its one checkbox, what it is -->
+                <Grid.DataTemplates>
+                  <DataTemplate DataType="vm:GameSearchRowVm" x:DataType="vm:GameSearchRowVm">
+                    <StackPanel Spacing="1">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <CheckBox IsThreeState="False" IsChecked="{Binding IsInMod}" IsEnabled="{Binding CanTick}"
+                                  ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding TickTip}">
+                          <TextBlock Text="{Binding Name}" Foreground="{StaticResource HudTextBrush}"
+                                     FontWeight="SemiBold" />
+                        </CheckBox>
+                        <TextBlock Text="{Binding Kind}" Foreground="{StaticResource HudSubtextBrush}"
+                                   FontSize="11" VerticalAlignment="Center" />
+                        <!-- what tells it apart from another row of its name; the whole line on hover -->
+                        <TextBlock Text="{Binding Detail}" IsVisible="{Binding HasDetail}" MaxWidth="480"
+                                   Foreground="{StaticResource HudSubtextBrush}" FontSize="11"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding Detail}" />
+                        <TextBlock Text="✎" Foreground="{StaticResource HudAccentBrush}" FontSize="12"
+                                   VerticalAlignment="Center" IsVisible="{Binding HasEdits}"
+                                   ToolTip.Tip="{x:Static t:Strings.PickHasEdits}" />
+                      </StackPanel>
+                      <!-- the names that matched, trimmed at the list's width; the whole line on hover -->
+                      <TextBlock Text="{Binding Matched}" IsVisible="{Binding HasMatched}" Margin="28,0,0,0"
+                                 Foreground="{StaticResource HudSubtextBrush}" FontSize="11"
+                                 TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Matched}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </Grid.DataTemplates>
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,0,0,10">
+                  <TextBox Grid.Column="0" Watermark="{x:Static t:Strings.GameSearchQuery}" Text="{Binding Query}">
+                    <TextBox.KeyBindings>
+                      <KeyBinding Gesture="Enter" Command="{Binding SearchCommand}" />
+                    </TextBox.KeyBindings>
+                  </TextBox>
+                  <RadioButton Grid.Column="1" Margin="12,0,0,0" GroupName="GameSearchMode" VerticalAlignment="Center"
+                               Content="{x:Static t:Strings.GameSearchMeshes}" IsChecked="{Binding !SearchesImages}" />
+                  <RadioButton Grid.Column="2" Margin="8,0,0,0" GroupName="GameSearchMode" VerticalAlignment="Center"
+                               Content="{x:Static t:Strings.GameSearchImages}" IsChecked="{Binding SearchesImages}" />
+                  <!-- off while the roster or the game is not in hand; the hover line says which -->
+                  <Button Grid.Column="3" Margin="12,0,0,0" Content="{x:Static t:Strings.GameSearchButton}"
+                          Command="{Binding SearchCommand}" ToolTip.ShowOnDisabled="True"
+                          ToolTip.Tip="{Binding SearchHint}" />
+                </Grid>
+                <!-- what this tab put into the mod: about five rows tall, scrolling past that, so a long
+                     list never pushes the search's own rows off the page -->
+                <StackPanel Grid.Row="1" Margin="0,0,0,10" Spacing="4" IsVisible="{Binding HasModRows}">
+                  <TextBlock Text="{x:Static t:Strings.GameSearchInMod}" FontSize="11"
+                             Foreground="{StaticResource HudSubtextBrush}" />
+                  <Border Background="{StaticResource HudPanelBrush}"
+                          BorderBrush="{StaticResource HudBorderBrush}" BorderThickness="1" CornerRadius="3">
+                    <ListBox ItemsSource="{Binding ModRows}" Background="Transparent" Padding="6" MaxHeight="150"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                  </Border>
+                </StackPanel>
+                <!-- the reading of every game file with its Stop, what ended a search, and the limit on what
+                     is shown: one line at a time, in that order of precedence -->
+                <StackPanel Grid.Row="2" Margin="0,0,0,8" Spacing="8">
+                  <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsReading}">
+                    <TextBlock Classes="pulse" Text="◌" />
+                    <TextBlock Text="{Binding ReadingLine}" VerticalAlignment="Center"
+                               Foreground="{StaticResource HudSubtextBrush}" />
+                    <Button Content="{x:Static t:Strings.Cancel}" Command="{Binding CancelReadingCommand}"
+                            Padding="8,1" FontSize="11" VerticalAlignment="Center" />
+                  </StackPanel>
+                  <TextBlock Text="{Binding ProblemLine}" IsVisible="{Binding HasProblemLine}" TextWrapping="Wrap"
+                             Foreground="{StaticResource HudSubtextBrush}" />
+                  <TextBlock Text="{Binding LimitLine}" IsVisible="{Binding HasLimitLine}" TextWrapping="Wrap"
+                             Foreground="{StaticResource HudSubtextBrush}" />
+                </StackPanel>
+                <Border Grid.Row="3" Background="{StaticResource HudPanelBrush}"
+                        BorderBrush="{StaticResource HudBorderBrush}" BorderThickness="1" CornerRadius="3">
+                  <ListBox ItemsSource="{Binding Rows}" Background="Transparent" Padding="6"
+                           ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
                 </Border>
               </Grid>
             </TabItem>

@@ -386,6 +386,179 @@ public sealed class SessionRampRouteTests
         picker.Dispose();
     }
 
+    /// <summary>The ramp the material uses now, once its read has failed: the row stays on the list, stops
+    /// showing that it is being read, and carries the reason in its own line and in its hover.</summary>
+    [Fact]
+    public void The_ramp_in_use_that_could_not_be_read_stops_waiting_and_says_why()
+    {
+        var choice = new RampChoice(null, null, "ramps/skin.dds");
+
+        RampPickLoad load = SessionRampRows.Fold(new[]
+        {
+            new SessionRampReadCandidate(choice, new[] { "Skin ramp" }, false, true, null,
+                Problem: "skin.dds isn't in the mod folder."),
+        });
+
+        var row = Assert.Single(load.Rows);
+        Assert.Equal(choice, row.Choice);
+        Assert.True(row.IsBound);
+        Assert.False(row.IsThumbLoading);
+        Assert.False(row.HasThumb);
+        Assert.True(row.HasProblem);
+        Assert.Equal("skin.dds isn't in the mod folder.", row.Problem);
+        Assert.Equal("Skin ramp\nskin.dds isn't in the mod folder.", row.RowTip);
+    }
+
+    /// <summary>The same row while its read is still running: it shows that it is being read and states no
+    /// problem.</summary>
+    [Fact]
+    public void The_ramp_in_use_keeps_waiting_while_its_read_runs()
+    {
+        RampPickLoad load = SessionRampRows.Fold(new[]
+        {
+            new SessionRampReadCandidate(new RampChoice(null, null, "ramps/skin.dds"),
+                new[] { "Skin ramp" }, false, true, null),
+        });
+
+        var row = Assert.Single(load.Rows);
+        Assert.True(row.IsBound);
+        Assert.True(row.IsThumbLoading);
+        Assert.False(row.HasProblem);
+    }
+
+    /// <summary>The material's own row whose picture could not be read says so and is still on the list.
+    /// </summary>
+    [Fact]
+    public void The_original_ramp_that_could_not_be_read_says_so()
+    {
+        RampPickLoad load = SessionRampRows.Fold(new[]
+        {
+            new SessionRampReadCandidate(RampChoice.KeepOwn, new[] { "Original" }, true, true, null,
+                Problem: Strings.RampGameReadFailed),
+        });
+
+        var row = Assert.Single(load.Rows);
+        Assert.True(row.IsOwn);
+        Assert.False(row.IsThumbLoading);
+        Assert.Equal(Strings.RampGameReadFailed, row.Problem);
+    }
+
+    /// <summary>Why a ramp file of the mod's has no picture: a file that is gone is named as missing, and a
+    /// file that is there but is not a toon ramp is named as that.</summary>
+    [Fact]
+    public void A_ramp_file_that_cannot_be_shown_is_named_by_what_is_wrong_with_it()
+    {
+        using var game = new TempGame();
+        string gone = game.At("gone.dds");
+        string text = game.At("picture.dds");
+        File.WriteAllText(text, "not a DDS");
+
+        Assert.Equal(Strings.MapFileMissing("gone.dds"), SessionRampRows.FileProblem(gone));
+        Assert.Equal(Strings.RampNotARamp("picture.dds") + " " + Strings.RampRequirement,
+            SessionRampRows.FileProblem(text));
+    }
+
+    /// <summary>Ramps that could not be read and have no row are reported in one line under the list: the
+    /// count, or the cause where one is known, and nothing when every ramp was read.</summary>
+    [Fact]
+    public void Ramps_left_off_the_list_are_reported_in_one_line()
+    {
+        var none = Array.Empty<SessionRampReadCandidate>();
+
+        Assert.Null(SessionRampRows.Fold(none).Note);
+        Assert.Equal(Strings.RampPickerUnread_One(1), SessionRampRows.Fold(none, unread: 1).Note);
+        Assert.Equal(Strings.RampPickerUnread_Other(3), SessionRampRows.Fold(none, unread: 3).Note);
+        Assert.Equal("The game is using its files.",
+            SessionRampRows.Fold(none, unread: 3, unreadCause: "The game is using its files.").Note);
+        Assert.Null(SessionRampRows.Fold(none, unread: 0, unreadCause: "The game is using its files.").Note);
+    }
+
+    /// <summary>A file that could not be read cannot be applied, and the material's own row can be whether
+    /// or not its picture was read.</summary>
+    [Fact]
+    public async Task Picker_cannot_apply_a_file_that_could_not_be_read()
+    {
+        var broken = new RampPickRowVm
+        {
+            Choice = new RampChoice(null, null, "ramps/skin.dds"), Title = "Skin ramp", IsBound = true,
+            Problem = "skin.dds isn't in the mod folder.",
+        }.Settled(null);
+        var own = new RampPickRowVm
+        {
+            Choice = RampChoice.KeepOwn, Title = "Original", IsOwn = true,
+            Problem = Strings.RampGameReadFailed,
+        }.Settled(null);
+        var picker = Picker(new[] { own, broken });
+        await picker.LoadAsync();
+        bool? closed = null;
+        picker.Close = applied => closed = applied;
+
+        Assert.Same(broken, picker.Selected);
+        Assert.False(picker.CanApply);
+        picker.ApplyCommand.Execute(null);
+        Assert.Null(picker.Result);
+        Assert.Null(closed);
+
+        picker.Selected = own;
+        Assert.True(picker.CanApply);
+        picker.Dispose();
+    }
+
+    /// <summary>The settled list reads in the order the ramps were offered, whichever read finishes first:
+    /// a read that finishes early goes to its offered place, and one that replaces a waiting row takes that
+    /// row's place.</summary>
+    [Fact]
+    public void Ramps_settle_in_the_order_they_were_offered_whichever_read_finishes_first()
+    {
+        var first = new RampChoice("body.bundle", "ramp", null, 11);
+        var file = new RampChoice(null, null, "ramps/skin.dds");
+        var last = new RampChoice("hair.bundle", "ramp", null, 33);
+        var order = new Dictionary<(bool Own, RampChoice Choice), int>
+        {
+            [(true, RampChoice.KeepOwn)] = 0, [(false, first)] = 1, [(false, file)] = 2, [(false, last)] = 3,
+        };
+        SessionRampReadCandidate Read(RampChoice choice, string label, float value, bool bound = false) =>
+            new(choice, new[] { label }, false, bound, new RampImage.Read(256, 16, FloatRamp(256, 16, value)));
+        var decoded = new List<SessionRampReadCandidate>
+        {
+            new(RampChoice.KeepOwn, new[] { "Original" }, true, false, null),
+            // the file in use waits in its offered place from the start
+            new(file, new[] { "Skin ramp" }, false, true, null),
+        };
+
+        SessionRampRows.Upsert(decoded, order, Read(last, "Hair", 0.75f));
+        SessionRampRows.Upsert(decoded, order, Read(file, "Skin ramp", 0.5f, bound: true));
+        SessionRampRows.Upsert(decoded, order, Read(first, "Body", 0.25f));
+
+        var rows = SessionRampRows.Fold(decoded).Rows;
+        Assert.Equal(new[] { "Original", "Body", "Skin ramp", "Hair" }, rows.Select(row => row.Title));
+        Assert.Equal(new[] { RampChoice.KeepOwn, first, file, last }, rows.Select(row => row.Choice));
+        foreach (var row in rows) row.Thumbnail?.Dispose();
+    }
+
+    /// <summary>The material's own row is first and every other row keeps its offered order, however long
+    /// the list is.</summary>
+    [Fact]
+    public void A_long_list_keeps_its_offered_order_behind_the_original_row()
+    {
+        var offered = new List<SessionRampReadCandidate>();
+        for (int i = 0; i < 40; i++)
+        {
+            if (i == 20)
+                offered.Add(new SessionRampReadCandidate(RampChoice.KeepOwn, new[] { "Original" }, true,
+                    false, null));
+            offered.Add(new SessionRampReadCandidate(new RampChoice("ramps.bundle", "ramp", null, 100 + i),
+                new[] { $"Ramp {i:00}" }, false, false,
+                new RampImage.Read(256, 16, FloatRamp(256, 16, i / 64f))));
+        }
+
+        var rows = SessionRampRows.Fold(offered).Rows;
+
+        Assert.Equal(new[] { "Original" }.Concat(Enumerable.Range(0, 40).Select(i => $"Ramp {i:00}")),
+            rows.Select(row => row.Title));
+        foreach (var row in rows) row.Thumbnail?.Dispose();
+    }
+
     private static RampPickerVm Picker(IReadOnlyList<RampPickRowVm> rows,
         Func<string, string?>? refuse = null) => new(
         _ => Task.FromResult(new RampPickLoad(rows)), refuse ?? (_ => null), "Skin");

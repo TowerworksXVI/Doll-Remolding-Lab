@@ -28,12 +28,10 @@ public sealed class GenericTextureAuthoringTests : IDisposable
         Author(fixture, "_DetailAlbedo", "weave.png", new Rgba32(10, 20, 30, 255));
         Author(fixture, "_DetailMask", "mask.png", new Rgba32(220, 210, 200, 255));
 
-        var exception = Assert.Throws<InvalidOperationException>(() => Build(fixture));
+        var exception = Assert.Throws<AuthoredRefusalException>(() => Build(fixture));
 
-        Assert.Equal("The original texture 'tex_body_d' is used by Detail color and Detail mask on "
-            + "'c_vesna01_body_lod0', so this edit cannot reach Detail color alone at this draw. "
-            + "Leave this picture out, or change the texture for every slot that draws it with a game-wide edit.",
-            exception.Message);
+        Assert.Equal(CoreStrings.BuildMapSharesTexture(CoreStrings.MapDetailColor, "body",
+            CoreStrings.MapDetailMask, "tex_body_d"), exception.Message);
     }
 
     [Fact]
@@ -42,12 +40,10 @@ public sealed class GenericTextureAuthoringTests : IDisposable
         var fixture = Fixture(shared: true);
         Author(fixture, "_DetailAlbedo", "weave.png", new Rgba32(10, 20, 30, 255));
 
-        var exception = Assert.Throws<InvalidOperationException>(() => Build(fixture));
+        var exception = Assert.Throws<AuthoredRefusalException>(() => Build(fixture));
 
-        Assert.Equal("The original texture 'tex_body_d' is used by Detail color and Detail mask on "
-            + "'c_vesna01_body_lod0', so this edit cannot reach Detail color alone at this draw. "
-            + "Leave this picture out, or change the texture for every slot that draws it with a game-wide edit.",
-            exception.Message);
+        Assert.Equal(CoreStrings.BuildMapSharesTexture(CoreStrings.MapDetailColor, "body",
+            CoreStrings.MapDetailMask, "tex_body_d"), exception.Message);
     }
 
     [Fact]
@@ -81,7 +77,7 @@ public sealed class GenericTextureAuthoringTests : IDisposable
 
         var exception = Assert.Throws<AuthoredRefusalException>(() => Build(fixture));
 
-        Assert.Equal(CoreStrings.BuildTwoPicturesOneTexture(CoreStrings.MapDetailColor, CoreStrings.MapDetailMask, "c_vesna01_body_lod0", "tex_body_d"), exception.Message);
+        Assert.Equal(CoreStrings.BuildTwoPicturesOneTexture(CoreStrings.MapDetailColor, CoreStrings.MapDetailMask, "body", "tex_body_d"), exception.Message);
     }
 
     [Fact]
@@ -112,7 +108,7 @@ public sealed class GenericTextureAuthoringTests : IDisposable
 
         var exception = Assert.Throws<AuthoredRefusalException>(() => Build(fixture));
 
-        Assert.Equal(CoreStrings.BuildPictureUnsafe(CoreStrings.MapDetailColor, "c_vesna01_body_lod0", "_DetailAlbedo"), exception.Message);
+        Assert.Equal(CoreStrings.BuildPictureUnsafe(CoreStrings.MapDetailColor, "body", "_DetailAlbedo"), exception.Message);
     }
 
     [Fact]

@@ -6,13 +6,15 @@ using Avalonia.Media.Imaging;
 using Remold.App.ViewModels.EditPage;
 using Remold.Core.Migoto;
 using Remold.Core.Project;
+using Remold.Core.Workbench;
 
 namespace Remold.App.ViewModels.BuildPage;
 
 /// <summary>The result of one pure planning read. The two refusal fields are mutually exclusive and
-/// ordered by <see cref="BuildGate.Reason"/>; a successful read carries <see cref="Plan"/>.</summary>
+/// ordered by <see cref="BuildGate.Reason"/>; a successful read carries <see cref="Plan"/>, and with it
+/// <see cref="Modes"/>, what the plan means for the two build modes.</summary>
 public sealed record BuildPlanningResult(AuthoredBuildPlan? Plan = null, string? GameUnavailable = null,
-    string? Failure = null);
+    string? Failure = null, BuildModeFacts? Modes = null);
 
 /// <summary>The loader disk facts Install reads. The page asks again when it is entered and after a loader
 /// pick, so a folder changed outside the app does not leave a stale gate.</summary>
@@ -56,7 +58,7 @@ public interface IBuildPageShell
     string PartToken(TargetPart part);
     string? WholeModKey { get; }
 
-    Task<BuildRunResult> RunBuildAsync(IProgress<string> progress);
+    Task<BuildRunResult> RunBuildAsync(IProgress<string> progress, BuildMode mode);
     Task<BuildInstallResult> InstallBuildAsync(string builtDir, string package);
     Task ChooseLoaderAsync();
     void OpenArtifact(BuildArtifactKind kind, string path);
