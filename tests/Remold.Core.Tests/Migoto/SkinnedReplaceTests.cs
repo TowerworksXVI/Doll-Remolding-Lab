@@ -447,18 +447,50 @@ public partial class SkinnedReplaceTests : IDisposable
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
-        // the two Tail vertices follow Hip at the lower level, and only there
-        var fold = Assert.Single(r.Warnings, CatalogShape.Of(CoreStrings.BuildSkinnedFold_Other(
-            CatalogShape.Any, CatalogShape.Any, CatalogShape.Any, CatalogShape.Any, CatalogShape.Any)).IsMatch);
-        Assert.Contains($"'{Joint(Tail)}'", fold);
-        Assert.Contains($"'{Joint(Hip)}'", fold);
-        Assert.Contains(" 2 vertices ", fold);
+        // the two Tail vertices follow Hip at the lower level, and only there: the result names the bone
+        // once for the part, and the build log has the level's count
+        Assert.Single(r.Warnings, CatalogShape.Of(CoreStrings.BuildSkinnedLowerLevelsLack_One(CatalogShape.Any,
+            CoreStrings.BuildSkinnedBoneNamed(Joint(Tail)))).IsMatch);
+        Assert.Contains(r.Diagnostics, d => d.Contains($"2 donor vertices on {Joint(Tail)} follow {Joint(Hip)}",
+            StringComparison.Ordinal));
         var lower = File.ReadAllBytes(Path.Combine(r.OutDir, "skin_data_bodyx_body_1.buf"));
         for (int v = 0; v < 6; v++)
             Assert.Equal(new[] { ((uint)(v % 3 == 0 ? 0 : 1), 1f) }, Influences(lower, v));
         // the full-detail level keeps its own Tail
         var full = File.ReadAllBytes(Path.Combine(r.OutDir, "skin_data_bodyx_body.buf"));
         Assert.Equal(new[] { (2u, 1f) }, Influences(full, 2));
+    }
+
+    [Fact]
+    public void A_bone_a_lower_level_lacks_with_no_ancestor_there_follows_the_levels_own_mesh_and_the_build_says_so()
+    {
+        // the level has neither Root nor anything above it; its own vertices alternate Hip and Tail
+        var env = MakeEnv(tierBones: new[] { Hip, Tail });
+        var p = NewProject();
+        WriteCyclingDonor();
+
+        var r = ReleasedBuild.Build(p, env, _out, zip: false);
+
+        Assert.Single(r.Warnings, CatalogShape.Of(CoreStrings.BuildSkinnedLowerLevelsLack_One(CatalogShape.Any,
+            CoreStrings.BuildSkinnedBoneNamed(Joint(Root)))).IsMatch);
+        Assert.Contains(r.Diagnostics, d => d.Contains(
+            $"2 donor vertices on {Joint(Root)} take the weights of the level's own nearest vertex",
+            StringComparison.Ordinal));
+        var placed = File.ReadAllBytes(Path.Combine(r.OutDir, "skin_vb0_bodyx_body.buf"));
+        var own = Cloud(24, 9);
+        var lower = File.ReadAllBytes(Path.Combine(r.OutDir, "skin_data_bodyx_body_1.buf"));
+        for (int v = 0; v < 6; v++)
+        {
+            // a Root vertex takes the bone of the level's own nearest vertex; Hip and Tail keep their own
+            uint slot = (v % 3) switch
+            {
+                0 => (uint)(Enumerable.Range(0, 24).MinBy(t => Vector3.DistanceSquared(Vec3(placed, v * 40),
+                    new Vector3(own[t * 3], own[t * 3 + 1], own[t * 3 + 2]))) % 2),
+                1 => 0u,
+                _ => 1u,
+            };
+            Assert.Equal(new[] { (slot, 1f) }, Influences(lower, v));
+        }
     }
 
     [Fact]
@@ -470,10 +502,11 @@ public partial class SkinnedReplaceTests : IDisposable
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
-        // all six vertices, at the one weight the level reads
-        var reduced = Assert.Single(r.Warnings, CatalogShape.Of(CoreStrings.BuildSkinnedReduced_Other(
-            CatalogShape.Any, CatalogShape.Any, CoreStrings.BuildSkinnedWeights_One(1), 6)).IsMatch);
-        Assert.Contains(" uses 1 bone weight per vertex, ", reduced);
+        // all six vertices, at the one weight the level reads: one line for the part, the count in the log
+        Assert.Single(r.Warnings, CatalogShape.Of(CoreStrings.BuildSkinnedLowerLevelsAdjusted(CatalogShape.Any))
+            .IsMatch);
+        Assert.Contains(r.Diagnostics, d => d.Contains(
+            "6 donor vertices keep only their strongest 1 bone weight(s)", StringComparison.Ordinal));
         // one weight and one index per vertex at that level: Hip, renormalised to the whole weight
         var lower = File.ReadAllBytes(Path.Combine(r.OutDir, "skin_data_bodyx_body_1.buf"));
         Assert.Equal(6 * 8, lower.Length);
@@ -484,14 +517,49 @@ public partial class SkinnedReplaceTests : IDisposable
         }
     }
 
-    /// <summary>The build-result note for vertices moved to match a detail level, matched whatever its
-    /// counts.</summary>
-    private static bool IsRestatedNote(string warning) =>
-        new[] { "", CatalogShape.Any }.Any(tail =>
-            CatalogShape.Of(CoreStrings.BuildSkinnedRestated_One(CatalogShape.Any, CatalogShape.Any,
-                CatalogShape.Any, tail)).IsMatch(warning)
-            || CatalogShape.Of(CoreStrings.BuildSkinnedRestated_Other(CatalogShape.Any, CatalogShape.Any,
-                CatalogShape.Any, tail)).IsMatch(warning));
+    /// <summary>The build result's one line on a part whose lower detail levels changed the new mesh,
+    /// whichever of its sentences it is.</summary>
+    private static bool IsLowerLevelsNote(string warning) =>
+        CatalogShape.Of(CoreStrings.BuildSkinnedLowerLevelsAdjusted(CatalogShape.Any)).IsMatch(warning)
+        || CatalogShape.Of(CoreStrings.BuildSkinnedLowerLevelsLack_One(CatalogShape.Any, CatalogShape.Any))
+            .IsMatch(warning)
+        || CatalogShape.Of(CoreStrings.BuildSkinnedLowerLevelsLack_Other(CatalogShape.Any, CatalogShape.Any))
+            .IsMatch(warning);
+
+    [Fact]
+    public void Several_bones_a_lower_level_lacks_are_named_in_one_line_in_the_parts_own_bone_order()
+    {
+        var env = MakeEnv(tierBones: new[] { Root });
+        var p = NewProject();
+        WriteCyclingDonor();
+
+        var r = ReleasedBuild.Build(p, env, _out, zip: false);
+
+        string bones = Catalog.List(new[]
+        {
+            CoreStrings.BuildSkinnedBoneNamed(Joint(Hip)), CoreStrings.BuildSkinnedBoneNamed(Joint(Tail)),
+        });
+        Assert.Single(r.Warnings, CatalogShape.Of(CoreStrings.BuildSkinnedLowerLevelsLack_Other(CatalogShape.Any,
+            bones)).IsMatch);
+        Assert.Single(r.Warnings, IsLowerLevelsNote);
+    }
+
+    [Fact]
+    public void A_part_whose_lower_level_lacks_a_bone_and_places_another_differently_gets_one_line()
+    {
+        var moved = new Dictionary<uint, Matrix4x4> { [Hip] = Matrix4x4.CreateTranslation(0, 0.5f, 0) };
+        var env = MakeEnv(tierBones: new[] { Root, Hip }, tierBinds: moved);
+        var p = NewProject();
+        WriteCyclingDonor();
+
+        var r = ReleasedBuild.Build(p, env, _out, zip: false);
+
+        // the line names the bone the level lacks; the vertices moved to match are the build log's
+        Assert.Single(r.Warnings, IsLowerLevelsNote);
+        Assert.Single(r.Warnings, CatalogShape.Of(CoreStrings.BuildSkinnedLowerLevelsLack_One(CatalogShape.Any,
+            CoreStrings.BuildSkinnedBoneNamed(Joint(Tail)))).IsMatch);
+        Assert.Contains(r.Diagnostics, d => d.Contains("donor vertices restated", StringComparison.Ordinal));
+    }
 
     [Fact]
     public void A_level_stating_a_weighted_bone_differently_gets_the_new_mesh_moved_to_match_and_says_so()
@@ -504,9 +572,10 @@ public partial class SkinnedReplaceTests : IDisposable
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
         // the two Hip vertices moved, none of them blended with another bone
-        var note = Assert.Single(r.Warnings, IsRestatedNote);
-        Assert.Matches(CatalogShape.Of(CoreStrings.BuildSkinnedRestated_Other(CoreStrings.BuildDetailLevelFurthest,
-            CatalogShape.Any, 2, "")), note);
+        Assert.Single(r.Warnings, CatalogShape.Of(CoreStrings.BuildSkinnedLowerLevelsAdjusted(CatalogShape.Any))
+            .IsMatch);
+        Assert.Contains(r.Diagnostics, d => d.Contains(
+            "2 donor vertices restated (0 on bones that moved by different amounts)", StringComparison.Ordinal));
         // the lower level's pass draws from its own stream 0; the full-detail pass keeps the donor's
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
         ModBuilderTests.AssertEveryReferencedFileShips(ini, r.OutDir);
@@ -530,7 +599,7 @@ public partial class SkinnedReplaceTests : IDisposable
     }
 
     [Fact]
-    public void The_note_counts_the_moved_vertices_whose_bones_moved_by_different_amounts()
+    public void The_build_log_counts_the_moved_vertices_whose_bones_moved_by_different_amounts()
     {
         var moved = new Dictionary<uint, Matrix4x4> { [Hip] = Matrix4x4.CreateTranslation(0, 0.5f, 0) };
         var env = MakeEnv(tierBinds: moved);
@@ -545,9 +614,9 @@ public partial class SkinnedReplaceTests : IDisposable
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
-        var note = Assert.Single(r.Warnings, IsRestatedNote);
-        Assert.Matches(CatalogShape.Of(CoreStrings.BuildSkinnedRestated_Other(CoreStrings.BuildDetailLevelFurthest,
-            CatalogShape.Any, 4, CoreStrings.BuildSkinnedRestatedBlended_Other(2))), note);
+        Assert.Single(r.Warnings, IsLowerLevelsNote);
+        Assert.Contains(r.Diagnostics, d => d.Contains(
+            "4 donor vertices restated (2 on bones that moved by different amounts)", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -562,7 +631,7 @@ public partial class SkinnedReplaceTests : IDisposable
 
         Assert.True(File.Exists(Path.Combine(r.OutDir, "skin_data_bodyx_body_1.buf")));
         // nothing moved, so nothing is said and the level shares the donor's stream 0
-        Assert.DoesNotContain(r.Warnings, IsRestatedNote);
+        Assert.DoesNotContain(r.Warnings, IsLowerLevelsNote);
         Assert.False(File.Exists(Path.Combine(r.OutDir, "skin_vb0_bodyx_body_t1.buf")));
     }
 
@@ -571,13 +640,43 @@ public partial class SkinnedReplaceTests : IDisposable
     private static SkinnedCompile.TierFacts Facts(string mesh, params uint[] bones) =>
         new(mesh, bones, bones.Select(_ => Matrix4x4.Identity).ToArray(), SyntheticPool.SkinnedLayout());
 
-    /// <summary>One donor vertex's (full-detail table index, weight) pairs, four wide.</summary>
-    private static SkinnedCompile.DonorSkin OneVertex(params (int Index, float Weight)[] pairs)
+    /// <summary>One donor vertex's (full-detail table index, weight) pairs, four wide, at the origin.</summary>
+    private static SkinnedCompile.DonorSkin OneVertex(params (int Index, float Weight)[] pairs) =>
+        OneVertexAt(Vector3.Zero, pairs);
+
+    /// <summary>One donor vertex at <paramref name="at"/>.</summary>
+    private static SkinnedCompile.DonorSkin OneVertexAt(Vector3 at, params (int Index, float Weight)[] pairs)
     {
         var idx = new float[4];
         var w = new float[4];
         for (int k = 0; k < pairs.Length; k++) { idx[k] = pairs[k].Index; w[k] = pairs[k].Weight; }
-        return new SkinnedCompile.DonorSkin(1, 4, idx, w);
+        return new SkinnedCompile.DonorSkin(1, 4, idx, w, new[] { at.X, at.Y, at.Z });
+    }
+
+    /// <summary>For a level whose table has every weighted bone: its own mesh is never read.</summary>
+    private static SkinnedCompile.OwnSkin NoOwn() =>
+        throw new InvalidOperationException("the level's own skin is not read here");
+
+    /// <summary>A level's own mesh with nothing near a donor vertex at the origin: one vertex a hundred
+    /// units off, on the level's first bone.</summary>
+    private static SkinnedCompile.OwnSkin FarOwn() => Own((new Vector3(100, 0, 0), new[] { (0, 1f) }));
+
+    /// <summary>A level's own mesh: each vertex's position and its (table slot, weight) pairs, four wide.</summary>
+    private static SkinnedCompile.OwnSkin Own(params (Vector3 At, (int Slot, float Weight)[] On)[] vertices)
+    {
+        var idx = new float[vertices.Length * 4];
+        var w = new float[vertices.Length * 4];
+        var pos = new float[vertices.Length * 3];
+        for (int v = 0; v < vertices.Length; v++)
+        {
+            pos[v * 3] = vertices[v].At.X; pos[v * 3 + 1] = vertices[v].At.Y; pos[v * 3 + 2] = vertices[v].At.Z;
+            for (int k = 0; k < vertices[v].On.Length; k++)
+            {
+                idx[v * 4 + k] = vertices[v].On[k].Slot;
+                w[v * 4 + k] = vertices[v].On[k].Weight;
+            }
+        }
+        return new SkinnedCompile.OwnSkin(vertices.Length, 4, idx, w, pos);
     }
 
     [Fact]
@@ -586,8 +685,8 @@ public partial class SkinnedReplaceTests : IDisposable
         var lod0 = Facts(Part, Root, Hip, Tail);
         var tier = Facts(Tier, Root, Hip);
 
-        var skin = SkinnedCompile.Retarget(OneVertex((1, 0.5f), (2, 0.5f)), lod0, tier,
-            SkinnedCompile.BoneAncestry.From(Skeleton), Part, h => h.ToString("x8"));
+        var skin = SkinnedCompile.Retarget(OneVertex((1, 0.5f), (2, 0.5f)), lod0, tier, FarOwn,
+            SkinnedCompile.BoneAncestry.From(Skeleton));
 
         Assert.Equal(new[] { (1u, 1f) }, Influences(skin.Stream, 0));
         Assert.Equal(new[] { new SkinnedCompile.Fold(Tail, Hip, 1) }, skin.Folds);
@@ -595,18 +694,126 @@ public partial class SkinnedReplaceTests : IDisposable
     }
 
     [Fact]
-    public void A_weighted_bone_with_no_ancestor_at_a_level_is_refused_naming_the_bone_and_the_level()
+    public void A_weighted_bone_with_no_ancestor_at_a_level_gives_its_weight_to_the_bones_of_the_levels_own_nearest_vertex()
     {
         var lod0 = Facts(Part, Root, Hip);
-        var tier = Facts(Tier, Tail);
+        var tier = Facts(Tier, Tail, Stray);
+        // the level's own mesh: a vertex on Tail at the origin, and one split between Stray and Tail far along x
+        var own = Own((Vector3.Zero, new[] { (0, 1f) }), (new Vector3(10, 0, 0), new[] { (1, 0.75f), (0, 0.25f) }));
 
-        var ex = Assert.Throws<AuthoredRefusalException>(() => SkinnedCompile.Retarget(OneVertex((1, 1f)), lod0,
-            tier, SkinnedCompile.BoneAncestry.From(Skeleton), Part, h => h == Hip ? "Hip" : "?"));
+        var skin = SkinnedCompile.Retarget(OneVertexAt(new Vector3(9, 0, 0), (1, 1f)), lod0, tier, () => own,
+            SkinnedCompile.BoneAncestry.From(Skeleton));
 
-        Assert.Equal(CoreStrings.BuildSkinnedNoAncestor(Part, "Hip", Tier), ex.Message);
-        // and without a skeleton nothing names an ancestor either
-        Assert.Throws<AuthoredRefusalException>(() => SkinnedCompile.Retarget(OneVertex((1, 1f)), lod0,
-            Facts(Tier, Root), null, Part, h => "?"));
+        Assert.Equal(new[] { (1u, 0.75f), (0u, 0.25f) }, Influences(skin.Stream, 0));
+        Assert.Equal(new[] { new SkinnedCompile.Borrow(Hip, 1) }, skin.Borrows);
+        Assert.Empty(skin.Folds);
+    }
+
+    [Fact]
+    public void The_weight_taken_from_the_levels_own_mesh_adds_to_what_the_vertex_keeps_on_its_own_bones()
+    {
+        var lod0 = Facts(Part, Root, Hip, Tail);
+        var tier = Facts(Tier, Tail, Stray);
+        var own = Own((Vector3.Zero, new[] { (0, 1f) }), (new Vector3(10, 0, 0), new[] { (1, 0.75f), (0, 0.25f) }));
+
+        // half on Tail, which the level has, and half on Hip, which it lacks along with Root
+        var skin = SkinnedCompile.Retarget(OneVertexAt(new Vector3(9, 0, 0), (2, 0.5f), (1, 0.5f)), lod0, tier,
+            () => own, SkinnedCompile.BoneAncestry.From(Skeleton));
+
+        Assert.Equal(new[] { (0u, 0.625f), (1u, 0.375f) }, Influences(skin.Stream, 0));
+        Assert.Equal(new[] { new SkinnedCompile.Borrow(Hip, 1) }, skin.Borrows);
+    }
+
+    [Fact]
+    public void A_bone_with_an_ancestor_at_a_level_moves_to_it_where_the_levels_own_mesh_has_nothing_near()
+    {
+        var lod0 = Facts(Part, Root, Hip, Tail);
+        var tier = Facts(Tier, Tail, Root);
+        // the level's own nearest vertex is just past the two centimetres
+        var own = Own((new Vector3(0.021f, 0, 0), new[] { (0, 1f) }));
+
+        var skin = SkinnedCompile.Retarget(OneVertex((1, 1f)), lod0, tier, () => own,
+            SkinnedCompile.BoneAncestry.From(Skeleton));
+
+        Assert.Equal(new[] { (1u, 1f) }, Influences(skin.Stream, 0));
+        Assert.Equal(new[] { new SkinnedCompile.Fold(Hip, Root, 1) }, skin.Folds);
+        Assert.Empty(skin.Borrows);
+    }
+
+    [Fact]
+    public void A_bone_with_an_ancestor_at_a_level_takes_the_levels_own_weights_where_its_mesh_has_a_vertex_near()
+    {
+        var lod0 = Facts(Part, Root, Hip, Tail);
+        var tier = Facts(Tier, Tail, Root);
+        // the level's own nearest vertex is inside the two centimetres, and on Tail
+        var own = Own((new Vector3(0.019f, 0, 0), new[] { (0, 1f) }));
+
+        var skin = SkinnedCompile.Retarget(OneVertex((1, 1f)), lod0, tier, () => own,
+            SkinnedCompile.BoneAncestry.From(Skeleton));
+
+        Assert.Equal(new[] { (0u, 1f) }, Influences(skin.Stream, 0));
+        Assert.Equal(new[] { new SkinnedCompile.Borrow(Hip, 1) }, skin.Borrows);
+        Assert.Empty(skin.Folds);
+    }
+
+    [Fact]
+    public void One_bone_a_level_lacks_is_counted_apart_for_the_vertices_that_move_up_and_those_that_take_own_weights()
+    {
+        var lod0 = Facts(Part, Root, Hip, Tail);
+        var tier = Facts(Tier, Tail, Root);
+        var own = Own((Vector3.Zero, new[] { (0, 1f) }));
+        // two vertices on Hip: one at the level's own vertex, one a unit away from it
+        var donor = new SkinnedCompile.DonorSkin(2, 4, new float[] { 1, 0, 0, 0, 1, 0, 0, 0 },
+            new float[] { 1, 0, 0, 0, 1, 0, 0, 0 }, new float[] { 0, 0, 0, 1, 0, 0 });
+
+        var skin = SkinnedCompile.Retarget(donor, lod0, tier, () => own, SkinnedCompile.BoneAncestry.From(Skeleton));
+
+        Assert.Equal(new[] { (0u, 1f) }, Influences(skin.Stream, 0));
+        Assert.Equal(new[] { (1u, 1f) }, Influences(skin.Stream, 1));
+        Assert.Equal(new[] { new SkinnedCompile.Borrow(Hip, 1) }, skin.Borrows);
+        Assert.Equal(new[] { new SkinnedCompile.Fold(Hip, Root, 1) }, skin.Folds);
+    }
+
+    [Fact]
+    public void Of_own_vertices_equally_near_the_first_gives_its_bones()
+    {
+        var lod0 = Facts(Part, Root, Hip);
+        var tier = Facts(Tier, Tail, Stray);
+        var own = Own((new Vector3(-1, 0, 0), new[] { (1, 1f) }), (new Vector3(1, 0, 0), new[] { (0, 1f) }));
+
+        var skin = SkinnedCompile.Retarget(OneVertex((1, 1f)), lod0, tier, () => own,
+            SkinnedCompile.BoneAncestry.From(Skeleton));
+
+        Assert.Equal(new[] { (1u, 1f) }, Influences(skin.Stream, 0));
+    }
+
+    [Fact]
+    public void Without_a_skeleton_a_bone_the_level_lacks_takes_the_levels_own_nearest_weights()
+    {
+        var lod0 = Facts(Part, Root, Hip);
+        var tier = Facts(Tier, Root);
+        var own = Own((Vector3.Zero, new[] { (0, 1f) }));
+
+        var skin = SkinnedCompile.Retarget(OneVertex((1, 1f)), lod0, tier, () => own, null);
+
+        Assert.Equal(new[] { (0u, 1f) }, Influences(skin.Stream, 0));
+        Assert.Equal(new[] { new SkinnedCompile.Borrow(Hip, 1) }, skin.Borrows);
+    }
+
+    [Fact]
+    public void A_levels_own_vertices_are_placed_as_the_full_detail_mesh_states_them()
+    {
+        var lod0 = Facts(Part, Root, Hip);
+        // the level binds Hip half a unit up, so a vertex on Hip is stated half a unit lower there
+        var tier = new SkinnedCompile.TierFacts(Tier, new[] { Root, Hip },
+            new[] { Matrix4x4.Identity, Matrix4x4.CreateTranslation(0, 0.5f, 0) }, SyntheticPool.SkinnedLayout());
+
+        var own = SkinnedCompile.OwnSkinOf(new float[] { 1, 1, 1, 1, 1, 1, 1, 1, 1 }, 4,
+            new float[] { 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 },
+            new float[] { 1, 0, 0, 0, 0.5f, 0.5f, 0, 0, 1, 0, 0, 0 }, lod0, tier);
+
+        // wholly on Hip, half on Hip and half on Root, wholly on Root
+        Assert.Equal(new float[] { 1, 1.5f, 1, 1, 1.25f, 1, 1, 1, 1 }, own.Positions);
     }
 
     [Fact]
@@ -722,7 +929,7 @@ public partial class SkinnedReplaceTests : IDisposable
         var w = new float[24];
         for (int v = 0; v < 6; v++)
             for (int k = 0; k < pairs[v].Length; k++) { idx[v * 4 + k] = pairs[v][k].Item1; w[v * 4 + k] = pairs[v][k].Item2; }
-        return new SkinnedCompile.DonorSkin(6, 4, idx, w);
+        return new SkinnedCompile.DonorSkin(6, 4, idx, w, new float[18]);
     }
 
     private static readonly Vector3[] SixPositions =
@@ -745,8 +952,7 @@ public partial class SkinnedReplaceTests : IDisposable
         var tier = Facts(Tier, new[] { Tail, Root, Hip },
             new[] { offset * FullBinds[2], offset * FullBinds[0], offset * FullBinds[1] });
         var donor = SixVertices();
-        var skin = SkinnedCompile.Retarget(donor, lod0, tier, SkinnedCompile.BoneAncestry.From(Skeleton), Part,
-            h => h.ToString("x8"));
+        var skin = SkinnedCompile.Retarget(donor, lod0, tier, NoOwn, SkinnedCompile.BoneAncestry.From(Skeleton));
         var stream = Stream0(SixPositions, SixNormals, SixTangents);
 
         var restated = SkinnedCompile.Restate(stream, 6, SyntheticPool.SkinnedLayout(), lod0, tier, skin, Part,
@@ -783,8 +989,7 @@ public partial class SkinnedReplaceTests : IDisposable
         var lod0 = Facts(Part, new[] { Root, Hip, Tail }, FullBinds);
         var tier = Facts(Tier, new[] { Root, Hip, Tail }, new[] { FullBinds[0], shift * FullBinds[1], FullBinds[2] });
         var donor = SixVertices();
-        var skin = SkinnedCompile.Retarget(donor, lod0, tier, SkinnedCompile.BoneAncestry.From(Skeleton), Part,
-            h => h.ToString("x8"));
+        var skin = SkinnedCompile.Retarget(donor, lod0, tier, NoOwn, SkinnedCompile.BoneAncestry.From(Skeleton));
         var stream = Stream0(SixPositions, SixNormals, SixTangents);
 
         var restated = SkinnedCompile.Restate(stream, 6, SyntheticPool.SkinnedLayout(), lod0, tier, skin, Part,
@@ -827,8 +1032,7 @@ public partial class SkinnedReplaceTests : IDisposable
         var lod0 = Facts(Part, new[] { Root, Hip, Tail }, FullBinds);
         var tier = Facts(Tier, new[] { Root, Hip, Tail }, FullBinds.Select(b => offset * b).ToArray());
         var donor = SixVertices();
-        var skin = SkinnedCompile.Retarget(donor, lod0, tier, SkinnedCompile.BoneAncestry.From(Skeleton), Part,
-            h => h.ToString("x8"));
+        var skin = SkinnedCompile.Retarget(donor, lod0, tier, NoOwn, SkinnedCompile.BoneAncestry.From(Skeleton));
 
         var restated = SkinnedCompile.Restate(Stream0(SixPositions, SixNormals, SixTangents), 6,
             SyntheticPool.SkinnedLayout(), lod0, tier, skin, Part, h => h.ToString("x8"))!;
@@ -850,8 +1054,8 @@ public partial class SkinnedReplaceTests : IDisposable
     public void A_level_whose_bones_leave_nothing_to_restate_is_not_restated()
     {
         var lod0 = Facts(Part, new[] { Root, Hip, Tail }, FullBinds);
-        var skin = SkinnedCompile.Retarget(SixVertices(), lod0, lod0 with { Mesh = Tier },
-            SkinnedCompile.BoneAncestry.From(Skeleton), Part, h => h.ToString("x8"));
+        var skin = SkinnedCompile.Retarget(SixVertices(), lod0, lod0 with { Mesh = Tier }, NoOwn,
+            SkinnedCompile.BoneAncestry.From(Skeleton));
 
         Assert.Null(SkinnedCompile.Restate(Stream0(SixPositions, SixNormals, SixTangents), 6,
             SyntheticPool.SkinnedLayout(), lod0, lod0 with { Mesh = Tier }, skin, Part, h => h.ToString("x8")));
@@ -864,7 +1068,7 @@ public partial class SkinnedReplaceTests : IDisposable
         var lod0 = Facts(Part, new[] { Root, Hip }, new[] { Matrix4x4.Identity, Matrix4x4.Identity });
         var tier = Facts(Tier, new[] { Root, Hip }, new[] { Matrix4x4.Identity, Matrix4x4.CreateScale(-1, 1, 1) });
         var donor = OneVertex((0, 0.5f), (1, 0.5f));
-        var skin = SkinnedCompile.Retarget(donor, lod0, tier, null, Part, h => h.ToString("x8"));
+        var skin = SkinnedCompile.Retarget(donor, lod0, tier, NoOwn, null);
         string Name(uint h) => h == Root ? "Root" : "Hip";
 
         var ex = Assert.Throws<AuthoredRefusalException>(() => SkinnedCompile.Restate(

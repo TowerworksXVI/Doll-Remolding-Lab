@@ -2531,27 +2531,32 @@ public partial class MainWindowViewModel : ObservableObject
                 }
                 confirmedByVm[cand.Vm] = confirmed;
             }
-            if (missingRows.Count == 0)
+            // A candidate every outfit of which has a reusable row is settled by those rows alone, and the
+            // fill below never visits it: its rows light up here, whether or not anyone else needs a read.
+            var (settled, toFill) = SplitByMissingRows(candidates,
+                candidate => candidate.Outfits.Select(outfit => outfit.ModelConfigId), missingRows);
+            int confirmedChars = 0;
+            await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                await Dispatcher.UIThread.InvokeAsync(() =>
-                {
-                    foreach (var cand in candidates)
-                        if (Listed(cand.Character, cand.IsEnemy, cand.IsTeam, confirmedByVm[cand.Vm]) is { Count: > 0 } listed)
-                            cand.Vm.Populate(listed.Select(x => (x.Outfit, (IEnumerable<string>)x.Parts)));
-                });
+                foreach (var cand in settled)
+                    if (Listed(cand.Character, cand.IsEnemy, cand.IsTeam, confirmedByVm[cand.Vm]) is { Count: > 0 } listed)
+                    {
+                        cand.Vm.Populate(listed.Select(x => (x.Outfit, (IEnumerable<string>)x.Parts)));
+                        confirmedChars++;
+                    }
+                if (toFill.Count > 0) StatusChars = Strings.StatusReadingModels(confirmedChars, candidates.Count);
+            });
+            if (toFill.Count == 0)
                 PhaseTime(_lt, "Phase 3: roster snapshot hit (no reads)");
-            }
             else
             {
                 // The fill — parallel across characters (bounded). Each outfit gets its OWN deobfuscate
                 // memo so one outfit's bundles don't stay pinned past its build. A read that throws
                 // mid-fill drops that outfit LOUDLY, collected and surfaced in the final status.
-                int confirmedChars = 0;
                 var fillCache = new RosterFillCache(vfs.TryDeobfuscateLogical);
                 var filledRows = new System.Collections.Concurrent.ConcurrentDictionary<long, RosterSnapshot.Row>(
                     reusableRows);
-                Parallel.ForEach(candidates.Where(candidate =>
-                        candidate.Outfits.Any(outfit => missingRows.Contains(outfit.ModelConfigId))),
+                Parallel.ForEach(toFill,
                     new ParallelOptions
                     {
                         MaxDegreeOfParallelism = Math.Max(1, _settings.EncoderCpuLimit ?? Environment.ProcessorCount),
@@ -2906,6 +2911,20 @@ public partial class MainWindowViewModel : ObservableObject
         !isEnemy || sharing is null
             ? (confirmed, confirmed)
             : (confirmed, confirmed.Where(x => !sharing.IsDuplicateDoor(character, stemOf(x))).ToList());
+
+    /// <summary>The roster's candidates split by whether the launch has anything to read for them:
+    /// <c>Settled</c> has a reusable row for every one of its rows, and <c>ToFill</c> lacks at least one
+    /// (<paramref name="missingRows"/>). Each keeps the candidates' order, and every candidate is in exactly
+    /// one.</summary>
+    internal static (IReadOnlyList<T> Settled, IReadOnlyList<T> ToFill) SplitByMissingRows<T>(
+        IReadOnlyList<T> candidates, Func<T, IEnumerable<long>> rowsOf, IReadOnlySet<long> missingRows)
+    {
+        var settled = new List<T>();
+        var toFill = new List<T>();
+        foreach (var candidate in candidates)
+            (rowsOf(candidate).Any(missingRows.Contains) ? toFill : settled).Add(candidate);
+        return (settled, toFill);
+    }
 
     /// <summary>What the Support Teams tab lists of one team's confirmed subjects: everything, once at
     /// least one MEMBER confirmed; nothing otherwise. A team whose member prefabs carry no geometry on

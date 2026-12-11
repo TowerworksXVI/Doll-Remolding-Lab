@@ -357,14 +357,14 @@
   <data name="BuildSkinnedBoneNamed" xml:space="preserve">
     <value>“{0}”</value>
   </data>
-  <data name="BuildSkinnedFold_One" xml:space="preserve">
-    <value>在{0}上，“{1}”没有骨骼“{2}”，因此新网格的{3}个顶点在此改为跟随“{4}”。</value>
+  <data name="BuildSkinnedLowerLevelsAdjusted" xml:space="preserve">
+    <value>在较低的LOD上，“{0}”的骨骼绑定不同，因此新网格已在这些LOD上自动调整。最接近的LOD不受影响。</value>
   </data>
-  <data name="BuildSkinnedFold_Other" xml:space="preserve">
-    <value>在{0}上，“{1}”没有骨骼“{2}”，因此新网格的{3}个顶点在此改为跟随“{4}”。</value>
+  <data name="BuildSkinnedLowerLevelsLack_One" xml:space="preserve">
+    <value>在较低的LOD上，“{0}”没有骨骼{1}，因此新网格已在这些LOD上自动调整。最接近的LOD不受影响。</value>
   </data>
-  <data name="BuildSkinnedNoAncestor" xml:space="preserve">
-    <value>“{0}”上的新网格绑定了骨骼“{1}”，而在{2}上，该部件既没有该骨骼，也没有它的任何父骨骼。在Blender中将这些顶点绑定到其他骨骼，然后重新发送网格</value>
+  <data name="BuildSkinnedLowerLevelsLack_Other" xml:space="preserve">
+    <value>在较低的LOD上，“{0}”没有骨骼{1}，因此新网格已在这些LOD上自动调整。最接近的LOD不受影响。</value>
   </data>
   <data name="BuildSkinnedOffTable" xml:space="preserve">
     <value>“{0}”上的新网格绑定了该部件没有的骨骼：{1}。在Blender中将这些顶点绑定到该部件自己的骨骼，然后重新发送网格</value>
@@ -375,32 +375,8 @@
   <data name="BuildSkinnedOffTableBone_Other" xml:space="preserve">
     <value>“{0}”（{1}个顶点）</value>
   </data>
-  <data name="BuildSkinnedReduced_One" xml:space="preserve">
-    <value>在{0}上，“{1}”每个顶点使用{2}，因此新网格的{3}个顶点在此仅保留最强的权重。</value>
-  </data>
-  <data name="BuildSkinnedReduced_Other" xml:space="preserve">
-    <value>在{0}上，“{1}”每个顶点使用{2}，因此新网格的{3}个顶点在此仅保留最强的权重。</value>
-  </data>
   <data name="BuildSkinnedRestateUnsolvable" xml:space="preserve">
     <value>“{0}”上的新网格无法在{1}上绘制：该部件在那里放置骨骼{2}的方式相差太大，同时绑定到这些骨骼的顶点无法移动以匹配。在Blender中将这些顶点绑定到其中较少的骨骼，然后重新发送网格</value>
-  </data>
-  <data name="BuildSkinnedRestatedBlended_One" xml:space="preserve">
-    <value>其中{0}个顶点绑定到移动幅度不同的骨骼，角色运动时可能略有偏移。</value>
-  </data>
-  <data name="BuildSkinnedRestatedBlended_Other" xml:space="preserve">
-    <value>其中{0}个顶点绑定到移动幅度不同的骨骼，角色运动时可能略有偏移。</value>
-  </data>
-  <data name="BuildSkinnedRestated_One" xml:space="preserve">
-    <value>在{0}上，“{1}”放置某些骨骼的方式与最接近的LOD不同，因此新网格的{2}个顶点已在此移动以匹配。{3}</value>
-  </data>
-  <data name="BuildSkinnedRestated_Other" xml:space="preserve">
-    <value>在{0}上，“{1}”放置某些骨骼的方式与最接近的LOD不同，因此新网格的{2}个顶点已在此移动以匹配。{3}</value>
-  </data>
-  <data name="BuildSkinnedWeights_One" xml:space="preserve">
-    <value>{0}个骨骼权重</value>
-  </data>
-  <data name="BuildSkinnedWeights_Other" xml:space="preserve">
-    <value>{0}个骨骼权重</value>
   </data>
   <data name="BuildSlotDataNoRamp" xml:space="preserve">
     <value>无法生成“{0}”上的渐变贴图：本程序的贴图槽数据中没有渐变贴图槽。重新安装本程序以恢复数据</value>

@@ -36,7 +36,7 @@ public partial class SkinnedReplaceTests
 
         var r = ReleasedBuild.Build(NewProject(), env, _out, zip: false);
 
-        Assert.Equal(noted, r.Warnings.Any(IsRestatedNote));
+        Assert.Equal(noted, r.Warnings.Any(IsLowerLevelsNote));
         // the level is restated either way, and the build log says how far it moved
         Assert.True(File.Exists(Path.Combine(r.OutDir, "skin_vb0_bodyx_body_t1.buf")));
         Assert.Contains(r.Diagnostics, d => d.Contains("2 donor vertices restated", StringComparison.Ordinal)
@@ -49,8 +49,7 @@ public partial class SkinnedReplaceTests
         var lod0 = Facts(Part, new[] { Root, Hip, Tail }, new[] { Matrix4x4.Identity, Matrix4x4.Identity, Matrix4x4.Identity });
         var tier = Facts(Tier, new[] { Root, Hip, Tail },
             new[] { Matrix4x4.Identity, Matrix4x4.CreateTranslation(0, 0.003f, 0), Matrix4x4.Identity });
-        var skin = SkinnedCompile.Retarget(SixVertices(), lod0, tier, SkinnedCompile.BoneAncestry.From(Skeleton), Part,
-            h => h.ToString("x8"));
+        var skin = SkinnedCompile.Retarget(SixVertices(), lod0, tier, NoOwn, SkinnedCompile.BoneAncestry.From(Skeleton));
 
         var restated = SkinnedCompile.Restate(Stream0(SixPositions, SixNormals, SixTangents), 6,
             SyntheticPool.SkinnedLayout(), lod0, tier, skin, Part, h => h.ToString("x8"))!;

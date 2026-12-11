@@ -598,6 +598,10 @@ public static class ModBuilder
     /// stand in a fixed order — <c>lod0</c> is drawn closest, <c>lodm0</c> in between, <c>lod1</c> furthest
     /// away — and a tier spelled any other way is named only by being further out than the closest one,
     /// since nothing measured says where it sits.</summary>
+    /// <summary>How many bones the line on a part's lower detail levels names before it counts the rest.
+    /// The build log names every one, level by level.</summary>
+    private const int LowerLevelBonesShown = 8;
+
     private static string DetailLevel(string tierSlotName) => Model.MeshName.Lod(tierSlotName) switch
     {
         "lod0" or "base" => CoreStrings.BuildDetailLevelClosest,
@@ -3332,8 +3336,9 @@ public static class ModBuilder
                 var channels = compiled.Channels
                     ?? throw new InvalidDataException($"'{edit.Mesh}': the compile recorded no channel table");
                 string lod0Skin = Path.Combine(skinDir, "stream2.buf");
-                var donorSkin = SkinnedCompile.ReadSkin(File.ReadAllBytes(lod0Skin), compiled.VertexCount, channels);
                 var donorStream0 = File.ReadAllBytes(Path.Combine(skinDir, "stream0.buf"));
+                var donorSkin = SkinnedCompile.ReadSkin(donorStream0, File.ReadAllBytes(lod0Skin),
+                    compiled.VertexCount, channels);
 
                 var (subMaps, stockMaps, stockProperties) = DonorMaps(edit, part, sfx, compiled.SubmeshCount);
                 RecordDonorMaps(edit, subMaps);
@@ -3377,6 +3382,11 @@ public static class ModBuilder
                 };
                 var skinMaps = new Dictionary<string, TierMaterialMap>(StringComparer.Ordinal);
                 var skinLayouts = new Dictionary<string, RigidTierLayout>(StringComparer.Ordinal);
+                // What the lower levels made of the donor, said once for the part after the last level: the
+                // bones some level lacks, and whether any level changed the donor in another way. The build
+                // log carries each level's own counts.
+                var lackedBones = new HashSet<uint>();
+                bool lowerLevelsAdjusted = false;
                 foreach (var (tName, tBid, tPid) in tiers.Skip(1))
                 {
                     var tierSig = SigOf(model, tBid, tName, tPid);
@@ -3390,23 +3400,25 @@ public static class ModBuilder
                     var tier = SkinnedCompile.TierFacts.Of(tName, tField);
                     var tierHashes = BufferHash.Compute(Mesh.MeshRaw.From(tField));
                     var tierFace = FaceKeys(StreamDump.BlendShapeCount(tField) > 0, tierHashes, tName);
-                    var tierSkin = SkinnedCompile.Retarget(donorSkin, lod0, tier, ancestry, Shown(edit), BoneName,
-                        DetailLevel(tName));
+                    var tierSkin = SkinnedCompile.Retarget(donorSkin, lod0, tier,
+                        () => SkinnedCompile.ReadOwnSkin(tField, lod0, tier), ancestry);
                     foreach (var fold in tierSkin.Folds)
-                        warnings.Add(Catalog.Plural(fold.Vertices,
-                            CoreStrings.BuildSkinnedFold_One(DetailLevel(tName), PartShown(skinLabel),
-                                BoneName(fold.From), fold.Vertices, BoneName(fold.To)),
-                            CoreStrings.BuildSkinnedFold_Other(DetailLevel(tName), PartShown(skinLabel),
-                                BoneName(fold.From), fold.Vertices, BoneName(fold.To))));
+                    {
+                        lackedBones.Add(fold.From);
+                        diagnostics.Add($"'{edit.Mesh}' at {tName}: {fold.Vertices} donor vertices on "
+                            + $"{BoneName(fold.From)} follow {BoneName(fold.To)}");
+                    }
+                    foreach (var borrow in tierSkin.Borrows)
+                    {
+                        lackedBones.Add(borrow.From);
+                        diagnostics.Add($"'{edit.Mesh}' at {tName}: {borrow.Vertices} donor vertices on "
+                            + $"{BoneName(borrow.From)} take the weights of the level's own nearest vertex");
+                    }
                     if (tierSkin.Reduced > 0)
                     {
-                        string perVertex = Catalog.Plural(tier.Width, CoreStrings.BuildSkinnedWeights_One(tier.Width),
-                            CoreStrings.BuildSkinnedWeights_Other(tier.Width));
-                        warnings.Add(Catalog.Plural(tierSkin.Reduced,
-                            CoreStrings.BuildSkinnedReduced_One(DetailLevel(tName), PartShown(skinLabel),
-                                perVertex, tierSkin.Reduced),
-                            CoreStrings.BuildSkinnedReduced_Other(DetailLevel(tName), PartShown(skinLabel),
-                                perVertex, tierSkin.Reduced)));
+                        lowerLevelsAdjusted = true;
+                        diagnostics.Add($"'{edit.Mesh}' at {tName}: {tierSkin.Reduced} donor vertices keep only "
+                            + $"their strongest {tier.Width} bone weight(s)");
                     }
                     // a level binding a weighted bone apart from the full-detail mesh gets the donor restated
                     string? tierStream0File = null;
@@ -3415,19 +3427,9 @@ public static class ModBuilder
                     {
                         tierStream0File = Path.Combine(skinDir, $"stream0_{skinTiers.Count}.buf");
                         File.WriteAllBytes(tierStream0File, restated.Stream0);
-                        // the build result says so only where some vertex moves a millimetre or more; a
+                        // the build result counts it only where some vertex moves a millimetre or more; a
                         // smaller restatement is the build log's alone
-                        if (restated.Noticeable)
-                        {
-                            string blended = restated.Blended == 0 ? "" : Catalog.Plural(restated.Blended,
-                                CoreStrings.BuildSkinnedRestatedBlended_One(restated.Blended),
-                                CoreStrings.BuildSkinnedRestatedBlended_Other(restated.Blended));
-                            warnings.Add(Catalog.Plural(restated.Moved,
-                                CoreStrings.BuildSkinnedRestated_One(DetailLevel(tName), PartShown(skinLabel),
-                                    restated.Moved, blended),
-                                CoreStrings.BuildSkinnedRestated_Other(DetailLevel(tName), PartShown(skinLabel),
-                                    restated.Moved, blended)));
-                        }
+                        if (restated.Noticeable) lowerLevelsAdjusted = true;
                         diagnostics.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
                             $"'{edit.Mesh}' at {tName}: {restated.Moved} donor vertices restated ({restated.Blended} "
                             + $"on bones that moved by different amounts), the farthest by {restated.LargestMove * 1000:0.###} mm"));
@@ -3448,6 +3450,19 @@ public static class ModBuilder
                     }
                     PartWarning(mapWarned);
                 }
+                // one line for the part: the bones its lower levels lack, in the full-detail table's order,
+                // or failing any, that a lower level changed the donor at all
+                if (lackedBones.Count > 0)
+                {
+                    var named = lod0.Bones.Where(lackedBones.Contains).Distinct()
+                        .Select(h => CoreStrings.BuildSkinnedBoneNamed(BoneName(h))).ToList();
+                    string bones = Catalog.List(named, LowerLevelBonesShown);
+                    warnings.Add(Catalog.Plural(named.Count,
+                        CoreStrings.BuildSkinnedLowerLevelsLack_One(PartShown(skinLabel), bones),
+                        CoreStrings.BuildSkinnedLowerLevelsLack_Other(PartShown(skinLabel), bones)));
+                }
+                else if (lowerLevelsAdjusted)
+                    warnings.Add(CoreStrings.BuildSkinnedLowerLevelsAdjusted(PartShown(skinLabel)));
                 ClaimReplacedDraws(claimed, MeshPartName(model, part),
                     PartClaimant(model, part.Token));
                 foreach (var h in claimed) allCaptureHashes.Add(h);   // the hide pass leaves these sections alone

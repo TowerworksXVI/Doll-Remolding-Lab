@@ -18,9 +18,12 @@ namespace Remold.Core.Migoto;
 /// mesh's own skin layout, because the game skins each detail level with that level's own bones.
 ///
 /// <para>The rules, in the order the build meets them: a donor weighting a bone the full-detail table lacks
-/// is refused (<see cref="OffTable"/>); at a detail level whose table lacks a bone the donor weights, the
-/// weight moves to the nearest ancestor that level has; a vertex weighted to more bones than a level reads
-/// keeps its strongest weights, renormalised (<see cref="Retarget"/>); and at a level stating a weighted
+/// is refused (<see cref="OffTable"/>); at a detail level whose table lacks a bone the donor weights, a
+/// vertex gives that weight to the bones the level's own mesh weights its nearest vertex to
+/// (<see cref="OwnSkin"/>) where that vertex is near (<see cref="NearOwnVertex"/>) or the level has no
+/// ancestor of the bone, and otherwise the weight moves to the nearest ancestor the level has; a vertex
+/// weighted to more bones than a level reads keeps its strongest weights, renormalised
+/// (<see cref="Retarget"/>); and at a level stating a weighted
 /// bone's bind differently from the full-detail mesh, the donor's vertices are restated for that level
 /// (<see cref="Restate"/>).</para>
 /// </summary>
@@ -225,21 +228,34 @@ public static class SkinnedCompile
     /// vertices carried weight on it.</summary>
     public readonly record struct Fold(uint From, uint To, int Vertices);
 
+    /// <summary>A bone one detail level lacks, whose weight some donor vertices gave to the bones the
+    /// level's own mesh weights its nearest vertex to, and how many vertices did.</summary>
+    public readonly record struct Borrow(uint From, int Vertices);
+
+    /// <summary>How near, in metres, the level's own nearest vertex has to be for a donor vertex to take its
+    /// weights for a bone the level lacks but has an ancestor of: two centimetres. Farther than that the
+    /// level's mesh has nothing at the vertex, and the ancestor is the better guide. Meshes state their
+    /// vertices in metres.</summary>
+    public const float NearOwnVertex = 0.02f;
+
     /// <summary>The donor's skin at one detail level: the stream in that level's layout, its stride, the
-    /// folds it took, how many vertices kept only their strongest weights, and per vertex the
-    /// <paramref name="Width"/> table slots and weights the stream encodes.</summary>
-    public sealed record TierSkin(byte[] Stream, int Stride, IReadOnlyList<Fold> Folds, int Reduced, int Width,
-        float[] Indices, float[] Weights);
+    /// folds and the borrows it took, how many vertices kept only their strongest weights, and per vertex
+    /// the <paramref name="Width"/> table slots and weights the stream encodes.</summary>
+    public sealed record TierSkin(byte[] Stream, int Stride, IReadOnlyList<Fold> Folds,
+        IReadOnlyList<Borrow> Borrows, int Reduced, int Width, float[] Indices, float[] Weights);
 
-    /// <summary>A donor skin as the compiled stream stores it: per vertex <paramref name="Width"/> table
-    /// indices and weights (each weight 1 where the layout stores none).</summary>
-    public sealed record DonorSkin(int Vertices, int Width, float[] Indices, float[] Weights);
+    /// <summary>A donor skin as the compiled streams store it: per vertex <paramref name="Width"/> table
+    /// indices and weights (each weight 1 where the layout stores none), and its position, three floats, in
+    /// the full-detail mesh's bind space.</summary>
+    public sealed record DonorSkin(int Vertices, int Width, float[] Indices, float[] Weights, float[] Positions);
 
-    /// <summary>Read the compiled donor's skin stream, sliced in <paramref name="channels"/>.</summary>
-    public static DonorSkin ReadSkin(byte[] stream, int vertices, IReadOnlyList<UnityMesh.ChannelDef> channels)
+    /// <summary>Read the compiled donor's skin stream and the positions of its stream 0, each sliced in
+    /// <paramref name="channels"/>.</summary>
+    public static DonorSkin ReadSkin(byte[] stream0, byte[] skinStream, int vertices,
+        IReadOnlyList<UnityMesh.ChannelDef> channels)
     {
         var only = SkinOnly(channels);
-        var mesh = UnityMesh.DecodeRaw("skin", vertices, only, stream, 0, Array.Empty<byte>(),
+        var mesh = UnityMesh.DecodeRaw("skin", vertices, only, skinStream, 0, Array.Empty<byte>(),
             Array.Empty<UnityMesh.SubMeshDef>());
         int width = only[IndexChannel].Dimension;
         var indices = mesh.Channels.GetValueOrDefault("BlendIndices") ?? new float[vertices * width];
@@ -249,36 +265,147 @@ public static class SkinnedCompile
             weights = new float[vertices * width];
             for (int v = 0; v < vertices; v++) weights[v * width] = 1f;
         }
-        return new DonorSkin(vertices, width, indices, weights);
+        var (placed, _, _) = DecodeStream0(stream0, vertices, channels);
+        return new DonorSkin(vertices, width, indices, weights, Positions3(placed));
+    }
+
+    /// <summary>Stream 0 alone decoded, with the channel table that slices it and its stride. Refused when
+    /// the bytes are not <paramref name="vertices"/> rows of that stride or store no positions.</summary>
+    static (UnityMesh Mesh, List<UnityMesh.ChannelDef> Only, int Stride) DecodeStream0(byte[] stream0, int vertices,
+        IReadOnlyList<UnityMesh.ChannelDef> channels)
+    {
+        var only = channels.Select(c => c.Stream == 0 ? c : c with { Dimension = 0 }).ToList();
+        int stride = UnityMesh.StreamInfo(only, vertices).strides.GetValueOrDefault(0);
+        if (stride <= 0 || stream0.Length != vertices * stride)
+            throw new InvalidDataException(
+                $"stream 0 holds {stream0.Length} bytes, not {vertices} vertices at {stride}");
+        var mesh = UnityMesh.DecodeRaw("stream0", vertices, only, stream0, 0, Array.Empty<byte>(),
+            Array.Empty<UnityMesh.SubMeshDef>());
+        if (!mesh.Channels.TryGetValue("Vertex", out _) || mesh.Dims["Vertex"] < 3)
+            throw new InvalidDataException("the compiled stream 0 stores no positions");
+        return (mesh, only, stride);
+    }
+
+    /// <summary>A decoded mesh's positions as three floats a vertex.</summary>
+    static float[] Positions3(UnityMesh mesh)
+    {
+        if (!mesh.Channels.TryGetValue("Vertex", out var pos) || mesh.Dims["Vertex"] < 3)
+            throw new InvalidDataException($"'{mesh.Name}' stores no positions");
+        int pd = mesh.Dims["Vertex"];
+        if (pd == 3) return pos;
+        var three = new float[mesh.VertexCount * 3];
+        for (int v = 0; v < mesh.VertexCount; v++) Array.Copy(pos, v * pd, three, v * 3, 3);
+        return three;
+    }
+
+    /// <summary>One detail level's own mesh as the game skins it: per vertex its position, three floats,
+    /// stated in the full-detail mesh's bind space, and the <paramref name="Width"/> table slots and weights
+    /// it reads (each weight 1 on the first slot where the layout stores none).</summary>
+    public sealed record OwnSkin(int Vertices, int Width, float[] Indices, float[] Weights, float[] Positions);
+
+    /// <summary>Read <paramref name="tier"/>'s own skin off its mesh.</summary>
+    public static OwnSkin ReadOwnSkin(AssetTypeValueField field, TierFacts lod0, TierFacts tier)
+    {
+        var mesh = UnityMesh.Decode(field, tier.Mesh);
+        if (!mesh.Channels.TryGetValue("BlendIndices", out var indices))
+            throw new InvalidDataException($"'{tier.Mesh}' stores no bone indices");
+        int width = mesh.Dims["BlendIndices"];
+        var weights = mesh.Channels.GetValueOrDefault("BlendWeight");
+        if (weights is null)
+        {
+            weights = new float[mesh.VertexCount * width];
+            for (int v = 0; v < mesh.VertexCount; v++) weights[v * width] = 1f;
+        }
+        return OwnSkinOf(Positions3(mesh), width, indices, weights, lod0, tier);
+    }
+
+    /// <summary>A level's own skin from its mesh's own positions, which the mesh states in the space the
+    /// level binds them in. With <c>back</c> per bone (<see cref="TierToFullDetail"/>) and the vertex's own
+    /// weights <c>w_k</c> on bones <c>b_k</c>, the blend <c>M = Σ w_k·back_{b_k} / Σ w_k</c> is what skinning
+    /// through the level adds in the bind pose, so the level's position <c>p</c> is the full-detail position
+    /// <c>p·M</c>: the reverse of <see cref="Restate"/>. A vertex none of whose bones the level binds
+    /// differently keeps its position.</summary>
+    public static OwnSkin OwnSkinOf(float[] positions, int width, float[] indices, float[] weights,
+        TierFacts lod0, TierFacts tier)
+    {
+        int n = positions.Length / 3;
+        var back = TierToFullDetail(lod0, tier);
+        if (back.All(b => b is null)) return new OwnSkin(n, width, indices, weights, positions);
+        var stated = (float[])positions.Clone();
+        for (int v = 0; v < n; v++)
+        {
+            var m = new Matrix4x4();
+            float total = 0;
+            bool differs = false;
+            for (int k = 0; k < width; k++)
+            {
+                float w = weights[v * width + k];
+                if (w <= 0) continue;
+                int slot = (int)indices[v * width + k];
+                if (slot < 0 || slot >= back.Length)
+                    throw new InvalidDataException($"'{tier.Mesh}' names bone {slot} of {back.Length}");
+                differs |= back[slot] is not null;
+                m += (back[slot] ?? Matrix4x4.Identity) * w;
+                total += w;
+            }
+            if (!differs || total <= 0) continue;
+            m *= 1f / total;
+            var q = Vector3.Transform(new Vector3(stated[v * 3], stated[v * 3 + 1], stated[v * 3 + 2]), m);
+            stated[v * 3] = q.X; stated[v * 3 + 1] = q.Y; stated[v * 3 + 2] = q.Z;
+        }
+        return new OwnSkin(n, width, indices, weights, stated);
     }
 
     /// <summary>The donor's skin re-indexed onto <paramref name="tier"/>'s bone table by bone hash and
-    /// encoded in its skin layout. A bone the tier lacks folds onto its nearest ancestor the tier has, and
-    /// weights landing on one bone are summed; a vertex left with more bones than the tier reads keeps its
-    /// strongest, renormalised.
+    /// encoded in its skin layout. For a bone the tier lacks, a vertex gives the bone's weight to the bones
+    /// <paramref name="own"/> weights its nearest vertex to, in that vertex's own proportions, where that
+    /// vertex is within <see cref="NearOwnVertex"/>; of several own vertices equally near, the first. A
+    /// vertex farther from every own vertex folds the weight onto the bone's nearest ancestor the tier has,
+    /// and takes the nearest own vertex's bones all the same where the tier has no ancestor of the bone or
+    /// nothing says what its ancestors are. Weights landing on one bone are summed, and a vertex left with
+    /// more bones than the tier reads keeps its strongest, renormalised.
     ///
-    /// <para>Refused, naming <paramref name="part"/>, the tier mesh and the bone: a weighted bone with no
-    /// ancestor at the tier. A bone whose bind the tier states differently from <paramref name="lod0"/> is
-    /// <see cref="Restate"/>'s to answer. <paramref name="level"/> is how the refusal names the tier: the
-    /// detail level in the build page's words, or the tier's mesh name where the caller has none.</para></summary>
-    public static TierSkin Retarget(DonorSkin donor, TierFacts lod0, TierFacts tier, BoneAncestry? ancestry,
-        string part, Func<uint, string> boneName, string? level = null)
+    /// <para><paramref name="own"/> is read only when the donor weights a bone the tier lacks. A bone whose
+    /// bind the tier states differently from <paramref name="lod0"/> is <see cref="Restate"/>'s to
+    /// answer.</para></summary>
+    public static TierSkin Retarget(DonorSkin donor, TierFacts lod0, TierFacts tier, Func<OwnSkin> own,
+        BoneAncestry? ancestry)
     {
         var tierSlot = new Dictionary<uint, int>();
         for (int i = 0; i < tier.Bones.Count; i++) tierSlot[tier.Bones[i]] = i;
-        // per full-detail table index: the tier slot it lands on, resolved on first use
-        var landing = new int?[lod0.Bones.Count];
+        // per full-detail table index: the tier slot of the bone itself, else of its nearest ancestor at
+        // the tier (Lacked), else none (-1), resolved on first use
+        var landing = new (int Slot, bool Lacked)?[lod0.Bones.Count];
         var folds = new Dictionary<(uint From, uint To), int>();
-        int Land(int lod0Index)
+        var borrows = new Dictionary<uint, int>();
+        (int Slot, bool Lacked) Land(int lod0Index)
         {
-            if (landing[lod0Index] is int known) return known;
+            if (landing[lod0Index] is { } known) return known;
             uint h = lod0.Bones[lod0Index];
-            if (tierSlot.TryGetValue(h, out int direct)) return (landing[lod0Index] = direct).Value;
-            uint to = ancestry?.NearestIn(h, tier.Bones)
-                ?? throw new AuthoredRefusalException(
-                    CoreStrings.BuildSkinnedNoAncestor(part, boneName(h), level ?? tier.Mesh));
-            folds.TryAdd((h, to), 0);
-            return (landing[lod0Index] = tierSlot[to]).Value;
+            (int, bool) at = tierSlot.TryGetValue(h, out int direct) ? (direct, false)
+                : ancestry?.NearestIn(h, tier.Bones) is uint to ? (tierSlot[to], true)
+                : (-1, true);
+            landing[lod0Index] = at;
+            return at;
+        }
+
+        OwnSkin? level = null;
+        (int Vertex, bool Near) Nearest(int v)
+        {
+            level ??= own();
+            if (level.Vertices == 0)
+                throw new InvalidDataException($"'{tier.Mesh}' has no vertices to take weights from");
+            float x = donor.Positions[v * 3], y = donor.Positions[v * 3 + 1], z = donor.Positions[v * 3 + 2];
+            int best = 0;
+            float bestSq = float.MaxValue;
+            for (int t = 0; t < level.Vertices; t++)
+            {
+                float dx = level.Positions[t * 3] - x, dy = level.Positions[t * 3 + 1] - y,
+                    dz = level.Positions[t * 3 + 2] - z;
+                float sq = dx * dx + dy * dy + dz * dz;
+                if (sq < bestSq) { bestSq = sq; best = t; }
+            }
+            return (best, bestSq <= NearOwnVertex * NearOwnVertex);
         }
 
         int width = tier.Width;
@@ -290,10 +417,20 @@ public static class SkinnedCompile
         int reduced = 0;
         var sums = new List<(int Slot, float Weight)>(4);
         var foldedHere = new HashSet<(uint, uint)>();
+        var borrowedHere = new HashSet<uint>();
+        void Add(int slot, float w)
+        {
+            int at = sums.FindIndex(s => s.Slot == slot);
+            if (at >= 0) sums[at] = (slot, sums[at].Weight + w);
+            else sums.Add((slot, w));
+        }
         for (int v = 0; v < n; v++)
         {
             sums.Clear();
             foldedHere.Clear();
+            borrowedHere.Clear();
+            float loose = 0;
+            (int Vertex, bool Near)? near = null;
             for (int k = 0; k < donor.Width; k++)
             {
                 float w = donor.Weights[v * donor.Width + k];
@@ -301,14 +438,42 @@ public static class SkinnedCompile
                 int li = (int)donor.Indices[v * donor.Width + k];
                 if (li < 0 || li >= lod0.Bones.Count)
                     throw new InvalidDataException($"the compiled skin names bone {li} of {lod0.Bones.Count}");
-                int slot = Land(li);
+                var (slot, lacked) = Land(li);
                 uint from = lod0.Bones[li];
-                if (tier.Bones[slot] != from) foldedHere.Add((from, tier.Bones[slot]));
-                int at = sums.FindIndex(s => s.Slot == slot);
-                if (at >= 0) sums[at] = (slot, sums[at].Weight + w);
-                else sums.Add((slot, w));
+                if (!lacked)
+                {
+                    Add(slot, w);
+                    continue;
+                }
+                near ??= Nearest(v);
+                if (slot < 0 || near.Value.Near)
+                {
+                    loose += w;
+                    borrowedHere.Add(from);
+                    continue;
+                }
+                foldedHere.Add((from, tier.Bones[slot]));
+                Add(slot, w);
             }
-            foreach (var f in foldedHere) folds[f]++;
+            foreach (var f in foldedHere) folds[f] = folds.GetValueOrDefault(f) + 1;
+            if (loose > 0)
+            {
+                foreach (uint from in borrowedHere) borrows[from] = borrows.GetValueOrDefault(from) + 1;
+                int at = near!.Value.Vertex;
+                float total = 0;
+                for (int k = 0; k < level!.Width; k++) total += MathF.Max(0, level.Weights[at * level.Width + k]);
+                if (total <= 0)
+                    throw new InvalidDataException($"'{tier.Mesh}' has a vertex weighted to no bone");
+                for (int k = 0; k < level.Width; k++)
+                {
+                    float ow = level.Weights[at * level.Width + k];
+                    if (ow <= 0) continue;
+                    int slot = (int)level.Indices[at * level.Width + k];
+                    if (slot < 0 || slot >= tier.Bones.Count)
+                        throw new InvalidDataException($"'{tier.Mesh}' names bone {slot} of {tier.Bones.Count}");
+                    Add(slot, loose * ow / total);
+                }
+            }
             // strongest first; a tie keeps the donor's own order
             var ranked = sums.Select((s, i) => (s.Slot, s.Weight, i))
                 .OrderByDescending(s => s.Weight).ThenBy(s => s.i).ToList();
@@ -331,8 +496,9 @@ public static class SkinnedCompile
         var bytes = UnityMesh.Encode(only, n, arrays);
         int stride = UnityMesh.StreamInfo(only, n).strides.GetValueOrDefault(SkinLayout.SkinStream);
         return new TierSkin(bytes, stride,
-            folds.Select(kv => new Fold(kv.Key.From, kv.Key.To, kv.Value)).Where(f => f.Vertices > 0)
+            folds.Select(kv => new Fold(kv.Key.From, kv.Key.To, kv.Value))
                 .OrderBy(f => f.From).ThenBy(f => f.To).ToList(),
+            borrows.Select(kv => new Borrow(kv.Key, kv.Value)).OrderBy(b => b.From).ToList(),
             reduced, width, outIdx, outW);
     }
 
@@ -394,15 +560,8 @@ public static class SkinnedCompile
     {
         var back = TierToFullDetail(lod0, tier);
         if (back.All(b => b is null)) return null;
-        var only = channels.Select(c => c.Stream == 0 ? c : c with { Dimension = 0 }).ToList();
-        int stride = UnityMesh.StreamInfo(only, vertices).strides.GetValueOrDefault(0);
-        if (stride <= 0 || stream0.Length != vertices * stride)
-            throw new InvalidDataException(
-                $"stream 0 holds {stream0.Length} bytes, not {vertices} vertices at {stride}");
-        var mesh = UnityMesh.DecodeRaw("stream0", vertices, only, stream0, 0, Array.Empty<byte>(),
-            Array.Empty<UnityMesh.SubMeshDef>());
-        if (!mesh.Channels.TryGetValue("Vertex", out var pos) || mesh.Dims["Vertex"] < 3)
-            throw new InvalidDataException("the compiled stream 0 stores no positions");
+        var (mesh, only, stride) = DecodeStream0(stream0, vertices, channels);
+        var pos = mesh.Channels["Vertex"];
         int pd = mesh.Dims["Vertex"];
         var nrm = mesh.Channels.GetValueOrDefault("Normal");
         int nd = nrm is null ? 0 : mesh.Dims["Normal"];

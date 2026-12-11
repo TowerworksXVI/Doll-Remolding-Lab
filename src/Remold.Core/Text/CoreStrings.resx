@@ -472,17 +472,17 @@
     <value>'{0}'</value>
     <comment>surface: label · where: ③ Build, Build stopped: line, a named bone inside the bone list of BuildSkinnedRestateUnsolvable · params: {0}=bone name · budget: short</comment>
   </data>
-  <data name="BuildSkinnedFold_One" xml:space="preserve">
-    <value>At {0}, '{1}' doesn't have the bone '{2}', so {3} vertex of the new mesh follows '{4}' there.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning, one vertex moved to a parent bone · params: {0}=level of detail; {1}=part name; {2}=bone the new mesh is weighted to; {3}=count of vertices, 1; {4}=the parent bone it follows instead · budget: paragraph</comment>
+  <data name="BuildSkinnedLowerLevelsAdjusted" xml:space="preserve">
+    <value>At lower detail levels, '{0}' is rigged differently, so the new mesh was adjusted automatically there. The closest detail level is not affected.</value>
+    <comment>surface: error · where: ③ Build issue list, a build warning, a replaced part whose lower detail levels read fewer bone weights or place bones differently · params: {0}=part name · budget: paragraph</comment>
   </data>
-  <data name="BuildSkinnedFold_Other" xml:space="preserve">
-    <value>At {0}, '{1}' doesn't have the bone '{2}', so {3} vertices of the new mesh follow '{4}' there.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning, several vertices moved to a parent bone · params: {0}=level of detail; {1}=part name; {2}=bone the new mesh is weighted to; {3}=count of vertices; {4}=the parent bone they follow instead · budget: paragraph</comment>
+  <data name="BuildSkinnedLowerLevelsLack_One" xml:space="preserve">
+    <value>At lower detail levels, '{0}' doesn't have the bone {1}, so the new mesh was adjusted automatically there. The closest detail level is not affected.</value>
+    <comment>surface: error · where: ③ Build issue list, a build warning, a replaced part whose lower detail levels lack one bone the new mesh is weighted to · params: {0}=part name; {1}=the bone, from BuildSkinnedBoneNamed · budget: paragraph</comment>
   </data>
-  <data name="BuildSkinnedNoAncestor" xml:space="preserve">
-    <value>the new mesh on '{0}' is weighted to the bone '{1}'. At {2} the part has neither that bone nor any of its parents. Weight those vertices to another bone in Blender, then send the mesh back</value>
-    <comment>surface: error · where: ③ Build, Build stopped: line, a detail level with no bone to move a weight to · params: {0}=part name; {1}=bone name; {2}=level of detail · budget: paragraph</comment>
+  <data name="BuildSkinnedLowerLevelsLack_Other" xml:space="preserve">
+    <value>At lower detail levels, '{0}' doesn't have the bones {1}, so the new mesh was adjusted automatically there. The closest detail level is not affected.</value>
+    <comment>surface: error · where: ③ Build issue list, a build warning, a replaced part whose lower detail levels lack several bones the new mesh is weighted to · params: {0}=part name; {1}=the bones, each from BuildSkinnedBoneNamed, as a list of at most eight and a count of the rest · budget: paragraph</comment>
   </data>
   <data name="BuildSkinnedOffTable" xml:space="preserve">
     <value>the new mesh on '{0}' is weighted to bones the part doesn't have: {1}. Weight those vertices to the part's own bones in Blender, then send the mesh back</value>
@@ -496,41 +496,9 @@
     <value>'{0}' ({1} vertices)</value>
     <comment>surface: error · where: ③ Build, Build stopped: line, one entry of the bone list inside BuildSkinnedOffTable, several vertices · params: {0}=bone name; {1}=count of vertices · budget: short</comment>
   </data>
-  <data name="BuildSkinnedReduced_One" xml:space="preserve">
-    <value>At {0}, '{1}' uses {2} per vertex, so {3} vertex of the new mesh keeps only its strongest weights there.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning, one vertex over a detail level's weight limit · params: {0}=level of detail; {1}=part name; {2}=weights per vertex, from BuildSkinnedWeights_One or BuildSkinnedWeights_Other; {3}=count of vertices, 1 · budget: paragraph</comment>
-  </data>
-  <data name="BuildSkinnedReduced_Other" xml:space="preserve">
-    <value>At {0}, '{1}' uses {2} per vertex, so {3} vertices of the new mesh keep only their strongest weights there.</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning, several vertices over a detail level's weight limit · params: {0}=level of detail; {1}=part name; {2}=weights per vertex, from BuildSkinnedWeights_One or BuildSkinnedWeights_Other; {3}=count of vertices · budget: paragraph</comment>
-  </data>
   <data name="BuildSkinnedRestateUnsolvable" xml:space="preserve">
     <value>the new mesh on '{0}' can't be drawn at {1}: the part places the bones {2} so differently there that vertices weighted to all of them can't be moved to match. Weight those vertices to fewer of these bones in Blender, then send the mesh back</value>
     <comment>surface: error · where: ③ Build, Build stopped: line, a detail level whose bones the new mesh can't be moved to match · params: {0}=part name; {1}=level of detail; {2}=the bones, each from BuildSkinnedBoneNamed, joined as a list · budget: paragraph</comment>
-  </data>
-  <data name="BuildSkinnedRestatedBlended_One" xml:space="preserve">
-    <value> {0} of them is weighted to bones that moved by different amounts and may sit slightly off while the character moves.</value>
-    <comment>surface: error · where: ③ Build issue list, the second sentence of BuildSkinnedRestated_One or BuildSkinnedRestated_Other, starting with the space that separates it from the first · params: {0}=count of those vertices, 1 · budget: sentence</comment>
-  </data>
-  <data name="BuildSkinnedRestatedBlended_Other" xml:space="preserve">
-    <value> {0} of them are weighted to bones that moved by different amounts and may sit slightly off while the character moves.</value>
-    <comment>surface: error · where: ③ Build issue list, the second sentence of BuildSkinnedRestated_One or BuildSkinnedRestated_Other, starting with the space that separates it from the first · params: {0}=count of those vertices · budget: sentence</comment>
-  </data>
-  <data name="BuildSkinnedRestated_One" xml:space="preserve">
-    <value>At {0}, '{1}' places some bones differently from the closest detail level, so {2} vertex of the new mesh was moved there to match.{3}</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning, one vertex moved to match a detail level · params: {0}=level of detail; {1}=part name; {2}=count of vertices moved, 1; {3}=empty, or the sentence BuildSkinnedRestatedBlended_One or BuildSkinnedRestatedBlended_Other · budget: paragraph</comment>
-  </data>
-  <data name="BuildSkinnedRestated_Other" xml:space="preserve">
-    <value>At {0}, '{1}' places some bones differently from the closest detail level, so {2} vertices of the new mesh were moved there to match.{3}</value>
-    <comment>surface: error · where: ③ Build issue list, a build warning, several vertices moved to match a detail level · params: {0}=level of detail; {1}=part name; {2}=count of vertices moved; {3}=empty, or the sentence BuildSkinnedRestatedBlended_One or BuildSkinnedRestatedBlended_Other · budget: paragraph</comment>
-  </data>
-  <data name="BuildSkinnedWeights_One" xml:space="preserve">
-    <value>{0} bone weight</value>
-    <comment>surface: error · where: ③ Build issue list, the weights per vertex inside BuildSkinnedReduced_One and BuildSkinnedReduced_Other, one weight · params: {0}=count of weights, 1 · budget: short</comment>
-  </data>
-  <data name="BuildSkinnedWeights_Other" xml:space="preserve">
-    <value>{0} bone weights</value>
-    <comment>surface: error · where: ③ Build issue list, the weights per vertex inside BuildSkinnedReduced_One and BuildSkinnedReduced_Other, several weights · params: {0}=count of weights · budget: short</comment>
   </data>
   <data name="BuildSlotDataNoRamp" xml:space="preserve">
     <value>the toon ramp on '{0}' can't be built: this app's texture slot data names no toon ramp slot. Reinstall the app to restore it</value>

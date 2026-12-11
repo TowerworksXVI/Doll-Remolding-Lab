@@ -32,14 +32,10 @@ public partial class SkinnedReplaceTests
         Assert.NotEqual(File.ReadAllBytes(Path.Combine(r.OutDir, "skin_vb0_bodyx_body_s0_t1.buf")),
             File.ReadAllBytes(Path.Combine(r.OutDir, "skin_vb0_bodyx_body_s1_t1.buf")));
         // and the build result says it once for each answer, naming the answer
-        var notes = r.Warnings.Where(w => w.Contains(CoreStrings.BuildDetailLevelFurthest, StringComparison.Ordinal))
-            .ToList();
-        Assert.Equal(2, notes.Count);
         foreach (string answer in new[] { "Answer A", "Answer B" })
         {
-            string note = Assert.Single(notes, n => n.StartsWith(answer, StringComparison.Ordinal));
             var shape = CatalogShape.Of(CoreStrings.BuildNoteOfEdit(answer, CatalogShape.Any));
-            Assert.True(IsRestatedNote(shape.Match(note).Groups[1].Value), note);
+            Assert.Single(r.Warnings, w => shape.IsMatch(w) && IsLowerLevelsNote(shape.Match(w).Groups[1].Value));
         }
     }
 }
