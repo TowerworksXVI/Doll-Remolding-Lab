@@ -5102,8 +5102,9 @@ public static class ModBuilder
     }
 
     /// <summary>The distribution zip: every file under <paramref name="modDir"/>, nested under the folder's
-    /// own name so an extract lands one mod folder. Encoded textures are already block-compressed, so they
-    /// are STORED; everything else (ini, hlsl, json, the operator and geometry buffers) is deflated.
+    /// own name so an extract lands one mod folder. Every entry is deflated, encoded textures included:
+    /// a block-compressed texture is a fixed-size encoding with no entropy coding, and deflates to about
+    /// half its size.
     /// <b>Reproducible:</b> entry order is fixed and every entry's timestamp is pinned to
     /// <see cref="ZipEntryStamp"/>, so the same mod folder always zips to the same bytes.</summary>
     private static void WriteDistributionZip(string modDir, string zipPath)
@@ -5116,9 +5117,7 @@ public static class ModBuilder
             string entry = baseName + "/" + Path.GetRelativePath(modDir, file).Replace(Path.DirectorySeparatorChar, '/');
             // Built by hand rather than CreateEntryFromFile, which stamps the source file's mtime and seals
             // the entry against a later correction.
-            var e = archive.CreateEntry(entry,
-                file.EndsWith(".dds", StringComparison.OrdinalIgnoreCase)
-                    ? CompressionLevel.NoCompression : CompressionLevel.Optimal);
+            var e = archive.CreateEntry(entry, CompressionLevel.Optimal);
             e.LastWriteTime = ZipEntryStamp;
             using var src = File.OpenRead(file);
             using var dst = e.Open();

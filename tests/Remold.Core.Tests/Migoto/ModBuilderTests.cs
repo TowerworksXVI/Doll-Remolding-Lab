@@ -1089,10 +1089,10 @@ public partial class ModBuilderTests : IDisposable
     }
 
     [Fact]
-    public void The_zip_stores_encoded_textures_and_deflates_the_rest()
+    public void The_zip_deflates_every_entry_encoded_textures_included()
     {
-        // BC7 is already block-compressed: deflating it costs the whole payload's compression time for
-        // nothing. The text and buffers do compress, so they still are.
+        // A block-compressed texture is a fixed-size encoding with no entropy coding, so it deflates
+        // like the text and the buffers do.
         var env = MakeEnv(out _, out _);
         var p = NewProject("Zipped");
         AddEditedPng(p);
@@ -1101,7 +1101,7 @@ public partial class ModBuilderTests : IDisposable
 
         using var zip = ZipFile.OpenRead(r.ZipPath!);
         var dds = Assert.Single(zip.Entries, e => e.Name.EndsWith(".dds", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal(dds.Length, dds.CompressedLength);
+        Assert.True(dds.CompressedLength < dds.Length, "the texture was stored rather than deflated");
         var ini = Assert.Single(zip.Entries, e => e.Name == "mod.ini");
         Assert.True(ini.CompressedLength < ini.Length, "mod.ini was stored rather than deflated");
     }
