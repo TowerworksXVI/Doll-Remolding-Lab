@@ -19,7 +19,7 @@ namespace Remold.Core.Migoto;
 /// these is a build defect, not an authoring outcome.</para></summary>
 internal static class DrawSelectorIni
 {
-    public static string Lower(string ini)
+    public static string Lower(string ini, IEnumerable<string>? extraTags = null)
     {
         var headers = Regex.Matches(ini, @"(?m)^\[[^\]\r\n]+\]\r?$");
         var sections = new List<(string Header, string Body)>();
@@ -36,6 +36,7 @@ internal static class DrawSelectorIni
         foreach (var section in sections.Where(s => s.Header.StartsWith("[TextureOverride_", StringComparison.Ordinal)))
             if (Value(section.Body, "hash") is { } key && DrawSelector.Parse(key) is { IsCompound: true } selector)
                 foreach (var binding in selector.SlotBindings()) required.Add(binding.Hash);
+        if (extraTags is not null) required.UnionWith(extraTags);
         if (required.Count == 0) return ini;
 
         var tagOwners = new Dictionary<int, HashSet<string>>();

@@ -500,25 +500,19 @@ public sealed partial class EditPageVm : ObservableObject
             node.Overview.Add(child);
         }
 
-        // A part with no edits shows its ORIGINAL maps at the grain an edit's cards use. Their own Open and
-        // Choose controls start the first edit; a drop can do the same as a secondary gesture. What the
-        // install has said decides what stands there: the cards, the line that says the read is running, or
-        // the line that says what settled.
-        if (ordered.Count == 0)
-        {
-            var resolved = ResolvedPart(part);
-            node.IsReadingOriginals = resolved is null && _resolveReads.ContainsKey(Key(part));
-            foreach (var map in BuildOriginalMapGroups(part, resolved)) node.MapGroups.Add(map);
-            // Four states, not three: a read that FAILED is not the game files being without the part.
-            // The failed read is the one a retry can fix, and saying it as "this part isn't in the current
-            // game files" is a lie about the install told for the rest of the session.
-            node.OriginalsNote = node.IsReadingOriginals || node.MapGroups.Count > 0 ? null
-                : _resolveHeld.Contains(Key(part)) ? GameFilesGate.Held
-                : _resolveFailures.Contains(Key(part)) ? Strings.EditOriginalsReadFailed
-                : resolved is null ? Strings.EditOriginalsNotInstalled
-                // a part drawn with no material has no original maps to show, and nothing failed
-                : resolved.Materials.Count == 0 ? null : Strings.EditOriginalsUnreadable;
-        }
+        // Original maps always start a separate edit, even alongside the part's existing edits.
+        var resolved = ResolvedPart(part);
+        node.IsReadingOriginals = resolved is null && _resolveReads.ContainsKey(Key(part));
+        foreach (var map in BuildOriginalMapGroups(part, resolved)) node.MapGroups.Add(map);
+        // Four states, not three: a read that FAILED is not the game files being without the part.
+        // The failed read is the one a retry can fix, and saying it as "this part isn't in the current
+        // game files" is a lie about the install told for the rest of the session.
+        node.OriginalsNote = node.IsReadingOriginals || node.MapGroups.Count > 0 ? null
+            : _resolveHeld.Contains(Key(part)) ? GameFilesGate.Held
+            : _resolveFailures.Contains(Key(part)) ? Strings.EditOriginalsReadFailed
+            : resolved is null ? Strings.EditOriginalsNotInstalled
+            // a part drawn with no material has no original maps to show, and nothing failed
+            : resolved.Materials.Count == 0 ? null : Strings.EditOriginalsUnreadable;
 
         node.HasEditBadge = ordered.Any(e => e.Kind == EditDefinitionKind.Content);
         // A part previews the original geometry: what its edits start from.
@@ -751,9 +745,9 @@ public sealed partial class EditPageVm : ObservableObject
         foreach (var (_, group) in byPosition.OrderBy(entry => entry.Position)) yield return group;
     }
 
-    /// <summary>A bare part's own inspector cards: the ORIGINAL maps the install draws, one group per
+    /// <summary>A part's own inspector cards: the ORIGINAL maps the install draws, one group per
     /// material position, at the same grain and in the same order an edit's are. Each card is where its own
-    /// Open, Choose or drop can start the part's first edit, bound to exactly that map's place.
+    /// Open, Choose or drop can start a new edit, bound to exactly that map's place.
     ///
     /// <para>They come from the install rather than from the project, because a part nobody has touched has
     /// no slots in the project to read. A material position the install answers for but has no readable maps
@@ -1599,12 +1593,12 @@ public sealed partial class EditPageVm : ObservableObject
         // Arriving on any row of an item whose last read the running game blocked reads the item again; the
         // redraw that read lands on is what fills the row in.
         if (!_restoringSelection && value.Subject.Length > 0) _shell.RetryHeldSubjectRead(value.Subject, value.Outfit);
-        // Arriving on a bare part whose map read failed asks the install again — the retry its own line
+        // Arriving on a part whose map read failed asks the install again — the retry its own line
         // sends the modder back to the row for. A rebuild's restore is not an arrival, so the retry's own
         // failure cannot start the next one.
         // A retry redraws the tree, and the restore inside that redraw asks the row it lands on for its
         // pictures — so this row, which that redraw has already replaced, is not asked for them again.
-        if (!_restoringSelection && value.IsBarePart && value.Part is { } part
+        if (!_restoringSelection && value.IsPart && value.Part is { } part
             && RetryOriginalsRead(part)) return;
         _ = LoadPreviewsAsync(value);
     }
@@ -2396,11 +2390,11 @@ public sealed partial class EditPageVm : ObservableObject
         var node = SelectedNode;
         if (node is null || node.IsSubject || node.IsSkeleton) return Strings.EditDropSelectPart;
         if (node.HasMapGroups) return Strings.EditDropOnMapCard;
-        // A part with edits shows its overview instead of cards; a part whose read is still running gets
+        // A part whose read is still running gets
         // the app's own wait sentence, because a gesture that clears the line and says nothing reads as a
         // drop that was taken. A part the install could not answer for already says which on the row.
-        return node.IsPart && node.HasOverview ? Strings.EditDropSelectEdit
-            : node.IsPart && node.IsReadingOriginals ? GameFilesGate.SubjectReading
+        return node.IsPart && node.IsReadingOriginals ? GameFilesGate.SubjectReading
+            : node.IsPart && node.HasOverview ? Strings.EditDropSelectEdit
             : "";
     }
 
@@ -2443,7 +2437,7 @@ public sealed partial class EditPageVm : ObservableObject
         });
     }
 
-    /// <summary>A <c>.png</c> dropped on a bare part's ORIGINAL card. It adds the part's first edit and binds
+    /// <summary>A <c>.png</c> dropped on a part's ORIGINAL card. It adds a new edit and binds
     /// the picture to exactly the place the card stands on — the material position and the map the modder
     /// dropped it on — then selects the new edit, so the result is seen where it landed.
     ///

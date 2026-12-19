@@ -145,16 +145,36 @@ public sealed partial class BuildPageVm : ObservableObject
     /// lands mid-run shows a state the mod does not have — the change itself is refused — so the surfaces
     /// that author one are shut instead.</summary>
     public bool BoardEnabled => !IsWorkInFlight;
-    /// <summary>Build's own tooltip. A mod holding a part the game skins needs the game's GPU skinning, and
-    /// the ready tooltip says so.</summary>
-    public string BuildButtonTip => IsWorkInFlight ? Strings.BuildRunning : BuildDisabledReason
-        ?? (_planning.Modes?.HoldsGameSkinnedReplace == true
-            ? Strings.BuildReadyNeedsGpuSkinning : Strings.BuildReady);
 
-    /// <summary>Why <c>Build in compatibility mode</c> is off when <c>Build</c> is not: the mod replaces a
-    /// part compatibility mode cannot build, named with the reason, or the mod replaces no part the game
-    /// skins and so builds the same either way. Null while the plan has not said, which leaves the button to
-    /// the gates the two share; the build itself still refuses what it cannot build.</summary>
+    private BuildMode _selectedMode = BuildMode.Automatic;
+    public BuildMode SelectedMode => _selectedMode;
+    public string BuildButtonLabel => SelectedMode switch
+    {
+        BuildMode.GpuSkinning => Strings.BuildGpuOnlyButton,
+        BuildMode.Compatibility => Strings.BuildCompatibilityButton,
+        _ => Strings.BuildButton,
+    };
+    public string BuildButtonTip => IsWorkInFlight ? Strings.BuildRunning : BuildDisabledReason
+        ?? (SelectedMode switch
+        {
+            BuildMode.Compatibility => Strings.BuildCompatibilityReady,
+            BuildMode.GpuSkinning => Strings.BuildReadyNeedsGpuSkinning,
+            _ when _planning.Modes?.CompatibilityBlocked is not null => Strings.BuildReadyNeedsGpuSkinning,
+            _ when _planning.Modes?.HoldsGameSkinnedReplace == true => Strings.BuildReadyAutomatic,
+            _ => Strings.BuildReady,
+        });
+
+    [RelayCommand]
+    private void SelectBuildMode(BuildMode mode)
+    {
+        if (mode != BuildMode.Automatic && !CanChooseRoute) return;
+        if (!SetProperty(ref _selectedMode, mode, nameof(SelectedMode))) return;
+        OnPropertyChanged(nameof(BuildButtonLabel));
+        OnPropertyChanged(nameof(BuildButtonTip));
+    }
+
+    /// <summary>When there is only one meaningful build, keep it on the main button and
+    /// explain why the two explicit choices are unavailable.</summary>
     public string? CompatibilityDisabledReason => _planning.Modes switch
     {
         { CompatibilityBlocked: { } blocked } => Strings.BuildCompatibilityCantReplace(PartName(blocked.Part),
@@ -163,7 +183,7 @@ public sealed partial class BuildPageVm : ObservableObject
         _ => null,
     };
 
-    public bool CanBuildCompatibility => CanBuild && CompatibilityDisabledReason is null;
+    public bool CanChooseRoute => CanBuild && _planning.Modes is not null && CompatibilityDisabledReason is null;
 
     public string CompatibilityButtonTip => IsWorkInFlight ? Strings.BuildRunning
         : BuildDisabledReason ?? CompatibilityDisabledReason ?? Strings.BuildCompatibilityReady;
@@ -216,6 +236,7 @@ public sealed partial class BuildPageVm : ObservableObject
         CancelPlan(Volatile.Read(ref _planCancellation));
         _plan = null;
         _planning = new BuildPlanningResult();
+        SelectBuildMode(BuildMode.Automatic);
         _outline = null;
         _runWarnings = null;
         _runInfos = null;
@@ -345,6 +366,8 @@ public sealed partial class BuildPageVm : ObservableObject
                 {
                     if (generation != _planGeneration || !ReferenceEquals(session, _session)) return;
                     _planning = result;
+                    if (result.Modes is null || CompatibilityDisabledReason is not null)
+                        SelectBuildMode(BuildMode.Automatic);
                     _plan = result.Plan;
                     IsPlanning = false;
                     RebuildLocked();
@@ -831,7 +854,7 @@ public sealed partial class BuildPageVm : ObservableObject
         OnPropertyChanged(nameof(CanInstall));
         OnPropertyChanged(nameof(BuildButtonTip));
         OnPropertyChanged(nameof(CompatibilityDisabledReason));
-        OnPropertyChanged(nameof(CanBuildCompatibility));
+        OnPropertyChanged(nameof(CanChooseRoute));
         OnPropertyChanged(nameof(CompatibilityButtonTip));
         OnPropertyChanged(nameof(InstallButtonTip));
         OnPropertyChanged(nameof(LoaderNeedsAttention));
@@ -1181,21 +1204,14 @@ public sealed partial class BuildPageVm : ObservableObject
     }
 
     [RelayCommand]
-    private Task Build() => RunBuild(BuildMode.GpuSkinning);
-
-    /// <summary>The same project built through release 0.5's route. It shares every gate of
-    /// <see cref="Build"/> and adds its own (<see cref="CompatibilityDisabledReason"/>).</summary>
-    [RelayCommand]
-    private Task BuildCompatibility() => RunBuild(BuildMode.Compatibility);
-
-    private async Task RunBuild(BuildMode mode)
+    private async Task Build()
     {
-        bool can = mode == BuildMode.Compatibility ? CanBuildCompatibility : CanBuild;
-        if (!can)
+        if (!CanBuild || (SelectedMode != BuildMode.Automatic && !CanChooseRoute))
         {
-            Status = mode == BuildMode.Compatibility ? CompatibilityButtonTip : BuildButtonTip;
+            Status = BuildButtonTip;
             return;
         }
+        var mode = SelectedMode;
         _runSurfaceCleared = false;
         IsWorkInFlight = true;
         _footerHeld = true;
@@ -1374,7 +1390,7 @@ public sealed partial class BuildPageVm : ObservableObject
         OnPropertyChanged(nameof(CanBuild));
         OnPropertyChanged(nameof(CanInstall));
         OnPropertyChanged(nameof(BuildButtonTip));
-        OnPropertyChanged(nameof(CanBuildCompatibility));
+        OnPropertyChanged(nameof(CanChooseRoute));
         OnPropertyChanged(nameof(CompatibilityButtonTip));
         OnPropertyChanged(nameof(InstallButtonTip));
         OnPropertyChanged(nameof(PreviewEnabled));

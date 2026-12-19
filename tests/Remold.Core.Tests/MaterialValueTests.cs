@@ -167,7 +167,7 @@ public sealed class MaterialValueTests : IDisposable
 
     /// <summary>The emitter wraps a patched submesh's draw in EVERY list that issues it: the full draw
     /// list and — on a routed multi-material target — the per-range list its draw moved into. The gate
-    /// reads the family filter value, every candidate variant carries a tag section, patches sharing the
+    /// reads the local program class, every candidate variant carries a tag section, patches sharing the
     /// draw share one snapshot, and the game's own constant buffer is bound again after the draw.</summary>
     [Fact]
     public void The_emitter_wraps_the_patched_draw_in_every_list_that_issues_it()
@@ -197,19 +197,19 @@ public sealed class MaterialValueTests : IDisposable
             MaterialPatches = new[]
             {
                 new MaterialPatchEmission("swap", 1, "patcha", 2,
-                    4978303, new[] { "45dbffd6cb513d80", "0175b3fa12ebdbc8" }, 544, Writes: TestWrites),
+                    new[] { "45dbffd6cb513d80", "0175b3fa12ebdbc8" }, 544, Writes: TestWrites),
                 new MaterialPatchEmission("swap", 1, "patchb", 2,
-                    4978303, new[] { "45dbffd6cb513d80", "0175b3fa12ebdbc8" }, 544, Writes: TestWrites),
+                    new[] { "45dbffd6cb513d80", "0175b3fa12ebdbc8" }, 544, Writes: TestWrites),
             },
         });
 
         string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
         Migoto.ModBuilderTests.AssertNoDuplicateSections(ini);
-        // one tag section per candidate variant, all carrying the one family value
+        // each program keeps its own tag across mods
         Assert.Contains("[ShaderOverride_MaterialPass_45dbffd6cb513d80]\nhash = 45dbffd6cb513d80\n"
-            + "filter_index = 4978303\nallow_duplicate_hash = true\n", ini);
+            + "filter_index = 6844480\nallow_duplicate_hash = true\n", ini);
         Assert.Contains("[ShaderOverride_MaterialPass_0175b3fa12ebdbc8]\nhash = 0175b3fa12ebdbc8\n"
-            + "filter_index = 4978303\nallow_duplicate_hash = true\n", ini);
+            + "filter_index = 9717704\nallow_duplicate_hash = true\n", ini);
         // one source/target/draw trio per patched draw; both patches are written by the group's one pass
         Assert.Contains("[Resource_MaterialSource_swap_s1]", ini);
         Assert.Contains("[Resource_MaterialTarget_swap_s1]\ntype = Buffer\nformat = R32G32B32A32_UINT\n"
@@ -223,8 +223,8 @@ public sealed class MaterialValueTests : IDisposable
         Assert.DoesNotContain("CustomShader_MaterialPatch_swap_s1_patch", ini);
 
         // the gated wrap, in the full list AND in submesh 1's per-range list; submesh 0 stays bare
-        string wrap = "local $zz_material_ps_swap_s1 = ps\n"
-            + "if $zz_material_ps_swap_s1 == 4978303\n"
+        string wrap = "run = CommandListMaterialClass\nlocal $zz_material_ps_swap_s1 = $zz_material_class\n"
+            + "if $zz_material_ps_swap_s1 == 6844480\n"
             + "Resource_MaterialSource_swap_s1 = ref ps-cb2\n"
             + "run = CustomShader_MaterialPatch_swap_s1\n"
             + "Resource_MaterialDraw_swap_s1 = copy Resource_MaterialTarget_swap_s1\n"
@@ -234,7 +234,7 @@ public sealed class MaterialValueTests : IDisposable
             // and drawn directly
             + "vb0 = Resource_PoseVB_swap_p1\nvb1 = Resource_PieceVB1_swap_p1\nvb3 = Resource_PoseVB_swap_p1\n"
             + "ib = Resource_PieceIB_swap_p1\n" + Range1Draw(ini)
-            + "if $zz_material_ps_swap_s1 == 4978303\n"
+            + "if $zz_material_ps_swap_s1 == 6844480\n"
             + "ps-cb2 = Resource_MaterialSource_swap_s1\n"
             + "endif\n";
         Assert.Equal(2, ini.Split(wrap).Length - 1);
@@ -284,7 +284,7 @@ public sealed class MaterialValueTests : IDisposable
             MaterialPatches = new[]
             {
                 new MaterialPatchEmission("swap", 1, "patch", 2,
-                    4978303, new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
+                    new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
             },
         });
 
@@ -327,7 +327,7 @@ public sealed class MaterialValueTests : IDisposable
             MaterialPatches = new[]
             {
                 new MaterialPatchEmission("swap", 0, "patch", 2,
-                    4978303, new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
+                    new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
             },
         });
 
@@ -372,7 +372,7 @@ public sealed class MaterialValueTests : IDisposable
                 MaterialPatches = new[]
                 {
                     new MaterialPatchEmission("swap", materialPosition, "patch", 2,
-                        4978303, new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
+                        new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
                 },
             };
         }
@@ -425,30 +425,25 @@ public sealed class MaterialValueTests : IDisposable
 
         var wrongSuffix = Assert.Throws<InvalidOperationException>(() => new MigotoEmitter().Build(
             Request("o1", new MaterialPatchEmission("nosuch", 0, "k1", 2,
-                100, new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites))));
+                new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites))));
         Assert.Contains("does not draw", wrongSuffix.Message);
 
         var wrongSubmesh = Assert.Throws<InvalidOperationException>(() => new MigotoEmitter().Build(
             Request("o2", new MaterialPatchEmission("swap", 7, "k1", 2,
-                100, new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites))));
+                new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites))));
         Assert.Contains("receives no donor draws", wrongSubmesh.Message);
 
         new MigotoEmitter().Build(Request("o3",
             new MaterialPatchEmission("swap", 0, "k1", 2,
-                100, new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
+                new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
             new MaterialPatchEmission("swap", 1, "k2", 2,
-                200, new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites)));
+                new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites)));
         string shared = File.ReadAllText(Path.Combine(_root, "o3", "mod.ini"));
         Assert.Equal(1, shared.Split("[ShaderOverride_MaterialPass_45dbffd6cb513d80]").Length - 1);
-        // two materials naming one program under different family values: the program's class derives
-        // its own value rather than carrying two
-        Assert.Contains($"filter_index = {DerivedMaterialEvidence.FamilyFilterValue(new[] { "45dbffd6cb513d80" })}\n",
-            shared);
-        Assert.DoesNotContain("filter_index = 100\n", shared);
-        Assert.DoesNotContain("filter_index = 200\n", shared);
+        Assert.Contains("filter_index = 6844480\n", shared);
 
         new MigotoEmitter().Build(Request("neutral",
-            new MaterialPatchEmission("swap", 0, "fur", -1, 100,
+            new MaterialPatchEmission("swap", 0, "fur", -1,
                 new[] { "0000000000000000" }, 0, new[] { new MaterialEffectTexture(3, 0, 0, 0, 1) },
                 IsEffect: true)));
         string neutral = File.ReadAllText(Path.Combine(_root, "neutral", "mod.ini"));
@@ -465,14 +460,14 @@ public sealed class MaterialValueTests : IDisposable
         var splitWidth = Assert.Throws<InvalidOperationException>(() => new MigotoEmitter().Build(
             Request("o4",
                 new MaterialPatchEmission("swap", 0, "k1", 2,
-                    100, new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
+                    new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
                 new MaterialPatchEmission("swap", 0, "k2", 2,
-                    100, new[] { "45dbffd6cb513d80" }, 592, Writes: TestWrites))));
+                    new[] { "45dbffd6cb513d80" }, 592, Writes: TestWrites))));
         Assert.Contains("constant-buffer byte width", splitWidth.Message);
 
         var noWrites = Assert.Throws<InvalidOperationException>(() => new MigotoEmitter().Build(
             Request("o5", new MaterialPatchEmission("swap", 0, "k1", 2,
-                100, new[] { "45dbffd6cb513d80" }, 544))));
+                new[] { "45dbffd6cb513d80" }, 544))));
         Assert.Contains("writes no values", noWrites.Message);
     }
 
@@ -503,7 +498,7 @@ public sealed class MaterialValueTests : IDisposable
                 },
                 MaterialPatches = new[]
                 {
-                    new MaterialPatchEmission("swap", 0, key, slot, 100,
+                    new MaterialPatchEmission("swap", 0, key, slot,
                         new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
                 },
             };
@@ -610,7 +605,7 @@ public sealed class MaterialValueTests : IDisposable
             MaterialPatches = new[]
             {
                 new MaterialPatchEmission("swap", 0, "patch", 2,
-                    100, new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
+                    new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
             },
         });
 
@@ -672,7 +667,7 @@ public sealed class MaterialValueTests : IDisposable
             MaterialPatches = new[]
             {
                 new MaterialPatchEmission("swap", 1, "patch", 2,
-                    100, new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
+                    new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
             },
         });
 
@@ -728,7 +723,7 @@ public sealed class MaterialValueTests : IDisposable
                 MaterialPatches = new[]
                 {
                     new MaterialPatchEmission("swap", 1, "patch", 2,
-                        100, new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
+                        new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
                 },
             }));
 
@@ -790,7 +785,7 @@ public sealed class MaterialValueTests : IDisposable
             MaterialPatches = new[]
             {
                 new MaterialPatchEmission("swap", 1, "patch", 2,
-                    100, new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
+                    new[] { "45dbffd6cb513d80" }, 544, Writes: TestWrites),
             },
         });
 
@@ -1097,7 +1092,7 @@ public sealed class MaterialValueTests : IDisposable
             }, MaterialIndexCounts: new[] { 3 });
         }
         var evidence = new MaterialRenderEvidence("character-color",
-            new[] { "45dbffd6cb513d80" }, 4978303,
+            new[] { "45dbffd6cb513d80" },
             MaterialValueCatalog.UnityPerMaterial544,
             new[]
             {
@@ -1648,26 +1643,27 @@ public sealed class MaterialValueTests : IDisposable
                 MaterialPatches = patches,
             };
         }
-        // a value edit over the whole family: one group, the family's own value, the released shape
+        // a value edit over the whole family: one patch pass for both programs
         new MigotoEmitter().Build(Request("family",
-            new MaterialPatchEmission("swap", 0, "value", 2, 4978303, new[] { a, b }, 544, Writes: TestWrites)));
+            new MaterialPatchEmission("swap", 0, "value", 2, new[] { a, b }, 544, Writes: TestWrites)));
         string family = File.ReadAllText(Path.Combine(_root, "family", "mod.ini"));
-        Assert.Contains("local $zz_material_ps_swap_s0 = ps", family);
-        Assert.Equal(2, family.Split("filter_index = 4978303\n").Length - 1);
+        Assert.Contains("local $zz_material_ps_swap_s0 = $zz_material_class", family);
+        Assert.Contains("[CommandListMaterialClass]", family);
         Assert.DoesNotContain("_c0", family);
 
         // an effect proven for one program of that family splits it into two classes; the value edit
         // rides both, the neutral texture only the program it is proven for
         new MigotoEmitter().Build(Request("split",
-            new MaterialPatchEmission("swap", 0, "value", 2, 4978303, new[] { a, b }, 544, Writes: TestWrites),
-            new MaterialPatchEmission("swap", 0, "fur", -1, 1, new[] { b }, 0,
+            new MaterialPatchEmission("swap", 0, "value", 2, new[] { a, b }, 544, Writes: TestWrites),
+            new MaterialPatchEmission("swap", 0, "fur", -1, new[] { b }, 0,
                 new[] { new MaterialEffectTexture(3, 0, 0, 0, 1) }, IsEffect: true)));
         string split = File.ReadAllText(Path.Combine(_root, "split", "mod.ini"));
-        int filterA = DerivedMaterialEvidence.FamilyFilterValue(new[] { a });
-        int filterB = DerivedMaterialEvidence.FamilyFilterValue(new[] { b });
-        Assert.Contains($"hash = {a}\nfilter_index = {filterA}\n", split);
-        Assert.Contains($"hash = {b}\nfilter_index = {filterB}\n", split);
-        Assert.DoesNotContain("filter_index = 4978303", split);
+        const int filterA = 6844480, filterB = 9717704;
+        foreach (string ini in new[] { family, split })
+        {
+            Assert.Contains($"hash = {a}\nfilter_index = {filterA}\n", ini);
+            Assert.Contains($"hash = {b}\nfilter_index = {filterB}\n", ini);
+        }
         string draw = Section(split, "[CommandListDrawS0_swap]");
         Assert.Contains("local $zz_material_ps_swap_s0_c0 = ps", draw);
         Assert.Contains("local $zz_material_ps_swap_s0_c1 = ps", draw);
@@ -2172,14 +2168,18 @@ public sealed class MaterialValueTests : IDisposable
     }
 
     [Fact]
-    public void The_family_filter_value_is_stable_and_exact_under_float_comparison()
+    public void Colliding_programs_receive_distinct_exact_tags_in_either_order()
     {
-        var hashes = new[] { "45dbffd6cb513d80", "0175b3fa12ebdbc8" };
-        int value = DerivedMaterialEvidence.FamilyFilterValue(hashes);
-        Assert.Equal(value, DerivedMaterialEvidence.FamilyFilterValue(hashes.ToArray()));
-        Assert.InRange(value, 1, 16_777_216);
-        Assert.NotEqual(value,
-            DerivedMaterialEvidence.FamilyFilterValue(new[] { "45dbffd6cb513d80" }));
+        string[] hashes = { "0000000000000001", "0000000000e4e1c1", "0000000001c9c381" };
+        var tags = MaterialProgramFilters.Assign(hashes);
+        var reversed = MaterialProgramFilters.Assign(hashes.Reverse());
+        Assert.Equal(3, tags.Values.Distinct().Count());
+        Assert.Equal(2, tags.Values.Count(value => value >= 16_000_000));
+        foreach (string hash in hashes)
+        {
+            Assert.Equal(tags[hash], reversed[hash.ToUpperInvariant()]);
+            Assert.Equal(tags[hash], (int)(float)tags[hash]);
+        }
     }
 
     private static DerivedMaterialEvidence EvidenceFor(Func<string, byte[]?> deobfuscate,

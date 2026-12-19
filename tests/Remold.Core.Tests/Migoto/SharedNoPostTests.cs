@@ -153,9 +153,9 @@ public class SharedNoPostTests : IDisposable
             stockRamps: new[] { new StockRampBind("body_ramp", Ib, Range, RampHash, Ramp(), new KeyRef("F9")) },
             materialPatches: new[]
             {
-                new MaterialPatchEmission("body_m1", 0, "detail_0", -1, 1, new[] { Program }, 0,
+                new MaterialPatchEmission("body_m1", 0, "detail_0", -1, new[] { Program }, 0,
                     new[] { new MaterialEffectTexture(4, 1, 0, 0, 1) }, IsEffect: true),
-                new MaterialPatchEmission("body_m1", 0, "outline_0", -1, 1, new[] { Outline }, 0,
+                new MaterialPatchEmission("body_m1", 0, "outline_0", -1, new[] { Outline }, 0,
                     SkipDraw: true, IsEffect: true),
             },
             stockDraws: new[] { new StockDrawSite("body_m1", Ib, Range, "body", new KeyRef("F10")) });

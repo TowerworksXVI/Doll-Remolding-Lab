@@ -148,7 +148,6 @@ public sealed record RenderContract(
     BuildCarrierBounds Bounds,
     IReadOnlyList<BuildMaterialValueField>? MaterialValueFields = null,
     IReadOnlyList<string>? PixelShaderHashes = null,
-    int? PixelShaderFilterIndex = null,
     BuildRenderStateOwnership RenderStateOwnership = BuildRenderStateOwnership.Measured,
     string? RenderStateReason = null);
 

@@ -9,13 +9,11 @@ namespace Remold.Core.Project;
 /// record is responsible for the whole CANDIDATE FAMILY: every shader variant the game can bind at this
 /// material's draws that declares the patched layout — runtime state (shadow quality, fog, LOD, render
 /// features) picks among them per machine and per scene, so evidence pinned to one measured variant
-/// would ship a patch that silently never fires under other settings. All candidates carry ONE
-/// filter-index value; the runtime gate asks "is a declaring variant bound", not "is this one". Effect
-/// operations proven for only part of the family split that family at emission, by operation.</summary>
+/// would ship a patch that silently never fires under other settings. Emission groups programs by the operations
+/// that apply to each draw.</summary>
 public sealed record MaterialRenderEvidence(
     string ShaderIdentity,
     IReadOnlyList<string> PixelShaderHashes,
-    int PixelShaderFilterIndex,
     string MaterialLayout,
     IReadOnlyList<BuildMaterialValueField> Fields,
     string Proof);
@@ -462,7 +460,7 @@ public sealed class ProductionAuthoredBuildBackend : IAuthoredBuildBackend
                 "subject-scoped current draw", "the operation exists only at a matching carrier draw"),
             new BuildCarrierBounds(BuildBoundsBasis.Unavailable, null, null,
                 "the runtime compiler cannot enlarge Unity CPU renderer bounds"), evidence?.Fields,
-            evidence?.PixelShaderHashes, evidence?.PixelShaderFilterIndex,
+            evidence?.PixelShaderHashes,
             BuildRenderStateOwnership.LiveCarrier,
             "queue, transparency, stencil and cull remain owned by the live game draw");
         return new BuildRenderPlan(roles, new[] { contract }, evidence is null

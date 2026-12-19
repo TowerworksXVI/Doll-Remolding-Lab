@@ -159,7 +159,8 @@ public class BuildPageVmTests
 
     /// <summary>A page over <paramref name="project"/> settled on its opening plan, for the facts another class
     /// pins under another UI language. The install names each part by its renderer slot's third word.</summary>
-    internal static async Task<BuildPageVm> PageOver(AuthoredProject project) => (await Page(project)).Vm;
+    internal static async Task<BuildPageVm> PageOver(AuthoredProject project, BuildModeFacts? modes = null) =>
+        (await Page(project, shell => { if (modes is not null) shell.Planning = PlanWith(modes); })).Vm;
 
     /// <summary>Every board change refreshes the page, and the preview picture must survive that: the
     /// bitmap is re-decoded only when the picture's own content stamp changed, or a checkbox click blanks
@@ -1979,11 +1980,10 @@ public class BuildPageVmTests
             shell => shell.Planning = PlanWith(new BuildModeFacts(true, false, null)));
 
         Assert.True(vm.CanBuild);
-        Assert.True(vm.CanBuildCompatibility);
+        Assert.True(vm.CanChooseRoute);
         Assert.Null(vm.CompatibilityDisabledReason);
         Assert.Equal(Strings.BuildCompatibilityReady, vm.CompatibilityButtonTip);
-        // and Build says the mod it makes needs the game's GPU skinning
-        Assert.Equal(Strings.BuildReadyNeedsGpuSkinning, vm.BuildButtonTip);
+        Assert.Equal(Strings.BuildReadyAutomatic, vm.BuildButtonTip);
     }
 
     [UiFact]
@@ -1993,7 +1993,7 @@ public class BuildPageVmTests
             new BuildModeFacts(true, false, new CompatibilityBlock(SpringPart, StreamDump.CompatibilityRefusal.SpringChain))));
 
         Assert.True(vm.CanBuild);
-        Assert.False(vm.CanBuildCompatibility);
+        Assert.False(vm.CanChooseRoute);
         string reason = Strings.BuildCompatibilityCantReplace("body", CoreStrings.CompatibilityReasonSpringBones);
         Assert.Equal(reason, vm.CompatibilityDisabledReason);
         Assert.Equal(reason, vm.CompatibilityButtonTip);
@@ -2008,7 +2008,7 @@ public class BuildPageVmTests
             new BuildModeFacts(true, false, new CompatibilityBlock(face, StreamDump.CompatibilityRefusal.BlendShapes))));
 
         Assert.True(vm.CanBuild);
-        Assert.False(vm.CanBuildCompatibility);
+        Assert.False(vm.CanChooseRoute);
         string reason = Strings.BuildCompatibilityCantReplace("face", CoreStrings.CompatibilityReasonExpressions);
         Assert.Equal(reason, vm.CompatibilityDisabledReason);
         Assert.Equal(reason, vm.CompatibilityButtonTip);
@@ -2040,7 +2040,7 @@ public class BuildPageVmTests
         var (vm, _, _) = await Page(AuthoredEditFixtures.Golden(), shell => shell.Planning = PlanWith(BuildModeFacts.None));
 
         Assert.True(vm.CanBuild);
-        Assert.False(vm.CanBuildCompatibility);
+        Assert.False(vm.CanChooseRoute);
         Assert.Equal(Strings.BuildCompatibilitySame, vm.CompatibilityButtonTip);
         // a mod without a part the game skins does not ask for GPU skinning
         Assert.Equal(Strings.BuildReady, vm.BuildButtonTip);
@@ -2052,7 +2052,7 @@ public class BuildPageVmTests
         var (vm, _, _) = await Page(AuthoredEditFixtures.Golden(),
             shell => shell.Planning = PlanWith(new BuildModeFacts(false, true, null)));
 
-        Assert.True(vm.CanBuildCompatibility);
+        Assert.True(vm.CanChooseRoute);
         Assert.Equal(Strings.BuildCompatibilityReady, vm.CompatibilityButtonTip);
         Assert.Equal(Strings.BuildReady, vm.BuildButtonTip);
     }
@@ -2063,7 +2063,7 @@ public class BuildPageVmTests
         var (empty, _, _) = await Page(new AuthoredProject(),
             shell => shell.Planning = PlanWith(new BuildModeFacts(true, false, null)));
         Assert.False(empty.CanBuild);
-        Assert.False(empty.CanBuildCompatibility);
+        Assert.False(empty.CanChooseRoute);
         Assert.Equal(empty.BuildDisabledReason, empty.CompatibilityButtonTip);
 
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2074,49 +2074,54 @@ public class BuildPageVmTests
         });
         Task run = vm.BuildCommand.ExecuteAsync(null);
         for (int i = 0; !vm.IsWorkInFlight && i < 100; i++) await Task.Yield();
-        Assert.False(vm.CanBuildCompatibility);
+        Assert.False(vm.CanChooseRoute);
         Assert.Equal(Strings.BuildRunning, vm.CompatibilityButtonTip);
         hold.SetResult();
         await run;
-        Assert.True(vm.CanBuildCompatibility);
+        Assert.True(vm.CanChooseRoute);
     }
 
     [UiFact]
-    public async Task Each_build_button_builds_in_its_own_mode()
+    public async Task Changing_the_build_mode_changes_the_action_without_running_it()
     {
         var (vm, _, shell) = await Page(AuthoredEditFixtures.Golden(),
             recorder => recorder.Planning = PlanWith(new BuildModeFacts(true, false, null)));
 
-        await vm.BuildCompatibilityCommand.ExecuteAsync(null);
+        Assert.Equal(Strings.BuildButton, vm.BuildButtonLabel);
         await vm.BuildCommand.ExecuteAsync(null);
-
-        Assert.Equal(new[] { BuildMode.Compatibility, BuildMode.GpuSkinning }, shell.RunModes);
+        vm.SelectBuildModeCommand.Execute(BuildMode.Compatibility);
+        Assert.Equal(Strings.BuildCompatibilityButton, vm.BuildButtonLabel);
+        Assert.Single(shell.RunModes);
+        await vm.BuildCommand.ExecuteAsync(null);
+        vm.SelectBuildModeCommand.Execute(BuildMode.GpuSkinning);
+        Assert.Equal(Strings.BuildGpuOnlyButton, vm.BuildButtonLabel);
+        Assert.Equal(Strings.BuildReadyNeedsGpuSkinning, vm.BuildButtonTip);
+        await vm.BuildCommand.ExecuteAsync(null);
+        vm.SelectBuildModeCommand.Execute(BuildMode.Automatic);
+        Assert.Equal(Strings.BuildButton, vm.BuildButtonLabel);
+        Assert.Equal(new[] { BuildMode.Automatic, BuildMode.Compatibility, BuildMode.GpuSkinning }, shell.RunModes);
         Assert.True(vm.HasLastBuild);
     }
 
     [UiFact]
-    public async Task A_greyed_compatibility_button_builds_nothing_and_says_why()
+    public async Task A_single_route_always_builds_with_the_plain_label()
     {
         var (vm, _, shell) = await Page(AuthoredEditFixtures.Golden(), recorder => recorder.Planning = PlanWith(BuildModeFacts.None));
-
-        await vm.BuildCompatibilityCommand.ExecuteAsync(null);
-
-        Assert.Equal(0, shell.RunCalls);
-        Assert.Equal(Strings.BuildCompatibilitySame, vm.Status);
+        vm.SelectBuildModeCommand.Execute(BuildMode.Compatibility);
+        vm.SelectBuildModeCommand.Execute(BuildMode.GpuSkinning);
+        Assert.Equal(Strings.BuildButton, vm.BuildButtonLabel);
+        await vm.BuildCommand.ExecuteAsync(null);
+        Assert.Equal(BuildMode.Automatic, Assert.Single(shell.RunModes));
     }
 
-    /// <summary>The footer's first row holds both build buttons beside Install, and the line that asks for a
-    /// rebuild is the one that gives up room at the window's minimum width.</summary>
     [Fact]
-    public void The_compatibility_button_sits_directly_after_Build_and_the_rebuild_line_trims()
+    public void The_split_button_offers_three_modes_and_the_rebuild_line_trims()
     {
         var view = XDocument.Load(Path.Combine(SourceHygieneTests.RepoRoot(), "src", "Remold.App", "Views",
             "BuildPageView.axaml"));
-        var buttons = view.Descendants().Where(e => e.Name.LocalName == "Button")
-            .Select(e => (string?)e.Attribute("Command") ?? "").ToList();
-        int build = buttons.IndexOf("{Binding BuildCommand}");
-        Assert.True(build >= 0);
-        Assert.Equal("{Binding BuildCompatibilityCommand}", buttons[build + 1]);
+        var build = view.Descendants().Single(e => e.Name.LocalName == "SplitButton");
+        Assert.Equal("{Binding BuildCommand}", (string?)build.Attribute("Command"));
+        Assert.Equal(3, build.Descendants().Count(e => e.Name.LocalName == "MenuItem"));
         var again = view.Descendants().Single(e => (string?)e.Attribute("Text") == "{Binding BuildAgainLine}");
         Assert.Equal("CharacterEllipsis", (string?)again.Attribute("TextTrimming"));
     }

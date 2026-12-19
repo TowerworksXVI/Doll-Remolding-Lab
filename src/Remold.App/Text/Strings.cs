@@ -234,12 +234,14 @@ public static class Strings
     public static string BlenderUvBaselineUnreadable(object? partName) => Catalog.Format(Rm, nameof(BlenderUvBaselineUnreadable), partName);
     /// <summary>button · Settings window rows, ③ Build page Preview panel and ② Edit page map cards, the Browse button · "Browse…"</summary>
     public static string Browse => Catalog.Get(Rm, nameof(Browse));
-    /// <summary>tooltip · ③ Build page, footer, the info mark directly after Build in compatibility mode, which opens the GPU skinning explainer · "About GPU skinning"</summary>
+    /// <summary>tooltip · ③ Build page, footer, the info mark next to the build menu, which opens the GPU skinning explainer · "About GPU skinning"</summary>
     public static string BuildAboutGpuSkinning => Catalog.Get(Rm, nameof(BuildAboutGpuSkinning));
-    /// <summary>note · ③ Build page, the GPU skinning explainer, second paragraph: what the Build button makes · "Build makes a mod for GPU skinning. A mod that replaces a mesh usually needs GPU skinning on and a mod loader based on XXMI 1.2.3 or later. Epiphyllum Mod Loader and MIMITools have both."</summary>
+    /// <summary>note · ③ Build page, the GPU skinning explainer, second paragraph: what the Build button makes · "“Build” makes one mod for both settings. With older loaders, leave GPU skinning off. If only one mode is available, “Build” uses it and the other options are grayed out."</summary>
     public static string BuildAboutGpuSkinningBuild => Catalog.Get(Rm, nameof(BuildAboutGpuSkinningBuild));
-    /// <summary>note · ③ Build page, the GPU skinning explainer, third paragraph: what the Build in compatibility mode button makes · "Build in compatibility mode makes a mod that runs without GPU skinning. It can be slower, and it cannot replace a face or a part with spring bones."</summary>
+    /// <summary>note · ③ Build page, the GPU skinning explainer, third paragraph: what the Build in compatibility mode button makes · "“Build in compatibility mode” makes a mod that works with older loaders and runs without GPU skinning. It can be slower."</summary>
     public static string BuildAboutGpuSkinningCompatibility => Catalog.Get(Rm, nameof(BuildAboutGpuSkinningCompatibility));
+    /// <summary>note · ③ Build page, the GPU skinning explainer, GPU-only requirements · "Choose “Build for GPU skinning only” to make a mod that requires GPU skinning and a loader based on XXMI 1.2.3 or later. Replacing a face or a part with spring bones requires this mode."</summary>
+    public static string BuildAboutGpuSkinningOnly => Catalog.Get(Rm, nameof(BuildAboutGpuSkinningOnly));
     /// <summary>title · ③ Build page, the GPU skinning explainer, its heading · "GPU skinning"</summary>
     public static string BuildAboutGpuSkinningTitle => Catalog.Get(Rm, nameof(BuildAboutGpuSkinningTitle));
     /// <summary>note · ③ Build page, the GPU skinning explainer, first paragraph: what GPU skinning is · "GPU skinning is a game setting. It is off in the original game, and a mod loader can turn it on."</summary>
@@ -288,7 +290,7 @@ public static class Strings
     public static string BuildChipOpenTip => Catalog.Get(Rm, nameof(BuildChipOpenTip));
     /// <summary>tooltip · ③ Build page, Behavior panel, an edit chip's remove button · "Remove this edit from here."</summary>
     public static string BuildChipRemoveTip => Catalog.Get(Rm, nameof(BuildChipRemoveTip));
-    /// <summary>button · ③ Build page, footer, directly after Build · "Build in compatibility mode"</summary>
+    /// <summary>button · ③ Build page, footer, build mode menu · "Build in compatibility mode"</summary>
     public static string BuildCompatibilityButton => Catalog.Get(Rm, nameof(BuildCompatibilityButton));
     /// <summary>tooltip · ③ Build page, the Build in compatibility mode button, when the mod replaces a part that mode cannot build · "'{0}' can only be replaced with GPU skinning: {1}." · {0}=the first such part; {1}=why, a clause</summary>
     public static string BuildCompatibilityCantReplace(object? theFirstSuchPart, object? whyAClause) => Catalog.Format(Rm, nameof(BuildCompatibilityCantReplace), theFirstSuchPart, whyAClause);
@@ -348,6 +350,8 @@ public static class Strings
     public static string BuildFocusTip => Catalog.Get(Rm, nameof(BuildFocusTip));
     /// <summary>status · ③ Build page status line, after Folder when the build folder was deleted · "The build folder is gone. Build again."</summary>
     public static string BuildFolderGone => Catalog.Get(Rm, nameof(BuildFolderGone));
+    /// <summary>button · ③ Build page, build mode menu and selected action · "Build for GPU skinning only"</summary>
+    public static string BuildGpuOnlyButton => Catalog.Get(Rm, nameof(BuildGpuOnlyButton));
     /// <summary>status · ③ Build page status line · "Key group deleted."</summary>
     public static string BuildGroupDeleted => Catalog.Get(Rm, nameof(BuildGroupDeleted));
     /// <summary>label · ③ Build page, the name of a key group that has a key and no name · "Key {0}" · {0}=the key</summary>
@@ -460,6 +464,8 @@ public static class Strings
     public static string BuildPreviewUnreadable => Catalog.Get(Rm, nameof(BuildPreviewUnreadable));
     /// <summary>tooltip · ③ Build page, the Build button, when the mod can build · "Build the mod folder and a zip for sharing."</summary>
     public static string BuildReady => Catalog.Get(Rm, nameof(BuildReady));
+    /// <summary>tooltip · ③ Build page, default action when both modes work · "Build one mod that works with GPU skinning on or off."</summary>
+    public static string BuildReadyAutomatic => Catalog.Get(Rm, nameof(BuildReadyAutomatic));
     /// <summary>status · ③ Build page footer, after Ready:, one edit used · "{0} edit in use" · {0}=number of edit uses</summary>
     public static string BuildReadyEdits_One(object? numberOfEditUses) => Catalog.Format(Rm, nameof(BuildReadyEdits_One), numberOfEditUses);
     /// <summary>status · ③ Build page footer, after Ready:, several edits used · "{0} edits in use" · {0}=number of edit uses</summary>
@@ -574,7 +580,7 @@ public static class Strings
     public static string CurrentModLabel => Catalog.Get(Rm, nameof(CurrentModLabel));
     /// <summary>status · ② Edit page status line, after an edit is added, before where it is used · "Added {0}." · {0}=edit name</summary>
     public static string EditAdded(object? editName) => Catalog.Format(Rm, nameof(EditAdded), editName);
-    /// <summary>confirmation · ② Edit page, the drop, open and copy confirmations, when the action adds the part's first edit · "This adds the part's first edit."</summary>
+    /// <summary>confirmation · ② Edit page, the drop, open and copy confirmations, when the action adds a new edit · "This adds a new edit."</summary>
     public static string EditAddsFirstEdit => Catalog.Get(Rm, nameof(EditAddsFirstEdit));
     /// <summary>status · ② Edit page status line, after Hide on a part that already has a hide edit, before where it is used · "{0} already exists." · {0}=edit name</summary>
     public static string EditAlreadyExists(object? editName) => Catalog.Format(Rm, nameof(EditAlreadyExists), editName);

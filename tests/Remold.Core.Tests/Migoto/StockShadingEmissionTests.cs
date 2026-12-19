@@ -29,7 +29,7 @@ public class StockShadingEmissionTests : IDisposable
     }
 
     private const string Ib = "aa11bb22", Program = "45dbffd6cb513d80", Outline = "123456789abcdef0";
-    private const int Filter = 4_978_303;
+    private const int Filter = 6_844_480;
     private static readonly DrawShape Range = new(120, 300);
 
     private static StockDrawSite Site(string id = "sd_body_lod0_m1", string ib = Ib, DrawShape? shape = null,
@@ -39,14 +39,14 @@ public class StockShadingEmissionTests : IDisposable
 
     private static MaterialPatchEmission Value(string site = "sd_body_lod0_m1", string key = "value_0",
         float value = 1f) =>
-        new(site, 0, key, 2, Filter, new[] { Program }, 544,
+        new(site, 0, key, 2, new[] { Program }, 544,
             Writes: new[] { new MaterialPatchWrite("_Tint", 180, value) });
 
     private static MaterialPatchEmission Skip(string site = "sd_body_lod0_m1") =>
-        new(site, 0, "outline_0", -1, 1, new[] { Outline }, 0, SkipDraw: true, IsEffect: true);
+        new(site, 0, "outline_0", -1, new[] { Outline }, 0, SkipDraw: true, IsEffect: true);
 
     private static MaterialPatchEmission Texture(string site = "sd_body_lod0_m1") =>
-        new(site, 0, "detail_0", -1, 1, new[] { Program }, 0,
+        new(site, 0, "detail_0", -1, new[] { Program }, 0,
             new[] { new MaterialEffectTexture(4, 1, 0, 0, 1) }, IsEffect: true);
 
     private string Emit(IReadOnlyList<StockDrawSite> sites, IReadOnlyList<MaterialPatchEmission> patches,
@@ -71,6 +71,39 @@ public class StockShadingEmissionTests : IDisposable
     }
 
     // ---- the value patch --------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_shared_program_keeps_its_tag_when_other_mods_group_it_differently()
+    {
+        // The first two hashes also compete for the same numeric tag. Only one mod uses the first.
+        const string first = "0000000000000001", shared = "0000000000e4e1c1";
+        var catalog = MaterialProgramFilters.Assign(new[] { first, shared, Program, Outline });
+        string Build(string name, params string[] hashes)
+        {
+            string dir = Path.Combine(_root, name);
+            Directory.CreateDirectory(dir);
+            new MigotoEmitter { ProgramFilters = () => catalog }.BuildOverlaysOnly(dir, entries: null,
+                stockDraws: new[] { Site() },
+                materialPatches: new[] { Value() with { PixelShaderHashes = hashes } });
+            return File.ReadAllText(Path.Combine(dir, "mod.ini"));
+        }
+
+        var one = Build("one", first, Program, shared);
+        var two = Build("two", shared, Outline);
+        Assert.NotEqual(catalog[first], catalog[shared]);
+        Assert.DoesNotContain(first, two);
+        foreach (var (ini, representative) in new[] { (one, first), (two, Outline) })
+        {
+            Assert.Contains($"hash = {shared}\nfilter_index = {catalog[shared]}\nallow_duplicate_hash = true", ini);
+            Assert.Contains("global $zz_material_class = 0", ini);
+            string lookup = Section(ini, "[CommandListMaterialClass]");
+            Assert.Contains("$zz_material_class = ps\n", lookup);
+            Assert.Contains($"if $zz_material_class == {catalog[shared]}\n"
+                + $"$zz_material_class = {catalog[representative]}\nendif", lookup);
+            Assert.Contains("run = CommandListMaterialClass\n$zz_material_ps_sd_body_lod0_m1_s0 = $zz_material_class\n"
+                + $"if $zz_material_ps_sd_body_lod0_m1_s0 == {catalog[representative]}\n", Section(ini));
+        }
+    }
 
     /// <summary>The program tag and the patch resources are declared as the replacement route declares them,
     /// and the one section on the part's mesh carries the patch.</summary>
@@ -206,7 +239,7 @@ public class StockShadingEmissionTests : IDisposable
     public void An_effect_that_omits_the_draw_skips_the_games_own_draw_in_its_pass()
     {
         string section = Section(Emit(new[] { Site() }, new[] { Skip() }));
-        int outlineFilter = DerivedMaterialEvidence.FamilyFilterValue(new[] { Outline });
+        int outlineFilter = 4790320;
 
         Assert.Contains($"if $zz_material_ps_sd_body_lod0_m1_s0 == {outlineFilter}\nhandling = skip\n$zz_skip = 1\nendif\n",
             section);

@@ -865,6 +865,9 @@ public sealed class BundleReader
         return new ShaderNumericDefaults(floats, colors);
     }
 
+    internal IEnumerable<long> ShaderIds(byte[] bundle) =>
+        Parse(bundle).File.file.AssetInfos.Where(info => info.TypeId == ClassShader).Select(info => info.PathId);
+
     /// <summary>The fragment shader variants of the Shader asset at <paramref name="pathId"/>, read
     /// through <see cref="ShaderReflection"/>. Null when the path id is not a Shader here.</summary>
     public IReadOnlyList<ShaderVariant>? GetShaderVariants(byte[] deobfuscatedBundle, long pathId)

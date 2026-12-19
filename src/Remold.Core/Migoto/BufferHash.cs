@@ -73,6 +73,9 @@ public static class BufferHash
     internal static uint HashDynamicVertexBuffer(uint byteWidth) =>
         Crc32c(Desc(byteWidth, usage: 2, bind: 1, cpu: 0x10000));
 
+    internal static uint HashSkinningOutput(uint byteWidth) =>
+        Crc32c(Desc(byteWidth, usage: 0, bind: 0x11, cpu: 0));
+
     // a static (DEFAULT, no CPU access) buffer created with its content as initial data
     internal static uint HashStatic(byte[] content, uint bind)
     {

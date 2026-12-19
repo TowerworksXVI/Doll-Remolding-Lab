@@ -1,11 +1,15 @@
 namespace Remold.Core.Migoto;
 
 /// <summary>How a build turns a Replace of a part the game skins into a mod. Every other change builds the
-/// same in both modes, and the mod folder has one name in both, so installing a build of one mode replaces
+/// same in every mode, and the mod folder has one name, so installing a build of one mode replaces
 /// a build of the other.</summary>
 public enum BuildMode
 {
-    /// <summary>The default. The game's own GPU skinning pass skins a replacement
+    /// <summary>The default. Include both paths when every skinned replacement can use them.
+    /// A mod needing the game's skinning pass keeps that requirement.</summary>
+    Automatic,
+
+    /// <summary>The game's own GPU skinning pass skins a replacement
     /// (<see cref="StreamDump.ReplaceRoute.Skinned"/>), so a mod holding one shows only with the game's
     /// GPU-skinning switch on.</summary>
     GpuSkinning,

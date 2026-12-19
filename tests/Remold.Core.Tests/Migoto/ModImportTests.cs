@@ -324,8 +324,8 @@ public partial class ModImportTests : IDisposable
     /// on <see cref="BlockEncodeTolerance"/>.</para></summary>
     private static void AssertRebuildsIdentically(string first, string second)
     {
-        string[] Emitted(string dir) => Directory.GetFiles(dir)
-            .Select(Path.GetFileName).OfType<string>()
+        string[] Emitted(string dir) => Directory.GetFiles(dir, "*", SearchOption.AllDirectories)
+            .Select(file => Path.GetRelativePath(dir, file))
             .Where(Pinned).OrderBy(name => name, StringComparer.Ordinal).ToArray();
         static bool Pinned(string name) =>
             name.EndsWith(".buf", StringComparison.OrdinalIgnoreCase)
@@ -890,7 +890,7 @@ public partial class ModImportTests : IDisposable
             RepairData.Read(built.OutDir).Changes.Single().Intent!.DisabledMaterialEffects!
                 .Select(effect => effect.EffectId).ToArray());
 
-        var (first, second) = RoundTrip(built.OutDir, env, effectEvidence: _ => operations);
+        var (first, second) = RoundTrip(built.OutDir, env, effectEvidence: _ => operations, mode: BuildMode.Automatic);
 
         AssertRebuildsIdentically(first, second);
         AssertRepairDataMatches(first, second);
@@ -939,7 +939,7 @@ public partial class ModImportTests : IDisposable
         Assert.Equal(editId, group.States[0].EditDefinitionId);
         Assert.Null(RepairData.FirstUnknownProperty(built.OutDir));
 
-        var (first, second) = RoundTrip(built.OutDir, env, effectEvidence: _ => operations);
+        var (first, second) = RoundTrip(built.OutDir, env, effectEvidence: _ => operations, mode: BuildMode.Automatic);
 
         AssertRebuildsIdentically(first, second);
         AssertRepairDataMatches(first, second);
@@ -1832,7 +1832,7 @@ public partial class ModImportTests : IDisposable
         var plan = AuthoredBuildPlanner.Plan(project,
             new ProductionAuthoredBuildBackend(resolver.ResolvePart));
         return ModBuilder.Build(AuthoredBuildExecution.Create(project, plan), env, _out,
-            log: null, zip: false).OutDir;
+            log: null, zip: false, mode: BuildMode.GpuSkinning).OutDir;
     }
 
     /// <summary>Take the whole slot back off every request in the record, leaving the id the request

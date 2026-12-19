@@ -718,17 +718,35 @@ public class EditPageActivationTests
         });
     }
 
-    [Fact]
-    public async Task A_bare_drop_mints_and_binds_in_one_session_change()
+    private static EditDefinition AssertNewEdit(AuthoredEditSession session, AuthoredProject before)
+    {
+        var after = session.Snapshot();
+        Assert.Equal(before.EditDefinitions.Count + 1, after.EditDefinitions.Count);
+        if (before.EditDefinitions.Count > 0)
+        {
+            var old = Assert.Single(before.EditDefinitions);
+            var kept = after.EditDefinitions.Single(candidate => candidate.Id == old.Id);
+            Assert.Equal(old.Bindings.Select(binding => (binding.SlotId, binding.Kind)),
+                kept.Bindings.Select(binding => (binding.SlotId, binding.Kind)));
+            Assert.Equal(before.Always, after.Always);
+        }
+        return Assert.Single(after.EditDefinitions, edit => before.EditDefinitions.All(old => old.Id != edit.Id));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_original_map_drop_mints_and_binds_in_one_session_change(bool existingEdit)
     {
         using var settings = new SettingsSnapshot();
         await InTempMod("remold-bare-drop-", async root =>
         {
-            var vm = await BoundaryWindowAsync(root, createEdit: false);
+            var vm = await BoundaryWindowAsync(root, createEdit: existingEdit);
             vm.SubjectModels.GetOrBuild(Character, GoldenOutfit, OneUse);
             var session = vm.ProjectDocument.Session!;
+            var before = session.Snapshot();
             var slot = BareSlot(session, TargetInputKind.BaseColor);
-            Assert.Empty(session.Snapshot().EditDefinitions);
+            Assert.Equal(existingEdit ? 1 : 0, before.EditDefinitions.Count);
             int changes = 0;
             session.Changed += (_, _) => changes++;
             string png = TestImages.WritePng(Path.Combine(root, "in", "paint.png"));
@@ -736,7 +754,7 @@ public class EditPageActivationTests
             var result = await ((IEditPageShell)vm).AcceptDroppedPictureAsync(slot, png,
                 new ImmediateProgress(), confirmed: true);
 
-            var edit = Assert.Single(session.Snapshot().EditDefinitions);
+            var edit = AssertNewEdit(session, before);
             Assert.Equal(1, changes);
             Assert.True(File.Exists(png));
             Assert.Equal(edit.Id, result!.Target!.Edit.EditDefinitionId);
@@ -746,15 +764,18 @@ public class EditPageActivationTests
         });
     }
 
-    [Fact]
-    public async Task A_bare_picture_open_mints_nothing_until_its_first_save()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_original_map_picture_open_mints_nothing_until_its_first_save(bool existingEdit)
     {
         using var settings = new SettingsSnapshot();
         await InTempMod("remold-bare-open-", async root =>
         {
-            var vm = await BoundaryWindowAsync(root, createEdit: false);
+            var vm = await BoundaryWindowAsync(root, createEdit: existingEdit);
             vm.SubjectModels.GetOrBuild(Character, GoldenOutfit, OneUse);
             var session = vm.ProjectDocument.Session!;
+            var before = session.Snapshot();
             var slot = BareSlot(session, TargetInputKind.BaseColor);
             MainWindowViewModel.PictureIngress? ingress = null;
             vm.PictureIngressOpenedForTests = opened => ingress = opened;
@@ -766,12 +787,12 @@ public class EditPageActivationTests
 
             Assert.True(opened.Launched, status.Value);
             Assert.NotNull(ingress);
-            Assert.Empty(session.Snapshot().EditDefinitions);
+            Assert.Equal(before.EditDefinitions.Count, session.Snapshot().EditDefinitions.Count);
             int changes = 0;
             session.Changed += (_, _) => changes++;
             TestImages.WritePng(ingress!.Outbound, g: 77);
             vm.PublishPictureReturn(ingress, new ImmediateProgress());
-            Assert.Single(session.Snapshot().EditDefinitions);
+            AssertNewEdit(session, before);
             Assert.Equal(1, changes);
             Assert.True(File.Exists(ingress.Outbound));
 
@@ -784,6 +805,7 @@ public class EditPageActivationTests
             string slotDirectory = Directory.GetParent(runDirectory)!.FullName;
             Assert.Single(Directory.GetDirectories(slotDirectory));
             Assert.Equal(3, changes);
+            AssertNewEdit(session, before);
             return 0;
         });
     }
@@ -810,15 +832,18 @@ public class EditPageActivationTests
         });
     }
 
-    [Fact]
-    public async Task A_bare_ramp_apply_mints_and_binds_in_one_session_change()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_original_map_ramp_apply_mints_and_binds_in_one_session_change(bool existingEdit)
     {
         using var settings = new SettingsSnapshot();
         await InTempMod("remold-bare-ramp-", async root =>
         {
-            var vm = await BoundaryWindowAsync(root, createEdit: false);
+            var vm = await BoundaryWindowAsync(root, createEdit: existingEdit);
             vm.SubjectModels.GetOrBuild(Character, GoldenOutfit, OneUse);
             var session = vm.ProjectDocument.Session!;
+            var before = session.Snapshot();
             var slot = BareSlot(session, TargetInputKind.Ramp);
             int changes = 0;
             session.Changed += (_, _) => changes++;
@@ -829,7 +854,7 @@ public class EditPageActivationTests
             var result = vm.PublishFirstEditAsset(session, slot, ramp, ProjectAssetKind.Ramp,
                 "Ramp", ProjectAssetIngress.Binary, null);
 
-            var edit = Assert.Single(session.Snapshot().EditDefinitions);
+            var edit = AssertNewEdit(session, before);
             Assert.Equal(1, changes);
             Assert.True(File.Exists(ramp));
             Assert.Equal(edit.Id, result.Target!.Edit.EditDefinitionId);

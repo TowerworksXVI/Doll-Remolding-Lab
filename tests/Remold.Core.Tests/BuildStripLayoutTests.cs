@@ -14,7 +14,9 @@ using Avalonia.VisualTree;
 using Remold.App.ViewModels.BuildPage;
 using Remold.App.ViewModels.EditPage;
 using Remold.App.Views;
+using Remold.Core.Migoto;
 using Remold.Core.Project;
+using Remold.Core.Workbench;
 using Xunit;
 
 namespace Remold.Core.Tests;
@@ -37,6 +39,45 @@ public sealed class BuildStripLayoutTests
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(BuildStripLayoutTests));
         await session.Dispatch(MeasureNarrowestPage, CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_build_menu_selects_a_route_only_when_the_plan_offers_a_choice(bool skinned)
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(BuildStripLayoutTests));
+        await session.Dispatch(async () =>
+        {
+            var vm = await BuildPageVmTests.PageOver(AuthoredEditFixtures.Golden(), new BuildModeFacts(skinned, false, null));
+            var page = new BuildPageView { DataContext = vm };
+            var window = new Window { Width = NarrowestPageWidth(), Height = 600, Content = page };
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var split = Assert.Single(page.GetVisualDescendants().OfType<SplitButton>());
+                Assert.Same(vm.BuildCommand, split.Command);
+                var menu = Assert.IsType<MenuFlyout>(split.Flyout);
+                menu.ShowAt(split);
+                Dispatcher.UIThread.RunJobs();
+                var items = menu.Items.OfType<MenuItem>().ToArray();
+                Assert.Equal(3, items.Length);
+                Assert.Equal(items[0].Header, split.Content);
+                Assert.True(items[0].IsEffectivelyEnabled);
+                foreach (var item in items)
+                {
+                    Assert.Same(vm.SelectBuildModeCommand, item.Command);
+                    if (item.CommandParameter is not BuildMode.Automatic)
+                        Assert.Equal(skinned, item.IsEffectivelyEnabled);
+                    if (!item.IsEffectivelyEnabled) continue;
+                    item.Command!.Execute(item.CommandParameter);
+                    Assert.Equal(item.Header, split.Content);
+                }
+                menu.Hide();
+            }
+            finally { window.Close(); }
+        }, CancellationToken.None);
     }
 
     private static void MeasureNarrowestPage()
@@ -78,7 +119,7 @@ public sealed class BuildStripLayoutTests
 
             var buttons = strip.GetVisualDescendants().OfType<Button>()
                 .Where(button => button.IsEffectivelyVisible).ToList();
-            // Build, compatibility, the GPU skinning link, the loader button, Open installed, Folder, Zip,
+            // Build, its menu arrow, the GPU skinning link, the loader button, Open installed, Folder, Zip,
             // Log, and the counts
             Assert.Equal(9, buttons.Count);
             foreach (var button in buttons)

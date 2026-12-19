@@ -87,7 +87,10 @@ public sealed record BuildEnv(
     /// <summary>(subject, outfit) → the single image that item is, every copy of it as this install names
     /// it, or null where the item is none or this install cannot name it. Null resolver = no item is a single
     /// image.</summary>
-    Func<string, string, SingleImageItem?>? SingleImageOf = null);
+    Func<string, string, SingleImageItem?>? SingleImageOf = null,
+    /// <summary>Stable tags for the install's entire character shader bundle. A synthetic build
+    /// without an install supplies only the programs in its patches.</summary>
+    Func<IReadOnlyDictionary<string, int>>? ProgramFilters = null);
 
 /// <summary>
 /// Where a build may keep regenerable products (solved recovery operators, encoded textures). Each is
@@ -780,7 +783,7 @@ public static class ModBuilder
     /// Replace the game skins, and with it the zip's name (<see cref="ZipName"/>).</summary>
     public static Result Build(AuthoredBuildExecution execution, BuildEnv env, string outRoot,
         Action<string>? log = null, bool zip = true, BuildCaches? caches = null,
-        int? encoderCpuLimit = null, BuildMode mode = BuildMode.GpuSkinning)
+        int? encoderCpuLimit = null, BuildMode mode = BuildMode.Automatic)
     {
         ArgumentNullException.ThrowIfNull(execution);
         // Before the completion cache: a package built from a changed picture must not be served either.
@@ -893,11 +896,16 @@ public static class ModBuilder
         if (dangling.Count > 0)
             throw new AuthoredRefusalException(CoreStrings.BuildFilesMissing(string.Join(CoreStrings.ListSeparator,
                 dangling.Select(d => CoreStrings.BuildFileOfMesh(d.Owner, d.File)))));
-        // one published name for the folder in both modes; the zip's name is settled once the build knows
+        // one published name for the folder in all modes; the zip's name is settled once the build knows
         // whether it holds a Replace the game skins. The transients sit beside them under the same root,
         // named apart per mode.
         string packageName = ModNaming.PackageFolderName(project.Info);
-        string transient = mode == BuildMode.Compatibility ? packageName + CompatibilityTransientSuffix : packageName;
+        string transient = packageName + (mode switch
+        {
+            BuildMode.Compatibility => CompatibilityTransientSuffix,
+            BuildMode.Automatic => ".auto",
+            _ => "",
+        });
         string workDir = Path.Combine(outRoot, $".work-{transient}");
         string tmpMod = Path.Combine(outRoot, $".tmp-{transient}");
         string finalDir = Path.Combine(outRoot, packageName);
@@ -2181,6 +2189,10 @@ public static class ModBuilder
             var skinnedWork = new List<(BuildWorkItem Edit, SubjectModel Model, SubjectPart Part)>();
             // each Replace's own part's full-detail bone table, which bounds the bones its donor may weight
             var ownBones = new Dictionary<BuildWorkItem, IReadOnlyList<uint>>();
+            bool combine = mode == BuildMode.Automatic;
+            // a compatibility build replaces a part the game skins by another route, and is then a
+            // different mod from the default build of the same project
+            bool compatibilityOfSkinned = false;
             foreach (var w in replaceWork)
             {
                 var (name, bid, pid) = Tiers(w.Part)[0];
@@ -2193,6 +2205,9 @@ public static class ModBuilder
                 // compatibility mode's recovery does not author against the game's spring simulation, nor
                 // read a face's expressions as bone posing; the refusal is about what moves the mesh, not
                 // the stream
+                if (combine && StreamDump.Route(field, BuildMode.Compatibility) is null) combine = false;
+                compatibilityOfSkinned |= mode == BuildMode.Compatibility
+                    && StreamDump.Route(field, BuildMode.GpuSkinning) == StreamDump.ReplaceRoute.Skinned;
                 if (mode == BuildMode.Compatibility && StreamDump.CompatibilityRefusalOf(field) is { } compatibility)
                     throw new AuthoredRefusalException(compatibility switch
                     {
@@ -2215,7 +2230,11 @@ public static class ModBuilder
                                 : StreamDump.ReplaceRefusalWhy(field))?.Shown));
                 }
             }
+            combine &= skinnedWork.Count > 0;
+            if (combine) pooledWork.AddRange(skinnedWork);
             replaceWork = pooledWork;
+            var dual = combine ? new DualSkinning(packageName) : null;
+            var gpuSuffixes = new Dictionary<BuildWorkItem, string>();
 
             // hashing a stock texture reads and CRCs its whole mip 0, and one map is commonly bound
             // by several submeshes and subjects — do it once per texture. Shared by the Replace
@@ -3103,7 +3122,8 @@ public static class ModBuilder
             // Nothing at such a draw tells the two parts apart, so the edit is refused here by name. Several
             // replacements of ONE part share its keys, each behind its own key gate.
             var replacedDrawOwner = new Dictionary<string, (string Part, string Label)>(StringComparer.Ordinal);
-            void ClaimReplacedDraws(IEnumerable<string> keys, string partName, string label)
+            void ClaimReplacedDraws(IEnumerable<string> keys, string partName, string label,
+                IReadOnlyDictionary<string, CaptureMesh>? paired = null)
             {
                 foreach (var key in keys)
                 {
@@ -3119,7 +3139,9 @@ public static class ModBuilder
                         continue;
                     }
                     // every key in allCaptureHashes that no replacement here owns is a pooled capture's
-                    if (allCaptureHashes.Contains(key))
+                    if (allCaptureHashes.Contains(key) && !(paired is not null
+                        && paired.TryGetValue(key, out var mesh) && poolHashOwner.TryGetValue(key, out var source)
+                        && source.Mesh == mesh))
                         throw new AuthoredRefusalException(CoreStrings.BuildReplacementOnOtherPart(label,
                             poolHashOwner.TryGetValue(key, out var pooled) ? pooled.Claimant
                                 : PartShown(meshLabels.GetValueOrDefault(key, key))));
@@ -3281,6 +3303,7 @@ public static class ModBuilder
             {
                 int skinWarned = warnings.Count;
                 string sfx = MeshPartName(model, part) + StateSuffix(edit);
+                if (combine) gpuSuffixes[edit] = sfx = "gpu_" + sfx;
                 RefuseTwinTarget(model, part);
                 string donorAbs = project.Resolve(edit.DonorFile
                     ?? throw new AuthoredRefusalException(CoreStrings.BuildNothingSentBack(Shown(edit))));
@@ -3341,22 +3364,25 @@ public static class ModBuilder
                     compiled.VertexCount, channels);
 
                 var (subMaps, stockMaps, stockProperties) = DonorMaps(edit, part, sfx, compiled.SubmeshCount);
-                RecordDonorMaps(edit, subMaps);
-                repairRoutes[edit] = (sfx, "skinned");
-                // the full-detail streams as they ship, read back against the part's own bone table
-                repairGeometry[edit] = RepairGeometry(compiled,
-                    s => s switch
-                    {
-                        0 => $"skin_vb0_{sfx}.buf",
-                        1 => $"skin_vb1_{sfx}.buf",
-                        2 => $"skin_data_{sfx}.buf",
-                        _ => null,
-                    },
-                    $"skin_ib_{sfx}.buf", anchor: part.SlotName, pool: null, sfx, diagnostics) with
+                if (!combine)
                 {
-                    Union = new RepairData.UnionRecord(lod0.Bones.Select(RepairData.Bone).ToList(),
-                        RepairData.BindPoses(lod0.BindPoses.Select(BindSpace.ToUnityFloats).ToList()), "anchor"),
-                };
+                    RecordDonorMaps(edit, subMaps);
+                    repairRoutes[edit] = (sfx, "skinned");
+                    // the full-detail streams as they ship, read back against the part's own bone table
+                    repairGeometry[edit] = RepairGeometry(compiled,
+                        s => s switch
+                        {
+                            0 => $"skin_vb0_{sfx}.buf",
+                            1 => $"skin_vb1_{sfx}.buf",
+                            2 => $"skin_data_{sfx}.buf",
+                            _ => null,
+                        },
+                        $"skin_ib_{sfx}.buf", anchor: part.SlotName, pool: null, sfx, diagnostics) with
+                    {
+                        Union = new RepairData.UnionRecord(lod0.Bones.Select(RepairData.Bone).ToList(),
+                            RepairData.BindPoses(lod0.BindPoses.Select(BindSpace.ToUnityFloats).ToList()), "anchor"),
+                    };
+                }
 
                 string Hex(uint? h, string mesh) => (h ?? throw new InvalidDataException(
                     $"'{mesh}' has no stream to key its skinning pass on")).ToString("x8");
@@ -3367,6 +3393,11 @@ public static class ModBuilder
                     shapes ? (h.Vb0.ToString("x8"), Hex(h.Vb1, mesh)) : (null, null);
                 var ownSig = SigOf(model, bid, name, pid);
                 var lod0Face = FaceKeys(lod0Shapes, lod0Hashes, name);
+                var paired = combine ? new Dictionary<string, CaptureMesh>(StringComparer.Ordinal)
+                {
+                    [ownSig.Key] = new(bid, name, pid),
+                } : null;
+                dual?.Add(ownSig.Key, lod0Hashes);
                 var skinTiers = new List<SkinnedTier>
                 {
                     new(name, ownSig.Key, Hex(lod0Hashes.Vb0Content, name), Hex(lod0Hashes.Vb2, name),
@@ -3399,6 +3430,8 @@ public static class ModBuilder
                             StreamDump.ReplaceRefusalWhy(tField)?.Shown ?? CoreStrings.SkinReasonUnreadableLayout));
                     var tier = SkinnedCompile.TierFacts.Of(tName, tField);
                     var tierHashes = BufferHash.Compute(Mesh.MeshRaw.From(tField));
+                    paired?.Add(tierSig.Key, new(tBid, tName, tPid));
+                    dual?.Add(tierSig.Key, tierHashes);
                     var tierFace = FaceKeys(StreamDump.BlendShapeCount(tField) > 0, tierHashes, tName);
                     var tierSkin = SkinnedCompile.Retarget(donorSkin, lod0, tier,
                         () => SkinnedCompile.ReadOwnSkin(tField, lod0, tier), ancestry);
@@ -3464,7 +3497,7 @@ public static class ModBuilder
                 else if (lowerLevelsAdjusted)
                     warnings.Add(CoreStrings.BuildSkinnedLowerLevelsAdjusted(PartShown(skinLabel)));
                 ClaimReplacedDraws(claimed, MeshPartName(model, part),
-                    PartClaimant(model, part.Token));
+                    PartClaimant(model, part.Token), paired);
                 foreach (var h in claimed) allCaptureHashes.Add(h);   // the hide pass leaves these sections alone
 
                 // presence latch and co-changers exactly as on the rigid route
@@ -4601,6 +4634,7 @@ public static class ModBuilder
             MigotoEmitter.Result emitted;
             var emitter = new MigotoEmitter
             {
+                ProgramFilters = env.ProgramFilters,
                 OperatorCacheDir = caches?.OperatorDir,
                 CpuLimit = encoderCpuLimit,
                 Slots = slotPlan,
@@ -4661,7 +4695,9 @@ public static class ModBuilder
                     ?? binding.CurrentSlot?.MaterialSlotIndex
                     ?? throw new InvalidOperationException(
                         $"material emission '{emission.Emission.Id}' has no submesh target");
-                return new[] { (route.Sfx, position, "") };
+                return gpuSuffixes.TryGetValue(edit, out string? gpu)
+                    ? new[] { (route.Sfx, position, ""), (gpu, position, "_gpu") }
+                    : new[] { (route.Sfx, position, "") };
             }
             foreach (var emission in authoredPlan.RuntimeEmissions.Where(item =>
                          item.Emission.Kind == BuildEmissionKind.MaterialValuePatch))
@@ -4681,16 +4717,13 @@ public static class ModBuilder
                     ? hashes
                     : throw new InvalidOperationException(
                         $"material emission '{emission.Emission.Id}' has no exact pixel-shader hashes");
-                int shaderFilterIndex = contract.PixelShaderFilterIndex
-                    ?? throw new InvalidOperationException(
-                        $"material emission '{emission.Emission.Id}' has no exact filter_index");
                 var patch = emission.Emission.MaterialPatch
                     ?? throw new InvalidOperationException(
                         $"material emission '{emission.Emission.Id}' has no patch payload");
                 foreach (var (suffix, submesh, tail) in carriers)
                     materialPatches.Add(new MaterialPatchEmission(suffix, submesh,
                         MaterialPatchKey(emission.Emission.Id) + tail, patch.ConstantBufferSlot,
-                        shaderFilterIndex, shaderHashes, patch.ByteWidth, Writes: patch.Writes));
+                        shaderHashes, patch.ByteWidth, Writes: patch.Writes));
             }
             foreach (var emission in authoredPlan.RuntimeEmissions.Where(item =>
                          item.Emission.Kind == BuildEmissionKind.MaterialEffect))
@@ -4705,13 +4738,13 @@ public static class ModBuilder
                 foreach (var (suffix, material, tail) in carriers)
                 {
                     if (operation.Buffers.Count == 0)
-                        materialPatches.Add(new MaterialPatchEmission(suffix, material, key + tail, -1, 1,
+                        materialPatches.Add(new MaterialPatchEmission(suffix, material, key + tail, -1,
                             operation.PixelShaderHashes, 0, operation.Textures, operation.SkipDraw, true));
                     for (int i = 0; i < operation.Buffers.Count; i++)
                     {
                         var buffer = operation.Buffers[i];
                         materialPatches.Add(new MaterialPatchEmission(suffix, material, key + tail + "_" + i,
-                            buffer.ConstantBufferSlot, 1,
+                            buffer.ConstantBufferSlot,
                             operation.PixelShaderHashes, buffer.ByteWidth,
                             i == 0 ? operation.Textures : null, false, true, buffer.Writes));
                     }
@@ -4719,9 +4752,21 @@ public static class ModBuilder
             }
             if (pipelines.Count > 0 || rigids.Count > 0 || skinned.Count > 0)
             {
+                // A palette can read poses from parts the mod never replaces. Their hides and
+                // sightings are shared, but only a dynamic draw may feed the recovery shaders.
+                if (dual is not null)
+                    foreach (var (key, claim) in poolHashOwner)
+                    {
+                        if (dual.Paired(key)) continue;
+                        var (bundle, mesh, selector) = claim.Mesh;
+                        var raw = Mesh.MeshRaw.From(MeshFieldOf(bundle, mesh, selector));
+                        uint size = checked((uint)(raw.VertexCount * raw.Stride(raw.StreamIds.IndexOf(0))));
+                        dual.AddSource(key, BufferHash.HashDynamicVertexBuffer(size).ToString("x8"));
+                    }
                 emitted = emitter.Build(new PoolBuildRequest
                 {
                     Pipelines = pipelines,
+                    Dual = dual,
                     Rigids = rigids.Count > 0 ? rigids : null,
                     Skinned = skinned.Count > 0 ? skinned : null,
                     OutDir = tmpMod,
@@ -4778,9 +4823,11 @@ public static class ModBuilder
                     .Concat(skinned.SelectMany(s => s.Hashes
                         .Concat(s.Tiers.SelectMany(t => new[] { t.PassHash, t.SkinHash, t.ShapedHash, t.Stream1Hash }
                             .OfType<string>()))))
+                    .Concat(dual?.BufferHashes ?? Enumerable.Empty<string>())
                     .Concat(stockSites.Select(site => site.IbHash)), hides, retex,
                 scopedRetex, latchList, twinSightings, slotCatalog, slotPlan,
-                stockRampBinds, pickSubjects, requiresGpuSkinning: skinned.Count > 0);
+                stockRampBinds, pickSubjects, requiresGpuSkinning: skinned.Count > 0 && !combine,
+                supportsGpuSkinning: combine);
 
             // ---- the repair record, unless the author asked for the mod to ship without one -------------
             // Gated whole rather than written and deleted: the completion pass below and RepairChange both
@@ -4949,12 +4996,14 @@ public static class ModBuilder
             string? builtZip = null;
             if (zip)
             {
-                string zipPath = Path.Combine(outRoot, ZipName(packageName, mode, skinned.Count > 0));
+                var outputMode = mode == BuildMode.Automatic && !combine ? BuildMode.GpuSkinning : mode;
+                string zipPath = Path.Combine(outRoot, ZipName(packageName, outputMode, skinned.Count > 0 || compatibilityOfSkinned));
                 PublishDistributionZip(finalDir, zipPath);
                 builtZip = zipPath;
             }
             log?.Invoke(CoreStrings.BuildDone(finalDir));
-            return new Result(finalDir, builtZip, warnings, infos, diagnostics);
+            return new Result(finalDir, builtZip, combine ? warnings.Distinct().ToList() : warnings,
+                combine ? infos.Distinct().ToList() : infos, diagnostics);
         }
         finally
         {
@@ -5017,12 +5066,19 @@ public static class ModBuilder
     /// one mode never works in the other's folders.</summary>
     internal const string CompatibilityTransientSuffix = ".compatibility";
 
-    /// <summary>The distribution zip's file name. A build that holds a Replace the game skins needs the
-    /// game's GPU-skinning switch, and its zip says so in its name; every other build is the same mod in
-    /// both modes and keeps the plain name. The mod folder inside is named the same either way.</summary>
+    /// <summary>The three distributions can sit side by side: the default build has the plain name and
+    /// each of the other two says its mode. The folder inside always has the same name, so installing
+    /// another mode replaces the previous build.</summary>
     public static string ZipName(string packageName, BuildMode mode, bool holdsGameSkinnedReplace) =>
-        packageName + (mode == BuildMode.GpuSkinning && holdsGameSkinnedReplace ? GpuSkinningZipSuffix : "")
-        + ".zip";
+        packageName + (holdsGameSkinnedReplace ? mode switch
+        {
+            BuildMode.GpuSkinning => GpuSkinningZipSuffix,
+            BuildMode.Compatibility => CompatibilityZipSuffix,
+            _ => "",
+        } : "") + ".zip";
+
+    /// <summary>The suffix <see cref="ZipName"/> gives a zip built in compatibility mode.</summary>
+    public const string CompatibilityZipSuffix = "_Compatibility";
 
     /// <summary>The suffix <see cref="ZipName"/> gives a zip that needs the game's GPU-skinning switch.</summary>
     public const string GpuSkinningZipSuffix = "_GPU-Skinning";
@@ -5211,13 +5267,15 @@ public static class ModBuilder
     /// <param name="requiresGpuSkinning">the build holds a replacement the game skins, which shows only
     /// with the game's skinning on the graphics card. Written as <c>requires_gpu_skinning</c> only when
     /// true.</param>
+    /// <param name="supportsGpuSkinning">the mod selects either skinning path at each replacement draw.</param>
     private static void WriteSidecar(AuthoredProject project, BuildEnv env, string modDir,
         IReadOnlyList<(BuildWorkItem Edit, SubjectModel Model, SubjectPart Part)> work,
         IEnumerable<string> captureHashes, IEnumerable<string> hides, IEnumerable<RetexEntry> retex,
         IEnumerable<ScopedRetexEntry> scopedRetex, IEnumerable<WitnessLatch> latches,
         IEnumerable<TwinSighting> twinSightings, ShaderSlotCatalog? slotCatalog, ShaderSlotPlan slotPlan,
         IReadOnlyList<StockRampBind> stockRamps,
-        IReadOnlyList<(string Character, string Stem)> pickSubjects, bool requiresGpuSkinning = false)
+        IReadOnlyList<(string Character, string Stem)> pickSubjects, bool requiresGpuSkinning = false,
+        bool supportsGpuSkinning = false)
     {
         string? preview = null;
         if (project.Info.Preview is { } prev)
@@ -5273,9 +5331,10 @@ public static class ModBuilder
             },
         };
         var json = JsonSerializer.SerializeToNode(doc)!.AsObject();
-        // a replacement the game skins shows only where the game's own skinning runs on the graphics card,
-        // so a manager can say so; a mod without one carries no such member
+        // Managers can offer to enable GPU skinning for either flag. Only a requirement warrants
+        // a warning when the switch stays off.
         if (requiresGpuSkinning) json["requires_gpu_skinning"] = true;
+        else if (supportsGpuSkinning) json["supports_gpu_skinning"] = true;
         File.WriteAllText(Path.Combine(modDir, "gf2mod.json"),
             json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }

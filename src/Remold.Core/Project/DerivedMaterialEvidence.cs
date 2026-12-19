@@ -16,9 +16,8 @@ namespace Remold.Core.Project;
 /// <para>The evidence names the WHOLE candidate family — every variant the game can bind at this
 /// material's draws that declares the patched layout, across the runtime keyword axes (shadow quality,
 /// fog, LOD, render features) — because the bound variant differs per machine and per scene, and a
-/// single-variant gate would ship a patch that silently never fires elsewhere. One derived filter
-/// value covers the family. A material whose shader is not the character shader, whose candidates
-/// disagree on layout, or whose family is empty resolves to null: the plan then blocks the binding
+/// single-variant gate would ship a patch that silently never fires elsewhere. A material whose shader is
+/// not the character shader, whose candidates disagree on layout, or whose family is empty resolves to null: the plan then blocks the binding
 /// rather than shipping a guess.</para>
 ///
 /// <para>The same instance answers the material's effects (which its drawn programs compile in, and the
@@ -355,7 +354,7 @@ public sealed class DerivedMaterialEvidence
         string identity = want.Count == 0
             ? $"{candidates[0].ShaderName}"
             : $"{candidates[0].ShaderName} [{string.Join(" ", want.OrderBy(x => x, StringComparer.Ordinal))}]";
-        return new MaterialRenderEvidence(identity, hashes, FamilyFilterValue(hashes), layout, fields,
+        return new MaterialRenderEvidence(identity, hashes, layout, fields,
             $"serialized shader reflection over the current install: {hashes.Count} candidate variants "
             + $"bind UnityPerMaterial at ps-cb2 with {width} bytes");
     }
@@ -399,17 +398,22 @@ public sealed class DerivedMaterialEvidence
             ? _shaderBundleContent ??= ShaderReflection.Fnv64(shaderBundleBytes)
             : ShaderReflection.Fnv64(shaderBundleBytes);
 
-    /// <summary>One filter value per candidate family, derived from the sorted hash set so every build
-    /// of the same family agrees, in a range exact under the runtime's float comparison.</summary>
-    internal static int FamilyFilterValue(IReadOnlyList<string> sortedHashes)
+    private IReadOnlyDictionary<string, int>? _programFilters;
+
+    /// <summary>Every mod built against this install must resolve collisions over the same universe of
+    /// programs, even when it uses only one of the colliding shaders.</summary>
+    public IReadOnlyDictionary<string, int> ProgramFilters()
     {
-        ulong digest = 0;
-        foreach (string hash in sortedHashes)
-            foreach (char c in hash)
-            {
-                digest = unchecked(digest * 0x100000001b3UL);
-                digest ^= (byte)c;
-            }
-        return 1_000_000 + (int)(digest % 15_000_000UL);
+        lock (_gate)
+        {
+            if (_programFilters is not null) return _programFilters;
+            var bytes = _shaderBundleBytes ??= _deobfuscate(CharacterShaderBundle)
+                ?? throw new System.IO.InvalidDataException("Cannot read the character shader bundle");
+            var hashes = _reader.ShaderIds(bytes)
+                .SelectMany(id => VariantsOf(bytes, id)
+                    ?? throw new System.IO.InvalidDataException("Cannot read the character shader programs"))
+                .Select(variant => variant.DxbcHash);
+            return _programFilters = MaterialProgramFilters.Assign(hashes);
+        }
     }
 }

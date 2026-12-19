@@ -500,6 +500,7 @@ public partial class MainWindowViewModel : IBuildPageShell
             vfs.CatalogVersion,
             typeof(MainWindowViewModel).Assembly.GetName().Version?.ToString(),
             sharing,
+            ProgramFilters: MaterialEvidenceFor(vfs).ProgramFilters,
             PartSchemeFor: PartSchemeFor,
             TimelineShoesFor: TimelineShoesFor,
             BundleContentHash: BundleReads.BundleContentHashLookup(vfs.Catalog, vfs.Manifest),

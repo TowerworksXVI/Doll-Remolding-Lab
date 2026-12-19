@@ -13,7 +13,7 @@ using Xunit;
 namespace Remold.Core.Tests.Migoto;
 
 /// <summary>
-/// The two build modes over the skinned body: GPU skinning, the default, routes a Replace through the
+/// The build modes over the skinned body: GPU skinning routes a Replace through the
 /// game's own skinning pass, and compatibility mode builds the same project through release 0.5's recovery.
 /// Covers the routing, a spring-chain part, the own-bones refusal both modes share, the zip's name, the
 /// completion cache across modes, and what the plan says about the modes before a build.
@@ -36,7 +36,7 @@ public partial class SkinnedReplaceTests
     }
 
     [Fact]
-    public void The_same_project_is_skinned_by_the_game_by_default_and_recovered_in_compatibility_mode()
+    public void The_same_project_is_skinned_by_the_game_in_gpu_mode_and_recovered_in_compatibility_mode()
     {
         var env = MakeEnv();
         WriteCyclingDonor();
@@ -59,6 +59,54 @@ public partial class SkinnedReplaceTests
         Assert.Contains(compat.Diagnostics, d => d.StartsWith("pool (bodyx_body)", StringComparison.Ordinal));
         ModBuilderTests.AssertNoDuplicateSections(compatIni);
         ModBuilderTests.AssertEveryReferencedFileShips(compatIni, compat.OutDir);
+    }
+
+    [Fact]
+    public void Automatic_packages_both_routes_with_exclusive_pose_checks_and_one_repair_record()
+    {
+        var env = MakeEnv();
+        WriteCyclingDonor();
+        var build = ReleasedBuild.Build(NewProject(), env, _out, mode: BuildMode.Automatic);
+        string main = File.ReadAllText(Path.Combine(build.OutDir, "mod.ini"));
+        string gpu = File.ReadAllText(Path.Combine(build.OutDir, DualSkinning.GpuFolder, "gpu.ini"));
+        Assert.Contains("include_recursive = " + DualSkinning.GpuFolder, main);
+        Assert.DoesNotContain("@so0", main);
+        Assert.DoesNotContain("[PoolSkin_", main);
+        Assert.Contains("CommandListDraw_bodyx_body", main);
+        Assert.Contains("@so0", gpu);
+        Assert.Contains("[PoolSkin_", gpu);
+        Assert.Contains("[CommandListSkin_", gpu);
+        Assert.DoesNotContain("[Constants]", gpu);
+        Assert.Contains(main.Split('\n').Single(l => l.StartsWith("namespace = ")), gpu);
+        foreach (var mesh in new[] { Hashes("k0.bundle", Part), Hashes("k1.bundle", Tier) })
+        {
+            string cpuTag = $"vb0 == {MigotoEmitter.RetexTag(mesh.Vb0.ToString("x8"))}";
+            string output = BufferHash.HashSkinningOutput((uint)(mesh.VertexCount * mesh.Stream0Stride)).ToString("x8");
+            string gpuTag = $"vb0 == {MigotoEmitter.RetexTag(output)}";
+            Assert.Contains(cpuTag, main);
+            Assert.Contains(gpuTag, gpu);
+            Assert.DoesNotContain(cpuTag, gpu);
+            Assert.DoesNotContain(gpuTag, main);
+        }
+        Assert.Equal("pooled", RouteOf(build.OutDir));
+        using var sidecar = JsonDocument.Parse(File.ReadAllText(Path.Combine(build.OutDir, "gf2mod.json")));
+        Assert.True(sidecar.RootElement.GetProperty("supports_gpu_skinning").GetBoolean());
+        Assert.False(sidecar.RootElement.TryGetProperty("requires_gpu_skinning", out _));
+        using var zip = System.IO.Compression.ZipFile.OpenRead(build.ZipPath!);
+        Assert.Contains(zip.Entries, entry => entry.FullName.EndsWith("/" + DualSkinning.GpuFolder + "/gpu.ini"));
+        ModBuilderTests.AssertNoDuplicateSections(main + gpu);
+    }
+
+    [Fact]
+    public void Automatic_keeps_the_gpu_requirement_for_a_face()
+    {
+        var env = MakeEnv(lod0Shapes: 1, tierShapes: 1);
+        WriteCyclingDonor();
+        var result = ReleasedBuild.Build(NewProject(), env, _out, mode: BuildMode.Automatic);
+        Assert.True(AsksForGpuSkinning(result.OutDir));
+        Assert.EndsWith("_GPU-Skinning.zip", result.ZipPath);
+        Assert.False(Directory.Exists(Path.Combine(result.OutDir, DualSkinning.GpuFolder)));
+        Assert.DoesNotContain("supports_gpu_skinning", File.ReadAllText(Path.Combine(result.OutDir, "gf2mod.json")));
     }
 
     [Fact]
@@ -111,7 +159,7 @@ public partial class SkinnedReplaceTests
     }
 
     [Fact]
-    public void A_compatibility_build_keeps_the_plain_zip_name_and_the_same_folder()
+    public void A_compatibility_build_says_so_in_its_zip_name_and_keeps_the_same_folder()
     {
         var env = MakeEnv();
         WriteCyclingDonor();
@@ -122,8 +170,8 @@ public partial class SkinnedReplaceTests
 
         string package = Path.GetFileName(r.OutDir);
         Assert.Equal(Path.GetFileName(gpu.OutDir), package);
-        Assert.Equal(Path.Combine(outRoot, package + ".zip"), r.ZipPath);
-        Assert.Equal(new[] { package + ".zip" }, ZipsIn(outRoot));
+        Assert.Equal(Path.Combine(outRoot, package + ModBuilder.CompatibilityZipSuffix + ".zip"), r.ZipPath);
+        Assert.Equal(new[] { package + "_Compatibility.zip" }, ZipsIn(outRoot));
     }
 
     [Fact]
@@ -142,7 +190,9 @@ public partial class SkinnedReplaceTests
         Assert.Equal(Path.Combine(outRoot, package + ".zip"), r.ZipPath);
         Assert.Equal(new[] { package + ".zip" }, ZipsIn(outRoot));
         Assert.Equal("Zipped.zip", ModBuilder.ZipName("Zipped", BuildMode.GpuSkinning, holdsGameSkinnedReplace: false));
-        Assert.Equal("Zipped.zip", ModBuilder.ZipName("Zipped", BuildMode.Compatibility, holdsGameSkinnedReplace: true));
+        Assert.Equal("Zipped.zip", ModBuilder.ZipName("Zipped", BuildMode.Compatibility, holdsGameSkinnedReplace: false));
+        Assert.Equal("Zipped.zip", ModBuilder.ZipName("Zipped", BuildMode.Automatic, holdsGameSkinnedReplace: true));
+        Assert.Equal("Zipped_Compatibility.zip", ModBuilder.ZipName("Zipped", BuildMode.Compatibility, holdsGameSkinnedReplace: true));
     }
 
     [Fact]
@@ -176,6 +226,15 @@ public partial class SkinnedReplaceTests
         var gpuAgain = Run(BuildMode.GpuSkinning);
         var compat = Run(BuildMode.Compatibility);
         var compatAgain = Run(BuildMode.Compatibility);
+        var automatic = Run(BuildMode.Automatic);
+        var automaticAgain = Run(BuildMode.Automatic);
+        Assert.Equal(Path.Combine(outRoot, package + ".zip"), automatic.Result.ZipPath);
+        Assert.Equal(Path.Combine(outRoot, package + "_Compatibility.zip"), compat.Result.ZipPath);
+        Assert.Equal(3, ZipsIn(outRoot).Length);
+        Assert.True(automatic.Reads > 0);
+        Assert.Equal(0, automaticAgain.Reads);
+        Assert.Contains("include_recursive", automaticAgain.Ini);
+        Assert.True(File.Exists(Path.Combine(automaticAgain.Result.OutDir, DualSkinning.GpuFolder, "gpu.ini")));
         var gpuLast = Run(BuildMode.GpuSkinning);
 
         // an unchanged rebuild in one mode is served whole, and reads nothing
@@ -187,8 +246,7 @@ public partial class SkinnedReplaceTests
         Assert.True(compat.Reads > 0);
         Assert.DoesNotContain("TextureOverride_SkinPass", compat.Ini);
         Assert.Equal(compat.Ini, compatAgain.Ini);
-        Assert.Equal(Path.Combine(outRoot, package + ".zip"), compat.Result.ZipPath);
-        Assert.Equal(Path.Combine(outRoot, package + ".zip"), compatAgain.Result.ZipPath);
+        Assert.Equal(Path.Combine(outRoot, package + "_Compatibility.zip"), compatAgain.Result.ZipPath);
         Assert.True(gpuLast.Reads > 0);
         Assert.Contains("[TextureOverride_SkinPass_bodyx_body]", gpuLast.Ini);
         Assert.Equal(gpu.Ini, gpuLast.Ini);

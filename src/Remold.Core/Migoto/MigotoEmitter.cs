@@ -324,6 +324,7 @@ public sealed record PoolBuildRequest
     /// <summary>The replacements the game skins, in a stable caller-chosen order. Suffixes unique across
     /// these, <see cref="Rigids"/> and <see cref="Pipelines"/>.</summary>
     public IReadOnlyList<SkinnedReplace>? Skinned { get; init; }
+    internal DualSkinning? Dual { get; init; }
 
     /// <summary>ib hashes of outfit meshes to skip. Must not repeat any pipeline's capture hash —
     /// the runtime runs every section whose match filters pass on a hash, so a hide beside a capture
@@ -411,15 +412,13 @@ public sealed record PoolBuildRequest
 /// <see cref="StockDrawSite"/> instead, they wrap the game's own draw of that site and
 /// <see cref="Submesh"/> is 0. At each such draw one pixel pass writes the group's
 /// <see cref="Writes"/> over a copy of the bound constants; texture substitutions and buffer bindings are
-/// restored after the draw. SkipDraw omits only the matched pass of this material. FilterIndex is the
-/// input reflection family's identifier; emitted gates use stable per-program values so overlapping
-/// families agree across mods. A patch without <see cref="Writes"/> adds no pass.</summary>
+/// restored after the draw. SkipDraw omits only the matched pass of this material. A patch
+/// without <see cref="Writes"/> adds no pass.</summary>
 public sealed record MaterialPatchEmission(
     string Suffix,
     int Submesh,
     string Key,
     int ConstantBufferSlot,
-    int FilterIndex,
     IReadOnlyList<string> PixelShaderHashes,
     int ByteWidth,
     IReadOnlyList<MaterialEffectTexture>? TextureOverrides = null,
@@ -4298,6 +4297,7 @@ public sealed partial class MigotoEmitter
                 .Concat((req.StockDraws ?? Array.Empty<StockDrawSite>()).Select(s => s.IbHash))
                 .Concat(RetexMeshKeys(req.Retextures))
                 .Concat((req.TwinSightings ?? Array.Empty<TwinSighting>()).Select(t => t.Hash)))
+                .Concat(req.Dual?.BufferHashes.Select(h => (Hash: h, Part: "")) ?? Enumerable.Empty<(string Hash, string Part)>())
                 // each skinning pass reads its level's stream 2 by a tag on that buffer, and a level with
                 // blend shapes its stream 1 too
                 .Concat(reqSkinned.SelectMany(s => s.Tiers.SelectMany(t =>
@@ -4328,7 +4328,7 @@ public sealed partial class MigotoEmitter
             foreach (var h in group[0].Hashes)
             {
                 var r = group[0];
-                if (units.ByHash.ContainsKey(h))
+                if (units.ByHash.ContainsKey(h) && !(r.Skinned is not null && req.Dual?.Paired(h) == true))
                     throw new InvalidOperationException(
                         $"'{r.Sfx}' replaces draw {h}, which a pooled pipeline also captures. "
                         + "The two can't share one section, so this mod can't be built");
@@ -4389,7 +4389,7 @@ public sealed partial class MigotoEmitter
         var sightings = RouteSightings(allLatches, units, hides, req.ScopedRetextures, rigidOwner.Keys,
             new HashSet<string>(guards.Keys, StringComparer.Ordinal),
             LiveSightings(req.TwinSightings, guards.Values), req.StockRamps, req.StockDraws,
-            RetexMeshKeys(req.Retextures));
+            RetexMeshKeys(req.Retextures), dual: req.Dual is not null);
         // Grouped ahead of the retexture text: a group at an unreplaced part's own draw is written inside
         // that part's section, which the retexture text composes.
         var materialPatches = MaterialPatchGroups(req.MaterialPatches, pipes, rigids, req.OutDir,
@@ -4410,7 +4410,7 @@ public sealed partial class MigotoEmitter
             req.ScopedRetextures ?? Array.Empty<ScopedRetexEntry>(), allLatches,
             req.KeysStartingOff, guards, req.StockRamps, materialPatches, req.KeyCycles,
             req.HiddenFlags, hideScope, req.ShownFlags, req.PersistToggleKey, req.StockDraws, req.AppVersion, req.MeshLabels,
-            tail: retexIni, skinTags: skinTags);
+            tail: retexIni, skinTags: skinTags, dual: req.Dual);
         // A slim operator's vertex list is written with the operator and declared with the mesh; a mesh
         // that only cached pipelines recover reads it through its packet instead, so a list no section
         // binds is neither declared nor shipped. Its offsets stay: the kernel binds them.
@@ -4423,7 +4423,9 @@ public sealed partial class MigotoEmitter
         foreach (string name in slimParts)
             if (!boundSel.Contains(name))
                 File.Delete(Path.Combine(req.OutDir, $"{name}_sel.buf"));
-        File.WriteAllText(Path.Combine(req.OutDir, "mod.ini"), DrawSelectorIni.Lower(ini));
+        string lowered = DrawSelectorIni.Lower(ini, req.Dual?.BufferHashes);
+        if (req.Dual is { } dual) dual.Write(req.OutDir, lowered);
+        else File.WriteAllText(Path.Combine(req.OutDir, "mod.ini"), lowered);
         // A recover shader is written for every solved operator; a mesh whose every pipeline caches
         // reads its operator from the cache kernel instead, and the shader is read by nothing.
         var recoverShaders = new HashSet<string>(
@@ -4524,6 +4526,7 @@ public sealed partial class MigotoEmitter
             || ramps.Count > 0 || shown.Count > 0 || anchorBodies)
         {
             P.Append("[Constants]\n");
+            if (patchGroups.Any(g => g.Programs.Count > 1)) P.Append("global $zz_material_class = 0\n");
             if (scoped.Count > 0) P.Append($"global ${VarRetexProbe} = 0\nglobal ${VarRetexSlot} = 0\n");
             if (anchorBodies) P.Append($"global ${VarDrawSkipped} = 0\n");
             if (ramps.Count > 0)
@@ -5163,7 +5166,7 @@ public sealed partial class MigotoEmitter
         IReadOnlyList<string> hides, IReadOnlyList<ScopedRetexEntry>? scoped,
         IEnumerable<string>? rigidHashes = null, IReadOnlySet<string>? guardedHashes = null,
         IReadOnlyList<TwinSighting>? twins = null, IReadOnlyList<StockRampBind>? stockRamps = null,
-        IReadOnlyList<StockDrawSite>? stockDraws = null, IEnumerable<string>? retexMeshes = null)
+        IReadOnlyList<StockDrawSite>? stockDraws = null, IEnumerable<string>? retexMeshes = null, bool dual = false)
     {
         var s = new Sightings();
         var hideSet = new HashSet<string>(hides, StringComparer.Ordinal);
@@ -5186,7 +5189,7 @@ public sealed partial class MigotoEmitter
                     // sibling's draw proves the outfit is on screen. A MESH latch (the src_ family)
                     // witnesses the same event as the capture it gates, so it sights INSIDE the
                     // guard: a sibling's draw captures nothing and must not read as presence.
-                    if (guardedHashes?.Contains(ib) == true
+                    if ((dual || guardedHashes?.Contains(ib) == true)
                         && !l.Name.StartsWith("src_", StringComparison.Ordinal)) u.Sight(line);
                     else u.Capture(line);
                 }
@@ -5622,14 +5625,19 @@ public sealed partial class MigotoEmitter
     /// draw that folds onto it: the owning draw list's suffix, the material position, the resolved donor
     /// draw indices, the ini-safe group id, the carrier gate, and the member patches in request order.</summary>
     internal sealed record MaterialPatchGroup(string Sfx, int MaterialPosition,
-        IReadOnlyList<int> DonorDraws, string Gid, int FilterIndex, int ConstantBufferSlot,
+        IReadOnlyList<int> DonorDraws, string Gid, int ClassId, int ConstantBufferSlot,
         int ByteWidth, IReadOnlyList<MaterialPatchEmission> Patches,
-    IReadOnlyList<string> Hashes);
+        IReadOnlyDictionary<string, int> Programs)
+    {
+        internal string Selector => Programs.Count > 1 ? "$zz_material_class" : "ps";
+    }
+
+    internal Func<IReadOnlyDictionary<string, int>>? ProgramFilters { get; init; }
 
     /// <summary>Validate the request's material patches against the target material fold and group them by
     /// target material position. Everything here throws rather than warns: an empty resolved draw set, a
     /// split filter value, or a missing generated shader would each ship a mod that silently renders wrong.</summary>
-    static IReadOnlyList<MaterialPatchGroup> MaterialPatchGroups(
+    IReadOnlyList<MaterialPatchGroup> MaterialPatchGroups(
         IReadOnlyList<MaterialPatchEmission>? patches, List<PipelineEmission> pipes,
         List<RigidEmission> rigids, string outDir, IReadOnlyList<StockDrawSite>? stockDraws = null)
     {
@@ -5733,18 +5741,6 @@ public sealed partial class MigotoEmitter
                 if (write.ByteOffset < 0 || write.ByteOffset % 4 != 0 || write.ByteOffset >= patch.ByteWidth)
                     throw new InvalidOperationException(
                         $"material patch '{patch.Key}' writes byte {write.ByteOffset}, outside its {patch.ByteWidth}-byte buffer");
-            if (patch.FilterIndex is <= 0 or > 16_777_216)
-                throw new InvalidOperationException(
-                    $"material patch '{patch.Key}' has filter value {patch.FilterIndex}, outside the exact-float range");
-            if (patch.PixelShaderHashes is not { Count: > 0 })
-                throw new InvalidOperationException(
-                    $"material patch '{patch.Key}' names no candidate pixel shaders");
-            foreach (var hash in patch.PixelShaderHashes)
-            {
-                if (hash is not { Length: 16 } || !hash.All(Uri.IsHexDigit))
-                    throw new InvalidOperationException(
-                        $"material patch '{patch.Key}' carries a malformed pixel-shader hash '{hash}'");
-            }
             if (!writes && !patch.IsEffect)
                 throw new InvalidOperationException($"material patch '{patch.Key}' writes no values");
             if (!writes && !patch.SkipDraw && patch.TextureOverrides is not { Count: > 0 })
@@ -5762,15 +5758,8 @@ public sealed partial class MigotoEmitter
             }
             resolved.Add((patch, donorDraws));
         }
-        // One program carries one filter value. Programs are classed by the exact set of patches that
-        // reach them: a value edit reaches its whole candidate family, an effect operation the programs
-        // it is proven for. A family under one recipe stays one group with its own filter value, exactly
-        // as a value-only build emits it; a family whose passes take different operations splits only
-        // where the operations differ, each class deriving its value from its own sorted programs.
-        // Accepted consequence: two mods that patch the same shader family with different effect
-        // disables partition it differently and tag a shared program with different values, and the
-        // loader keeps one — the other mod's gate then never fires for that program. Dev already had this
-        // whenever two mods' families overlapped; the classes add the effect case.
+        // The host shares program tags across mods. Only this mod groups programs by which
+        // patches apply to them, using the smallest tag in each group as its local identifier.
         var keysByHash = new Dictionary<string, SortedSet<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (patch, _) in resolved)
             foreach (string hash in patch.PixelShaderHashes)
@@ -5779,26 +5768,16 @@ public sealed partial class MigotoEmitter
                     keysByHash[hash] = keysOf = new SortedSet<string>(StringComparer.Ordinal);
                 keysOf.Add(patch.Key);
             }
-        int ClassFilter(IReadOnlyList<string> hashes, HashSet<string> members)
-        {
-            var owned = resolved.Select(item => item.Patch)
-                .Where(patch => !patch.IsEffect && members.Contains(patch.Key)
-                    && patch.PixelShaderHashes.Select(hash => hash.ToLowerInvariant())
-                        .OrderBy(hash => hash, StringComparer.Ordinal).SequenceEqual(hashes, StringComparer.Ordinal))
-                .Select(patch => patch.FilterIndex).Distinct().ToList();
-            return owned.Count == 1 ? owned[0] : DerivedMaterialEvidence.FamilyFilterValue(hashes);
-        }
+        var filters = ProgramFilters?.Invoke() ?? MaterialProgramFilters.Assign(keysByHash.Keys);
         var classes = keysByHash
             .GroupBy(pair => string.Join("\n", pair.Value), pair => pair.Key.ToLowerInvariant(), StringComparer.Ordinal)
             .Select(group =>
             {
                 var members = group.Key.Split('\n').ToHashSet(StringComparer.Ordinal);
-                IReadOnlyList<string> hashes = group.OrderBy(hash => hash, StringComparer.Ordinal).ToList();
-                return (Members: members, Hashes: hashes, Filter: ClassFilter(hashes, members));
+                var programs = group.ToDictionary(hash => hash, hash => filters[hash], StringComparer.Ordinal);
+                return (Members: members, Programs: programs, Filter: programs.Values.Min());
             })
             .OrderBy(programClass => programClass.Filter).ToList();
-        if (classes.Select(programClass => programClass.Filter).Distinct().Count() != classes.Count)
-            throw new InvalidOperationException("two material program classes collide on one filter value");
         var groups = new List<MaterialPatchGroup>();
         foreach (var submesh in resolved.GroupBy(item => (item.Patch.Suffix, item.Patch.Submesh)))
         {
@@ -5827,7 +5806,7 @@ public sealed partial class MigotoEmitter
                 groups.Add(new MaterialPatchGroup(submesh.Key.Suffix, submesh.Key.Submesh,
                     submesh.First().DonorDraws, gid, programClass.Filter,
                     writing.FirstOrDefault()?.ConstantBufferSlot ?? -1, writing.FirstOrDefault()?.ByteWidth ?? 0,
-                    members, programClass.Hashes));
+                    members, programClass.Programs));
             }
         }
         return groups;
@@ -5836,23 +5815,41 @@ public sealed partial class MigotoEmitter
     static string EffectTextureFile(MaterialEffectTexture texture) =>
         $"effect_neutral_{(int)texture.R}{(int)texture.G}{(int)texture.B}{(int)texture.A}.dds";
 
-    /// <summary>The material patches' section block: one tag per exact pixel program carrying its
-    /// class's filter value, and per group the saved bindings, the patch pass and the buffers it writes
-    /// through. The draw-site gate is emitted by <see cref="EmitDrawTextures"/> inside every list that
-    /// issues the patched draw.</summary>
+    // One lookup for all multi-program classes at a draw. A balanced tree bounds comparisons
+    // even for hundreds of variants. Single-program classes compare the tag directly.
+    // An unrelated tag passes through unchanged and cannot match a group's representative.
     static void EmitMaterialPatchSections(StringBuilder P, IReadOnlyList<MaterialPatchGroup> groups)
     {
         if (groups.Count == 0) return;
-        var tagged = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var group in groups)
-            foreach (var hash in group.Hashes)
-                if (!tagged.TryAdd(hash, group.FilterIndex) && tagged[hash] != group.FilterIndex)
-                    throw new InvalidOperationException(
-                        $"pixel shader {hash} is tagged with filter values {tagged[hash]} and {group.FilterIndex} — "
-                        + "one shader carries one value");
-        foreach (var (hash, filter) in tagged.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-            P.Append($"\n[ShaderOverride_MaterialPass_{hash}]\nhash = {hash}\n"
-                   + $"filter_index = {filter}\nallow_duplicate_hash = true\n");
+        var programs = groups.SelectMany(group => group.Programs.Select(pair =>
+            (Hash: pair.Key, Tag: pair.Value, Class: group.ClassId))).Distinct().ToArray();
+        foreach (var program in programs.OrderBy(p => p.Hash, StringComparer.Ordinal))
+            P.Append($"\n[ShaderOverride_MaterialPass_{program.Hash}]\nhash = {program.Hash}\n"
+                   + $"filter_index = {program.Tag}\nallow_duplicate_hash = true\n");
+
+        var aliases = programs.Where(p => p.Tag != p.Class).OrderBy(p => p.Tag).ToArray();
+        if (aliases.Length > 0)
+        {
+            P.Append("\n[CommandListMaterialClass]\n$zz_material_class = ps\n");
+            EmitLookup(0, aliases.Length);
+        }
+
+        void EmitLookup(int start, int end)
+        {
+            if (end - start == 1)
+            {
+                var entry = aliases[start];
+                P.Append($"if $zz_material_class == {entry.Tag}\n$zz_material_class = {entry.Class}\nendif\n");
+                return;
+            }
+            int mid = (start + end) / 2;
+            P.Append($"if $zz_material_class < {aliases[mid].Tag}\n");
+            EmitLookup(start, mid);
+            P.Append("else\n");
+            EmitLookup(mid, end);
+            P.Append("endif\n");
+        }
+
         foreach (var group in groups)
         {
             foreach (var texture in group.Patches.SelectMany(patch =>
@@ -6052,7 +6049,7 @@ public sealed partial class MigotoEmitter
         IReadOnlyList<ShownFlag>? shownFlags = null, bool persistModKey = false,
         IReadOnlyList<StockDrawSite>? stockDraws = null, string? appVersion = null,
         IReadOnlyDictionary<string, string>? meshLabels = null, string tail = "",
-        IReadOnlyDictionary<string, SkinSlotTag>? skinTags = null)
+        IReadOnlyDictionary<string, SkinSlotTag>? skinTags = null, DualSkinning? dual = null)
     {
         var P = new StringBuilder();
         var guards = twinGuards ?? new Dictionary<string, TwinGuard>(StringComparer.Ordinal);
@@ -6112,12 +6109,22 @@ public sealed partial class MigotoEmitter
         doneFlags.AddRange(ringMeshes.Select(DrewVar));
         // the ring slot counters are never reset: a reload clears the rings, so any slot reads as empty
         stickyFlags.AddRange(ringMeshes.Select(RingSlotVar));
+        if (patchGroups.Any(g => g.Programs.Count > 1)) stickyFlags.Add("zz_material_class");
         var poseClears = !pooledRoute ? null
             : ringMeshes.Select(mesh => $"clear = {RingTexture(mesh)}")
                 .Prepend($"clear = {FrameResource} 1").ToList();
         var framePresent = !pooledRoute ? null
             : WrapAny(pipes.Where(p => p.PoseRoute?.Sources is not null).Select(p => DrawGateOf(p, modKey)).ToList(),
                 FramePresentLines).ToList();
+        // Only advance the recovery rings after a frame that could have written to them.
+        bool trackCpu = dual is not null && framePresent is not null;
+        if (trackCpu)
+        {
+            stickyFlags.Add("zz_cpu_draw");
+            framePresent!.Insert(0, "if $zz_cpu_draw");
+            framePresent.Add("endif");
+            framePresent.Add("$zz_cpu_draw = 0");
+        }
         P.Append(FlagsIni(doneFlags, slotTags, modKey,
             changeKeys,
             latches, sightings, scopedRetextures is { Count: > 0 }, scopedHashes, keysStartingOff,
@@ -6368,7 +6375,8 @@ public sealed partial class MigotoEmitter
         // ---- capture units: one section per unique ib hash, merged across pipelines ------------------
         foreach (var u in units.Ordered)
         {
-            OpenTextureOverride(P, u.SectionName, u.Hash);
+            string captureKey = dual?.Key(u.Hash, gpu: false) ?? u.Hash;
+            OpenTextureOverride(P, u.SectionName, captureKey);
             // The CAPTURE sits inside the guard with the skip and the chain: this hash also fires on a
             // sibling mesh's draws, and a capture taken there would feed palette recovery the wrong
             // rest geometry for every pipeline reading it.
@@ -6380,7 +6388,11 @@ public sealed partial class MigotoEmitter
             bool unitScoped = UsesDrawSkipped(u.ScopeLines);
             if (unitScoped) P.Append(ClearDrawSkipped);
             bool guarded = OpenTwinGuardIfAny(P, guards, u.Hash);
+            int? source = dual?.SourceTag(u.Hash);
+            if (source is not null) P.Append($"if vb0 == {source}\n");
+            if (trackCpu) P.Append("$zz_cpu_draw = 1\n");
             foreach (var line in u.CaptureLines) P.Append(line).Append('\n');
+            if (source is not null) P.Append("endif\n");
             if (u.Skips)
             {
                 // an always-on suppression covers every keyed one, so it emits alone
@@ -6393,7 +6405,9 @@ public sealed partial class MigotoEmitter
                         g.Close(P);
                     }
             }
+            if (source is not null && u.RunLines.Count > 0) P.Append($"if vb0 == {source}\n");
             foreach (var line in u.RunLines) P.Append(line).Append('\n');
+            if (source is not null && u.RunLines.Count > 0) P.Append("endif\n");
             CloseTwinGuard(P, guarded);
             // the scoped-retexture body carries its own probe and self-corrects, so it stays outside.
             // On a ROUTED hash it moves to a section of its own that sorts after the draw sections:
@@ -6404,10 +6418,10 @@ public sealed partial class MigotoEmitter
             P.Append("\n");
             if (u.RoutedDraws.Count > 0)
             {
-                EmitRoutedDrawSections(P, u.Hash, u.SectionName, u.RoutedDraws);
+                EmitRoutedDrawSections(P, captureKey, u.SectionName, u.RoutedDraws);
                 if (u.ScopeLines.Count > 0)
                 {
-                    OpenTextureOverride(P, $"{u.SectionName}_Scope", u.Hash);
+                    OpenTextureOverride(P, $"{u.SectionName}_Scope", captureKey);
                     foreach (var line in u.ScopeLines) P.Append(line).Append('\n');
                     P.Append("\n");
                 }
@@ -6431,7 +6445,13 @@ public sealed partial class MigotoEmitter
                 string hash = first.Hashes[i];
                 string name = $"{(skinnedGroup ? "Skin" : "Rigid")}_{GroupName(group)}{(i == 0 ? "" : $"_{i}")}";
                 while (!usedRigidNames.Add(name)) name += "_";
-                OpenTextureOverride(P, name, hash);
+                string drawKey = skinnedGroup && dual is not null ? dual.Key(hash, gpu: true) : hash;
+                OpenTextureOverride(P, name, drawKey);
+                if (skinnedGroup && dual is not null && units.ByHash.TryGetValue(hash, out var paired))
+                {
+                    foreach (string line in paired.SightingLines) P.Append(line).Append('\n');
+                    if (paired.ScopeLines.Count > 0) first.ScopeLines[hash] = paired.ScopeLines;
+                }
                 // sighting UNGATED, as at hides: a witness silenced while a key was off would read the
                 // outfit as absent the frame it comes back on
                 if (sightings.ByHash.TryGetValue(hash, out var seen))
@@ -6476,10 +6496,10 @@ public sealed partial class MigotoEmitter
                 P.Append("\n");
                 if (routedDraws.Count > 0)
                 {
-                    EmitRoutedDrawSections(P, hash, name, routedDraws);
+                    EmitRoutedDrawSections(P, drawKey, name, routedDraws);
                     if (hasScope)
                     {
-                        OpenTextureOverride(P, $"{name}_Scope", hash);
+                        OpenTextureOverride(P, $"{name}_Scope", drawKey);
                         foreach (var line in scope!) P.Append(line).Append('\n');
                         P.Append("\n");
                     }
@@ -6904,23 +6924,24 @@ public sealed partial class MigotoEmitter
                 foreach (var (kind, slotVar) in slotVars) Bind(di, kind, slotVar, ProbeSlots);
             foreach (var property in properties) BindProperty(di, property);
             if (rampTexed) Bind(di, StockMapKind.Ramp, VarRampSlot, Slots.Ramp);
-            // The submesh's material patches, wrapped immediately around its one draw: gate on a
-            // exact pixel program being bound (the stable filter value its tag section carries), patch
+            // The submesh's material patches, wrapped immediately around its one draw: gate on the
+            // current pixel program's class, patch
             // the live constants in one pass (PatchLines), bind the patched copy for this draw alone, and
             // put the game's own resource back — every unowned byte keeps its current runtime value.
             var drawGroups = patches?.Where(candidate => candidate.DonorDraws.Contains(di)).ToArray()
                 ?? Array.Empty<MaterialPatchGroup>();
+            if (drawGroups.Any(g => g.Programs.Count > 1)) P.Append("run = CommandListMaterialClass\n");
             foreach (var group in drawGroups)
                 P.Append(declaredPatchLocals.Add(group.Gid)
-                    ? $"local $zz_material_ps_{group.Gid} = ps\n"
-                    : $"$zz_material_ps_{group.Gid} = ps\n");
+                    ? $"local $zz_material_ps_{group.Gid} = {group.Selector}\n"
+                    : $"$zz_material_ps_{group.Gid} = {group.Selector}\n");
             var skipped = drawGroups.Where(group => group.Patches.Any(patch => patch.SkipDraw)).ToArray();
             foreach (var group in skipped)
-                P.Append($"if $zz_material_ps_{group.Gid} != {group.FilterIndex}\n");
+                P.Append($"if $zz_material_ps_{group.Gid} != {group.ClassId}\n");
             var activeGroups = drawGroups.Where(group => !group.Patches.Any(patch => patch.SkipDraw)).ToArray();
             foreach (var group in activeGroups)
             {
-                P.Append($"if $zz_material_ps_{group.Gid} == {group.FilterIndex}\n");
+                P.Append($"if $zz_material_ps_{group.Gid} == {group.ClassId}\n");
                 if (HasPatchShader(group))
                 {
                     P.Append($"Resource_MaterialSource_{group.Gid} = ref ps-cb{group.ConstantBufferSlot}\n");
@@ -6937,7 +6958,7 @@ public sealed partial class MigotoEmitter
                 : $"drawindexed = {draws[di].Count}, {draws[di].Start}, {draws[di].Base}\n");
             foreach (var group in activeGroups.Reverse())
             {
-                P.Append($"if $zz_material_ps_{group.Gid} == {group.FilterIndex}\n");
+                P.Append($"if $zz_material_ps_{group.Gid} == {group.ClassId}\n");
                 foreach (var texture in group.Patches.SelectMany(patch =>
                              patch.TextureOverrides ?? Array.Empty<MaterialEffectTexture>()).Distinct())
                     P.Append($"ps-t{texture.Slot} = ref Resource_MaterialTextureSave_{group.Gid}_{texture.Slot}\n");
@@ -7430,10 +7451,11 @@ public sealed partial class MigotoEmitter
         if (guard is not null) yield return $"if ${guard.Var} == {site.TwinVerdict}";
         var gate = new Gate(new KeyRef?[] { ModTerm(modKey), site.ToggleKey },
             With(LatchTerms(site.Latch), ShownTerm(site.ShownBy)));
-        foreach (var group in groups) yield return $"$zz_material_ps_{group.Gid} = ps";
+        if (groups.Any(g => g.Programs.Count > 1)) yield return "run = CommandListMaterialClass";
+        foreach (var group in groups) yield return $"$zz_material_ps_{group.Gid} = {group.Selector}";
         foreach (var group in groups)
         {
-            yield return $"if $zz_material_ps_{group.Gid} == {group.FilterIndex}";
+            yield return $"if $zz_material_ps_{group.Gid} == {group.ClassId}";
             var lines = new List<string>();
             if (group.Patches.Any(patch => patch.SkipDraw)) lines.AddRange(SkipLines(flagged: true));
             else

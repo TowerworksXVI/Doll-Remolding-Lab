@@ -374,10 +374,13 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
     <value>关于GPU蒙皮</value>
   </data>
   <data name="BuildAboutGpuSkinningBuild" xml:space="preserve">
-    <value>“生成”会生成适用于GPU蒙皮的Mod。替换网格的Mod通常需要开启GPU蒙皮，并使用基于XXMI 1.2.3或更高版本的Mod加载器。昙花Mod加载器和MIMITools两者都具备。</value>
+    <value>如果网格支持两种模式，点击“生成”可生成一个在开启或关闭GPU蒙皮时都能使用的Mod。使用旧版加载器时，请关闭GPU蒙皮。如果只支持一种模式，“生成”会使用该模式，其他选项不可用。</value>
   </data>
   <data name="BuildAboutGpuSkinningCompatibility" xml:space="preserve">
-    <value>“以兼容模式生成”会生成无需GPU蒙皮即可运行的Mod。它可能较慢，并且无法替换脸或带弹簧骨骼的部件。</value>
+    <value>“以兼容模式生成”的Mod支持旧版加载器，无需开启GPU蒙皮即可运行，但速度可能较慢。</value>
+  </data>
+  <data name="BuildAboutGpuSkinningOnly" xml:space="preserve">
+    <value>选择“仅为GPU蒙皮生成”后，Mod需要开启GPU蒙皮，并使用基于XXMI 1.2.3或更高版本的Mod加载器。替换脸或带弹簧骨骼的部件时只能使用此模式。</value>
   </data>
   <data name="BuildAboutGpuSkinningTitle" xml:space="preserve">
     <value>GPU蒙皮</value>
@@ -450,6 +453,9 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   </data>
   <data name="BuildChipRemoveTip" xml:space="preserve">
     <value>从此处移除此修改。</value>
+  </data>
+  <data name="BuildGpuOnlyButton" xml:space="preserve">
+    <value>仅为GPU蒙皮生成</value>
   </data>
   <data name="BuildCompatibilityButton" xml:space="preserve">
     <value>以兼容模式生成</value>
@@ -724,6 +730,9 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
   <data name="BuildReadyLead" xml:space="preserve">
     <value>就绪：</value>
   </data>
+  <data name="BuildReadyAutomatic" xml:space="preserve">
+    <value>生成一个在开启或关闭GPU蒙皮时都能使用的Mod。</value>
+  </data>
   <data name="BuildReadyNeedsGpuSkinning" xml:space="preserve">
     <value>生成Mod文件夹和用于分享的压缩包。该Mod只能在开启GPU蒙皮且使用XXMI 1.2.3或更高版本时运行。</value>
   </data>
@@ -881,7 +890,7 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
     <value>已添加{0}。</value>
   </data>
   <data name="EditAddsFirstEdit" xml:space="preserve">
-    <value>这会添加该部件的第一项修改。</value>
+    <value>这会为该部件添加一项新修改。</value>
   </data>
   <data name="EditAlreadyExists" xml:space="preserve">
     <value>{0}已存在。</value>

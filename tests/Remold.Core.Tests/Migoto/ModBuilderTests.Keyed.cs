@@ -196,8 +196,10 @@ public partial class ModBuilderTests
     }
 
     /// <summary>Each answer binds its own pictures, from its own draw list, and only while it draws.</summary>
-    [Fact]
-    public void Two_answers_of_one_skinned_part_each_bind_their_own_pictures()
+    [Theory]
+    [InlineData(BuildMode.GpuSkinning)]
+    [InlineData(BuildMode.Automatic)]
+    public void Two_answers_of_one_skinned_part_each_bind_their_own_pictures(BuildMode mode)
     {
         using (var img = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(8, 8,
                    new SixLabors.ImageSharp.PixelFormats.Rgba32(200, 100, 50, 255)))
@@ -223,15 +225,18 @@ public partial class ModBuilderTests
             foreach (var binding in project.EditDefinitions.Single(e => e.Id == "edit-answer-b").Bindings
                          .Where(b => b.ProjectAssetId == asset.Id))
                 binding.ProjectAssetId = "picture-b";
-        }), env, _out, zip: false);
+        }), env, _out, zip: false, mode: mode);
 
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string prefix = mode == BuildMode.Automatic ? "gpu_" : "";
+        if (mode == BuildMode.Automatic)
+            ini += File.ReadAllText(Path.Combine(r.OutDir, DualSkinning.GpuFolder, "gpu.ini"));
         AssertNoDuplicateSections(ini);
         AssertEveryReferencedFileShips(ini, r.OutDir);
         Assert.Equal(2, Directory.GetFiles(r.OutDir, "donor_*.dds").Length);
         string ResourceIn(string list) => Regex.Match(GateWalk.Body(ini, list), @"ps-t\d+ = (Resource_Tex\d+)\n")
             .Groups[1].Value;
-        string a = ResourceIn("[CommandListSkin_vesna_body_s0]"), b = ResourceIn("[CommandListSkin_vesna_body_s1]");
+        string a = ResourceIn($"[CommandListSkin_{prefix}vesna_body_s0]"), b = ResourceIn($"[CommandListSkin_{prefix}vesna_body_s1]");
         Assert.NotEqual("", a);
         Assert.NotEqual(a, b);
         Assert.NotEqual(File.ReadAllBytes(Path.Combine(r.OutDir, ResourceFile(ini, a))),

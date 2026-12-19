@@ -74,7 +74,7 @@ public partial class ModBuilderTests
                 Array.Empty<MaterialEffectTexture>(), true),
         };
         var backend = new ProductionAuthoredBuildBackend(resolver.ResolvePart, _ =>
-            new MaterialRenderEvidence("material-family", new[] { colorHash }, 4_900_001,
+            new MaterialRenderEvidence("material-family", new[] { colorHash },
                 MaterialValueCatalog.UnityPerMaterial592, new[]
                 {
                     new BuildMaterialValueField(MaterialValueSemantics.UseGiFlatten, 2, 492,
@@ -90,14 +90,12 @@ public partial class ModBuilderTests
         string ini = File.ReadAllText(Path.Combine(result.OutDir, "mod.ini"));
         AssertNoDuplicateSections(ini);
         Assert.Equal(1, CountOf(ini, "[ShaderOverride_MaterialPass_" + colorHash + "]"));
-        // the value edit's family is exactly the colour program, so its class keeps the family value;
-        // the outline program's class derives its own
-        Assert.Contains("hash = " + colorHash + "\nfilter_index = 4900001", ini);
-        int outlineFilter = DerivedMaterialEvidence.FamilyFilterValue(new[] { outlineHash });
+        Assert.Contains("hash = " + colorHash + "\nfilter_index = 12486895", ini);
+        const int outlineFilter = 4_790_320;
         Assert.Contains("hash = " + outlineHash + "\nfilter_index = " + outlineFilter, ini);
         string draw = IniSection(ini, "[CommandListDraw_vesna_body]");
-        string color = outlineFilter < 4_900_001 ? "vesna_body_s0_c1" : "vesna_body_s0_c0";
-        string outline = outlineFilter < 4_900_001 ? "vesna_body_s0_c0" : "vesna_body_s0_c1";
+        string color = "vesna_body_s0_c1";
+        string outline = "vesna_body_s0_c0";
         Assert.Contains($"if $zz_material_ps_{outline} != {outlineFilter}", draw);
         Assert.Contains($"run = CustomShader_MaterialPatch_{color}\n", draw);
         Assert.Contains($"Resource_MaterialDraw_{color} = copy Resource_MaterialTarget_{color}\n", draw);
@@ -1343,10 +1341,14 @@ public partial class ModBuilderTests
     /// hiding position has exactly one place to land: the capture section that draw already owns, beside
     /// whatever the pipeline's own gate put there. Without it the authored hide does nothing at all, and
     /// nothing says so.</summary>
-    [Fact]
-    public void A_hidden_retextured_part_the_replacement_pools_skips_in_its_capture_section()
+    [Theory]
+    [InlineData(BuildMode.Compatibility, false)]
+    [InlineData(BuildMode.Automatic, false)]
+    [InlineData(BuildMode.Automatic, true)]
+    public void A_hidden_retextured_part_the_replacement_pools_skips_in_its_capture_section(BuildMode mode, bool rooted)
     {
         var env = WithExactIdentities(MakeSkinnedEnv(poolMate: true, mateTabledOnly: BodyBones));
+        if (rooted) env = Rooted(env);
         var p = NewProject("HiddenPooledRetex");
         // the donor rides bones of BOTH parts, so the mate's Replace pools the retextured body
         WriteDonorGlb(bones: BodyBones.Concat(MateBones).ToArray());
@@ -1355,7 +1357,7 @@ public partial class ModBuilderTests
 
         var r = ModBuilder.Build(
             Authored(p, env, HideTheBodyFrom("c_vesna01_mate_lod0")), env, _out, zip: false,
-            mode: BuildMode.Compatibility);
+            mode: mode);
 
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
         // pooled, so the body has no hide section of its own to carry the skip
@@ -1363,6 +1365,16 @@ public partial class ModBuilderTests
         // and the hiding position skips it in the one section its draw does own
         string cap = IniSection(ini, "[TextureOverride_Cap_vesna_body]");
         Assert.Contains("if $zz_key_f7 == 1\nhandling = skip\nendif\n", cap);
+        if (rooted)
+        {
+            // The recovery ring takes only CPU poses. The keyed hide must also work on a GPU draw.
+            Assert.Matches(@"if vb0 == \d+\n\$zz_cpu_draw = 1\n(?:if [^\n]*\n)?run = CustomShaderRingBlock_vesna_body", cap);
+            Assert.Contains("if $zz_cpu_draw\n", IniSection(ini, "[Present]"));
+            Assert.Contains("$zz_cpu_draw = 0", IniSection(ini, "[Present]"));
+        }
+        else if (mode == BuildMode.Automatic)
+            Assert.Matches(@"if vb0 == \d+\nResource_vesna_body_Posed = ref vb0\nResource_vesna_body_CB = copy vs-cb1", cap);
+        Assert.All(SkipGuards(cap), guards => Assert.DoesNotContain(guards, line => line.Contains("vb0 ==")));
         // once: the pipeline's own gate suppresses what it REPLACES, and the body is not that
         Assert.Single(Regex.Matches(cap, Regex.Escape("handling = skip")));
         // the retexture ships exactly as it did — a rebind of the stock resource, under no gate
@@ -2033,7 +2045,7 @@ public partial class ModBuilderTests
         var project = session.Snapshot();
         var backend = new ProductionAuthoredBuildBackend(resolver.ResolvePart, _ =>
             new MaterialRenderEvidence("proved-material-family",
-                new[] { "45dbffd6cb513d80" }, 4978303,
+                new[] { "45dbffd6cb513d80" },
                 MaterialValueCatalog.UnityPerMaterial544,
                 new[]
                 {

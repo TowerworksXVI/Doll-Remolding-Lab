@@ -2760,7 +2760,7 @@ public partial class ModBuilderTests : IDisposable
         var project = session.Snapshot();
         var backend = new ProductionAuthoredBuildBackend(resolver.ResolvePart, _ =>
             new MaterialRenderEvidence("proved-material-family",
-                new[] { "45dbffd6cb513d80" }, 4978303,
+                new[] { "45dbffd6cb513d80" },
                 MaterialValueCatalog.UnityPerMaterial544,
                 new[]
                 {
@@ -2778,7 +2778,7 @@ public partial class ModBuilderTests : IDisposable
         Assert.All(patchOutputs, output => Assert.Null(output.Artifact.File));
 
         var result = ModBuilder.Build(AuthoredBuildExecution.Create(project, plan), env, _out,
-            zip: false);
+            zip: false, mode: BuildMode.GpuSkinning);
 
         string ini = File.ReadAllText(Path.Combine(result.OutDir, "mod.ini"));
         AssertNoDuplicateSections(ini);
@@ -2847,7 +2847,7 @@ public partial class ModBuilderTests : IDisposable
                 Array.Empty<MaterialEffectTexture>(), true),
         };
         var backend = new ProductionAuthoredBuildBackend(resolver.ResolvePart, _ =>
-            new MaterialRenderEvidence("material-family", new[] { colorHash }, 4_900_001,
+            new MaterialRenderEvidence("material-family", new[] { colorHash },
                 MaterialValueCatalog.UnityPerMaterial592, new[]
                 {
                     new BuildMaterialValueField(MaterialValueSemantics.UseGiFlatten, 2, 492,
@@ -2857,19 +2857,17 @@ public partial class ModBuilderTests : IDisposable
         Assert.True(plan.CanBuild, string.Join("; ", plan.Conflicts.Concat(plan.Diagnostics)));
         Assert.Equal(2, plan.RuntimeEmissions.Count(emission => emission.Emission.Kind == BuildEmissionKind.MaterialEffect));
 
-        var result = ModBuilder.Build(AuthoredBuildExecution.Create(project, plan), env, _out, zip: false);
+        var result = ModBuilder.Build(AuthoredBuildExecution.Create(project, plan), env, _out, zip: false, mode: BuildMode.GpuSkinning);
 
         string ini = File.ReadAllText(Path.Combine(result.OutDir, "mod.ini"));
         AssertNoDuplicateSections(ini);
         Assert.Equal(1, CountOf(ini, "[ShaderOverride_MaterialPass_" + colorHash + "]"));
-        // the value edit's family is exactly the colour program, so its class keeps the family value;
-        // the outline program's class derives its own
-        Assert.Contains("hash = " + colorHash + "\nfilter_index = 4900001", ini);
-        int outlineFilter = DerivedMaterialEvidence.FamilyFilterValue(new[] { outlineHash });
+        Assert.Contains("hash = " + colorHash + "\nfilter_index = 12486895", ini);
+        const int outlineFilter = 4_790_320;
         Assert.Contains("hash = " + outlineHash + "\nfilter_index = " + outlineFilter, ini);
         string draw = IniSection(ini, "[CommandListSkin_vesna_body]");
-        string color = outlineFilter < 4_900_001 ? "vesna_body_s0_c1" : "vesna_body_s0_c0";
-        string outline = outlineFilter < 4_900_001 ? "vesna_body_s0_c0" : "vesna_body_s0_c1";
+        string color = "vesna_body_s0_c1";
+        string outline = "vesna_body_s0_c0";
         Assert.Contains($"if $zz_material_ps_{outline} != {outlineFilter}", draw);
         Assert.Contains($"run = CustomShader_MaterialPatch_{color}\n", draw);
         Assert.Contains($"Resource_MaterialDraw_{color} = copy Resource_MaterialTarget_{color}\n", draw);
@@ -3028,7 +3026,7 @@ public partial class ModBuilderTests : IDisposable
     }
 
     private static MaterialRenderEvidence ColorProgramEvidence() => new("proved-material-family",
-        new[] { "45dbffd6cb513d80" }, 4978303, MaterialValueCatalog.UnityPerMaterial544,
+        new[] { "45dbffd6cb513d80" }, MaterialValueCatalog.UnityPerMaterial544,
         new[]
         {
             new BuildMaterialValueField(MaterialValueSemantics.UseGiFlatten, 2, 492,
@@ -3062,7 +3060,7 @@ public partial class ModBuilderTests : IDisposable
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
         AssertNoDuplicateSections(ini);
         Assert.Contains("[ShaderOverride_MaterialPass_45dbffd6cb513d80]\nhash = 45dbffd6cb513d80\n"
-            + "filter_index = 4978303\n", ini);
+            + "filter_index = 6844480\n", ini);
         string lod0 = IniSection(ini, "[TextureOverride_RetexScope_sd_vesna_body_lod0_m0]");
         Assert.Contains($"hash = {SkinnedIb("s0.bundle", "c_vesna01_body_lod0")}\n", lod0);
         Assert.Contains("if first_index == 0\nif index_count == 96\n", lod0);
@@ -3169,7 +3167,7 @@ public partial class ModBuilderTests : IDisposable
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
         AssertNoDuplicateSections(ini);
         string lod0 = IniSection(ini, "[TextureOverride_RetexScope_sd_vesna_body_lod0_m0]");
-        int outlineFilter = DerivedMaterialEvidence.FamilyFilterValue(new[] { outlineHash });
+        const int outlineFilter = 4_790_320;
         // the omitted draw says it is skipped, so the section's own draw of what it bound passes it by
         Assert.Contains($"== {outlineFilter}\nhandling = skip\n$zz_skip = 1\nendif\n", lod0);
         Assert.Contains("\nif $zz_skip == 0 && (", lod0);
@@ -3595,7 +3593,7 @@ public partial class ModBuilderTests : IDisposable
 
         var r = ModBuilder.Build(Authored(p, env,
                 project => LongCycle(project, Slot("c_vesna01_body_lod0"), "F7")),
-            env, _out, zip: false);
+            env, _out, zip: false, mode: BuildMode.GpuSkinning);
 
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
         // the key cycles three positions and launches at the first
@@ -3661,7 +3659,7 @@ public partial class ModBuilderTests : IDisposable
         AddEditedTexture(p);
 
         var r = ModBuilder.Build(Authored(p, env, project => TwoPositionsOneChange(project,
-            Slot("c_vesna01_mate_lod0"), Slot("c_vesna01_body_lod0"), "F7")), env, _out, zip: false);
+            Slot("c_vesna01_mate_lod0"), Slot("c_vesna01_body_lod0"), "F7")), env, _out, zip: false, mode: BuildMode.GpuSkinning);
 
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
         const string flag = "$zz_shw_vesna_vesnassr01_c_vesna01_mate_lod0";
@@ -3700,7 +3698,7 @@ public partial class ModBuilderTests : IDisposable
         AddEditedTexture(p);
 
         var r = ModBuilder.Build(Authored(p, env, project => TwoPositionsOneChange(project,
-            Slot("c_vesna01_body_lod0"), Slot("c_vesna01_mate_lod0"), "F7")), env, _out, zip: false);
+            Slot("c_vesna01_body_lod0"), Slot("c_vesna01_mate_lod0"), "F7")), env, _out, zip: false, mode: BuildMode.GpuSkinning);
 
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
         const string flag = "$zz_shw_vesna_vesnassr01_c_vesna01_body_lod0";
@@ -4172,7 +4170,7 @@ public partial class ModBuilderTests : IDisposable
         AddReplaceTarget(p);
 
         var r = ModBuilder.Build(Authored(p, env, project =>
-            OneAnswerEach(project, Slot("c_vesna01_body_lod0"), "F7")), env, _out, zip: false);
+            OneAnswerEach(project, Slot("c_vesna01_body_lod0"), "F7")), env, _out, zip: false, mode: BuildMode.GpuSkinning);
 
         Assert.Equal(new[] { "skin_ib_vesna_body_s0.buf", "skin_ib_vesna_body_s1.buf" },
             Directory.GetFiles(r.OutDir, "skin_ib_*.buf").Select(Path.GetFileName)
@@ -4200,7 +4198,7 @@ public partial class ModBuilderTests : IDisposable
         AddReplaceTarget(p);
 
         var r = ModBuilder.Build(Authored(p, env, project =>
-            project.Keyed(Slot("c_vesna01_body_lod0"), "F7")), env, _out, zip: false);
+            project.Keyed(Slot("c_vesna01_body_lod0"), "F7")), env, _out, zip: false, mode: BuildMode.GpuSkinning);
 
         Assert.Equal(new[] { "skin_ib_vesna_body.buf" },
             Directory.GetFiles(r.OutDir, "skin_ib_*.buf").Select(Path.GetFileName));
@@ -5598,7 +5596,7 @@ public partial class ModBuilderTests : IDisposable
             SubjectCharacter = "Vesna", SubjectOutfit = "VesnaAlt", ReplaceFile = "donor.glb",
         });
 
-        var r = ModBuilder.Build(Authored(p, env, _ => { }), env, _out, zip: false);
+        var r = ModBuilder.Build(Authored(p, env, _ => { }), env, _out, zip: false, mode: BuildMode.GpuSkinning);
 
         string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
         AssertNoDuplicateSections(ini);

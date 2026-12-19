@@ -1410,7 +1410,6 @@ public static class AuthoredBuildPlanner
                     field.ByteOffset))),
             string.Join(",", (contract.PixelShaderHashes ?? Array.Empty<string>())
                 .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)),
-            contract.PixelShaderFilterIndex,
             contract.RenderStateOwnership, contract.RenderStateReason);
 
         static string Proof(BuildTargetingProof proof) => proof.Kind + ":" + proof.Detail;

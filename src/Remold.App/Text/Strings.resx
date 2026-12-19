@@ -515,15 +515,19 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
   </data>
   <data name="BuildAboutGpuSkinning" xml:space="preserve">
     <value>About GPU skinning</value>
-    <comment>surface: tooltip · where: ③ Build page, footer, the info mark directly after Build in compatibility mode, which opens the GPU skinning explainer · budget: short</comment>
+    <comment>surface: tooltip · where: ③ Build page, footer, the info mark next to the build menu, which opens the GPU skinning explainer · budget: short</comment>
   </data>
   <data name="BuildAboutGpuSkinningBuild" xml:space="preserve">
-    <value>Build makes a mod for GPU skinning. A mod that replaces a mesh usually needs GPU skinning on and a mod loader based on XXMI 1.2.3 or later. Epiphyllum Mod Loader and MIMITools have both.</value>
+    <value>“Build” makes one mod for both settings. With older loaders, leave GPU skinning off. If only one mode is available, “Build” uses it and the other options are grayed out.</value>
     <comment>surface: note · where: ③ Build page, the GPU skinning explainer, second paragraph: what the Build button makes · budget: paragraph</comment>
   </data>
   <data name="BuildAboutGpuSkinningCompatibility" xml:space="preserve">
-    <value>Build in compatibility mode makes a mod that runs without GPU skinning. It can be slower, and it cannot replace a face or a part with spring bones.</value>
+    <value>“Build in compatibility mode” makes a mod that works with older loaders and runs without GPU skinning. It can be slower.</value>
     <comment>surface: note · where: ③ Build page, the GPU skinning explainer, third paragraph: what the Build in compatibility mode button makes · budget: paragraph</comment>
+  </data>
+  <data name="BuildAboutGpuSkinningOnly" xml:space="preserve">
+    <value>Choose “Build for GPU skinning only” to make a mod that requires GPU skinning and a loader based on XXMI 1.2.3 or later. Replacing a face or a part with spring bones requires this mode.</value>
+    <comment>surface: note · where: ③ Build page, the GPU skinning explainer, GPU-only requirements · budget: paragraph</comment>
   </data>
   <data name="BuildAboutGpuSkinningTitle" xml:space="preserve">
     <value>GPU skinning</value>
@@ -621,9 +625,13 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
     <value>Remove this edit from here.</value>
     <comment>surface: tooltip · where: ③ Build page, Behavior panel, an edit chip's remove button · budget: sentence</comment>
   </data>
+  <data name="BuildGpuOnlyButton" xml:space="preserve">
+    <value>Build for GPU skinning only</value>
+    <comment>surface: button · where: ③ Build page, build mode menu and selected action · budget: short</comment>
+  </data>
   <data name="BuildCompatibilityButton" xml:space="preserve">
     <value>Build in compatibility mode</value>
-    <comment>surface: button · where: ③ Build page, footer, directly after Build · budget: short</comment>
+    <comment>surface: button · where: ③ Build page, footer, build mode menu · budget: short</comment>
   </data>
   <data name="BuildCompatibilityCantReplace" xml:space="preserve">
     <value>'{0}' can only be replaced with GPU skinning: {1}.</value>
@@ -991,6 +999,10 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
     <value>Ready:</value>
     <comment>surface: label · where: ③ Build page footer, before the counts, when the mod can build · budget: short</comment>
   </data>
+  <data name="BuildReadyAutomatic" xml:space="preserve">
+    <value>Build one mod that works with GPU skinning on or off.</value>
+    <comment>surface: tooltip · where: ③ Build page, default action when both modes work · budget: sentence</comment>
+  </data>
   <data name="BuildReadyNeedsGpuSkinning" xml:space="preserve">
     <value>Build the mod folder and a zip for sharing. The mod only runs with GPU skinning on and XXMI 1.2.3 or later.</value>
     <comment>surface: tooltip · where: ③ Build page, the Build button, when the mod can build and replaces a part the game skins · budget: paragraph</comment>
@@ -1203,8 +1215,8 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
     <comment>surface: status · where: ② Edit page status line, after an edit is added, before where it is used · params: {0}=edit name · budget: sentence</comment>
   </data>
   <data name="EditAddsFirstEdit" xml:space="preserve">
-    <value>This adds the part's first edit.</value>
-    <comment>surface: confirmation · where: ② Edit page, the drop, open and copy confirmations, when the action adds the part's first edit · budget: sentence</comment>
+    <value>This adds a new edit.</value>
+    <comment>surface: confirmation · where: ② Edit page, the drop, open and copy confirmations, when the action adds a new edit · budget: sentence</comment>
   </data>
   <data name="EditAlreadyExists" xml:space="preserve">
     <value>{0} already exists.</value>

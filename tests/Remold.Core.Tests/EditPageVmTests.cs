@@ -2860,11 +2860,14 @@ public class EditPageVmTests
         await vm.HandleDropAsync(new[] { "a.png" }, null);
         Assert.Equal(Strings.EditDropSelectPart, vm.Status);
 
-        // A part with edits shows its overview, not cards: the edit under it is where the maps are.
         vm.SelectedNode = PartRow(vm);
-        Assert.False(PartRow(vm).HasMapGroups);
+        Assert.True(PartRow(vm).HasOverview);
+        Assert.True(PartRow(vm).ShowsOriginalMaps);
+        var cards = PartRow(vm).MapGroups.SelectMany(group => group.Cards).ToList();
+        Assert.Contains(cards, card => card.IsRamp && card.CanChooseRamp);
+        Assert.Contains(cards, card => !card.IsRamp && card.CanOpen && vm.CanAcceptDrop(card));
         await vm.HandleDropAsync(new[] { "a.png" }, null);
-        Assert.Equal(Strings.EditDropSelectEdit, vm.Status);
+        Assert.Equal(Strings.EditDropOnMapCard, vm.Status);
 
         // A hide edit has no maps by construction and its own panel says so; a sentence here would be the
         // third place one fact is stated, on the surface that holds it for the shortest time.

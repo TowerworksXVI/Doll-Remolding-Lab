@@ -395,9 +395,9 @@ public sealed partial class EditNodeVm : ObservableObject
 
     /// <summary>The cards below are the part's ORIGINAL maps rather than an edit's, so the set is labelled
     /// once instead of card by card.</summary>
-    public bool ShowsOriginalMaps => IsBarePart && MapGroups.Count > 0;
+    public bool ShowsOriginalMaps => IsPart && MapGroups.Count > 0;
 
-    /// <summary>The label over a bare part's original-map cards. The ordinary heading carries no teaching
+    /// <summary>The label over a part's original-map cards. The ordinary heading carries no teaching
     /// line; only an install gate adds the short state that currently disables the cards.</summary>
     public string OriginalMapsLabel => MapGroups.SelectMany(group => group.Cards)
         .FirstOrDefault()?.SubjectRead switch

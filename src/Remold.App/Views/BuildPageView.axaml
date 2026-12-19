@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:t="using:Remold.App"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Remold.App.ViewModels"
+             xmlns:mig="using:Remold.Core.Migoto"
              xmlns:bp="using:Remold.App.ViewModels.BuildPage"
              xmlns:views="using:Remold.App.Views"
              xmlns:conv="using:Avalonia.Data.Converters"
@@ -560,17 +561,23 @@
           <!-- Row 1: the existing action cluster and the completed-build result. -->
           <Grid Grid.Row="0" ColumnDefinitions="Auto,*" ColumnSpacing="12">
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7">
-              <Button Classes="primary" Content="{x:Static t:Strings.BuildButton}" Command="{Binding BuildCommand}"
-                      IsEnabled="{Binding CanBuild}" ToolTip.ShowOnDisabled="True"
-                      ToolTip.Tip="{Binding BuildButtonTip}" />
-              <Button Content="{x:Static t:Strings.BuildCompatibilityButton}" Command="{Binding BuildCompatibilityCommand}"
-                      IsEnabled="{Binding CanBuildCompatibility}" ToolTip.ShowOnDisabled="True"
-                      ToolTip.Tip="{Binding CompatibilityButtonTip}" />
-              <!-- The two build buttons' tooltips say what this mod's build needs. This says what GPU
-                   skinning is and what provides it, whatever the open mod holds. It is a mark and not
-                   words because the action cluster never trims: at the window's minimum width with every
-                   button showing, the row has room for the mark only, sat closer to the build buttons than
-                   the buttons sit to each other. The mark is the one the Edit page's map cards draw. -->
+              <SplitButton Content="{Binding BuildButtonLabel}" Command="{Binding BuildCommand}"
+                           Classes="accent" FontWeight="SemiBold"
+                           IsEnabled="{Binding CanBuild}" ToolTip.ShowOnDisabled="True"
+                           ToolTip.Tip="{Binding BuildButtonTip}">
+                <SplitButton.Flyout>
+                  <MenuFlyout Placement="TopEdgeAlignedLeft">
+                    <MenuItem Header="{x:Static t:Strings.BuildButton}" Command="{Binding SelectBuildModeCommand}"
+                              CommandParameter="{x:Static mig:BuildMode.Automatic}" />
+                    <MenuItem Header="{x:Static t:Strings.BuildGpuOnlyButton}" Command="{Binding SelectBuildModeCommand}"
+                              CommandParameter="{x:Static mig:BuildMode.GpuSkinning}" IsEnabled="{Binding CanChooseRoute}"
+                              ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding CompatibilityDisabledReason}" />
+                    <MenuItem Header="{x:Static t:Strings.BuildCompatibilityButton}" Command="{Binding SelectBuildModeCommand}"
+                              CommandParameter="{x:Static mig:BuildMode.Compatibility}" IsEnabled="{Binding CanChooseRoute}"
+                              ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding CompatibilityButtonTip}" />
+                  </MenuFlyout>
+                </SplitButton.Flyout>
+              </SplitButton>
               <Button Classes="flat" VerticalAlignment="Center" Margin="-3,0,0,0"
                       ToolTip.Tip="{x:Static t:Strings.BuildAboutGpuSkinning}"
                       AutomationProperties.Name="{x:Static t:Strings.BuildAboutGpuSkinning}">
@@ -589,6 +596,8 @@
                                  FontSize="12" />
                       <TextBlock Text="{x:Static t:Strings.BuildAboutGpuSkinningBuild}" TextWrapping="Wrap"
                                  FontSize="12" />
+                      <TextBlock Text="{x:Static t:Strings.BuildAboutGpuSkinningOnly}"
+                                 TextWrapping="Wrap" FontSize="12" />
                       <TextBlock Text="{x:Static t:Strings.BuildAboutGpuSkinningCompatibility}"
                                  TextWrapping="Wrap" FontSize="12" />
                     </StackPanel>
