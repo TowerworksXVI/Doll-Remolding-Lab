@@ -5690,15 +5690,25 @@ public partial class ModBuilderTests : IDisposable
             if (bodyLines.Any(l => l.StartsWith("filter_index = ")) && bodyLines.All(l =>
                     l.Length == 0 || l.StartsWith(';') || l.StartsWith("hash = ")
                     || l.StartsWith("filter_index = ") || l.StartsWith("match_"))) return;
-            string guard = bodyLines.FirstOrDefault(l => Regex.IsMatch(l, @"^if (?:ib|vb[0-9]) == ")) ?? "";
+            string guard = bodyLines.FirstOrDefault(l => Regex.IsMatch(l,
+                @"^if (?:(?:ib|vb[0-9]) == |\(vb0 == |\$zz_skin_probe_size == \d+ && vb0 == )")) ?? "";
             string key = $"{hash}|{first ?? "*"}|{count ?? "*"}|{guard}";
-            static bool Disjoint(string a, string b)
+            // Two guards are disjoint when no draw passes both: every alternative of one contradicts every
+            // alternative of the other. Only palette recovery's guard has alternatives, one for each buffer
+            // its part can be posed in.
+            static bool Disjoint(string a, string b) =>
+                Alternatives(a).All(x => Alternatives(b).All(y => x.Any(p => y.Any(q => Contradict(p, q)))));
+            static List<List<(string Name, bool Is, string Value)>> Alternatives(string guard)
             {
-                var bindings = Regex.Matches(a, @"(ib|vb[0-9]+) == (\d+)")
-                    .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value);
-                return Regex.Matches(b, @"(ib|vb[0-9]+) == (\d+)").Any(m =>
-                    bindings.TryGetValue(m.Groups[1].Value, out var value) && value != m.Groups[2].Value);
+                var either = Regex.Match(guard, @"\(([^()|]+) \|\| \(([^()|]+)\)\)");
+                string rest = either.Success ? guard.Remove(either.Index, either.Length) : guard;
+                return (either.Success ? new[] { either.Groups[1].Value, either.Groups[2].Value } : new[] { "" })
+                    .Select(one => Regex.Matches(one + " " + rest, @"(ib|vb[0-9]+|\$\w+) (==|!=) (\d+)")
+                        .Select(m => (m.Groups[1].Value, m.Groups[2].Value == "==", m.Groups[3].Value)).ToList())
+                    .ToList();
             }
+            static bool Contradict((string Name, bool Is, string Value) p, (string Name, bool Is, string Value) q) =>
+                p.Name == q.Name && (p.Is && q.Is ? p.Value != q.Value : p.Is != q.Is && p.Value == q.Value);
             string tuple = $"{hash}|{first ?? "*"}|{count ?? "*"}|";
             foreach (var previous in owner.Where(p => p.Key.StartsWith(tuple, StringComparison.OrdinalIgnoreCase)
                          && !Disjoint(guard, p.Key[tuple.Length..])))

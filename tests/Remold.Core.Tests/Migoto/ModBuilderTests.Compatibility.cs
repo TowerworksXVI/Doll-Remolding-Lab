@@ -1367,13 +1367,13 @@ public partial class ModBuilderTests
         Assert.Contains("if $zz_key_f7 == 1\nhandling = skip\nendif\n", cap);
         if (rooted)
         {
-            // The recovery ring takes only CPU poses. The keyed hide must also work on a GPU draw.
-            Assert.Matches(@"if vb0 == \d+\n\$zz_cpu_draw = 1\n(?:if [^\n]*\n)?run = CustomShaderRingBlock_vesna_body", cap);
+            // The recovery ring takes only the draws recovery is on for. The keyed hide works on every draw.
+            Assert.Matches(@"if \(vb0 == \d+ \|\| \(vb0 == \d+ && \$zz_skin_probe_size != 16\)\)\n\$zz_cpu_draw = 1\n(?:if [^\n]*\n)?run = CustomShaderRingBlock_vesna_body", cap);
             Assert.Contains("if $zz_cpu_draw\n", IniSection(ini, "[Present]"));
             Assert.Contains("$zz_cpu_draw = 0", IniSection(ini, "[Present]"));
         }
         else if (mode == BuildMode.Automatic)
-            Assert.Matches(@"if vb0 == \d+\nResource_vesna_body_Posed = ref vb0\nResource_vesna_body_CB = copy vs-cb1", cap);
+            Assert.Matches(@"if \(vb0 == \d+ \|\| \(vb0 == \d+ && \$zz_skin_probe_size != 16\)\)\nResource_vesna_body_Posed = ref vb0\nResource_vesna_body_CB = copy vs-cb1", cap);
         Assert.All(SkipGuards(cap), guards => Assert.DoesNotContain(guards, line => line.Contains("vb0 ==")));
         // once: the pipeline's own gate suppresses what it REPLACES, and the body is not that
         Assert.Single(Regex.Matches(cap, Regex.Escape("handling = skip")));

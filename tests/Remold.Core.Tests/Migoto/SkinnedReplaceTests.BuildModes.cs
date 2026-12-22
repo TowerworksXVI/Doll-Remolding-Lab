@@ -84,13 +84,19 @@ public partial class SkinnedReplaceTests
         Assert.Contains(main.Split('\n').Single(l => l.StartsWith("namespace = ")), gpu);
         foreach (var mesh in new[] { Hashes("k0.bundle", Part), Hashes("k1.bundle", Tier) })
         {
-            string cpuTag = $"vb0 == {MigotoEmitter.RetexTag(mesh.Vb0.ToString("x8"))}";
+            int cpu = MigotoEmitter.RetexTag(mesh.Vb0.ToString("x8"));
             string output = BufferHash.HashSkinningOutput((uint)(mesh.VertexCount * mesh.Stream0Stride)).ToString("x8");
-            string gpuTag = $"vb0 == {MigotoEmitter.RetexTag(output)}";
-            Assert.Contains(cpuTag, main);
-            Assert.Contains(gpuTag, gpu);
-            Assert.DoesNotContain(cpuTag, gpu);
-            Assert.DoesNotContain(gpuTag, main);
+            int posed = MigotoEmitter.RetexTag(output);
+            // every draw is one route's: recovery takes the game's GPU-posed draws until the loader passes
+            // the check, and for good on a loader that never does
+            string recovery = $"if (vb0 == {cpu} || (vb0 == {posed} && $zz_skin_probe_size != 16))\n";
+            string game = $"if $zz_skin_probe_size == 16 && vb0 == {posed}\n";
+            string ib = mesh.Ib.ToString("x8");
+            Assert.Contains($"hash = {ib}\nmatch_priority = 0\n{recovery}", main);
+            Assert.Contains($"hash = {ib}\nmatch_priority = 0\n{game}", gpu);
+            Assert.DoesNotContain($"vb0 == {cpu}", gpu);
+            Assert.DoesNotContain($"vb0 == {posed}", main.Replace(recovery, ""));
+            Assert.DoesNotContain($"vb0 == {posed}", gpu.Replace(game, ""));
         }
         Assert.Equal("pooled", RouteOf(build.OutDir));
         using var sidecar = JsonDocument.Parse(File.ReadAllText(Path.Combine(build.OutDir, "gf2mod.json")));

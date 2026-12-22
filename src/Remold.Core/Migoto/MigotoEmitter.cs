@@ -4431,7 +4431,7 @@ public sealed partial class MigotoEmitter
         foreach (string name in slimParts)
             if (!boundSel.Contains(name))
                 File.Delete(Path.Combine(req.OutDir, $"{name}_sel.buf"));
-        string lowered = DrawSelectorIni.Lower(ini, req.Dual?.BufferHashes);
+        string lowered = DrawSelectorIni.Lower(ini, req.Dual);
         if (reqSkinned.Count > 0)
         {
             GuardedSkinning.Write(req.OutDir, req.PackageName, lowered);
@@ -6408,8 +6408,8 @@ public sealed partial class MigotoEmitter
             bool unitScoped = UsesDrawSkipped(u.ScopeLines);
             if (unitScoped) P.Append(ClearDrawSkipped);
             bool guarded = OpenTwinGuardIfAny(P, guards, u.Hash);
-            int? source = dual?.SourceTag(u.Hash);
-            if (source is not null) P.Append($"if vb0 == {source}\n");
+            string? source = dual?.SourceCondition(u.Hash);
+            if (source is not null) P.Append($"if {source}\n");
             if (trackCpu) P.Append("$zz_cpu_draw = 1\n");
             foreach (var line in u.CaptureLines) P.Append(line).Append('\n');
             if (source is not null) P.Append("endif\n");
@@ -6425,7 +6425,7 @@ public sealed partial class MigotoEmitter
                         g.Close(P);
                     }
             }
-            if (source is not null && u.RunLines.Count > 0) P.Append($"if vb0 == {source}\n");
+            if (source is not null && u.RunLines.Count > 0) P.Append($"if {source}\n");
             foreach (var line in u.RunLines) P.Append(line).Append('\n');
             if (source is not null && u.RunLines.Count > 0) P.Append("endif\n");
             CloseTwinGuard(P, guarded);

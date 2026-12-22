@@ -236,7 +236,7 @@ public static class Strings
     public static string Browse => Catalog.Get(Rm, nameof(Browse));
     /// <summary>tooltip · ③ Build page, footer, the info mark next to the build menu, which opens the GPU skinning explainer · "About GPU skinning"</summary>
     public static string BuildAboutGpuSkinning => Catalog.Get(Rm, nameof(BuildAboutGpuSkinning));
-    /// <summary>note · ③ Build page, the GPU skinning explainer, second paragraph: what the Build button makes · "“Build” makes one mod for both settings. With older loaders, leave GPU skinning off. If only one mode is available, “Build” uses it and the other options are grayed out."</summary>
+    /// <summary>note · ③ Build page, the GPU skinning explainer, second paragraph: what the Build button makes · "“Build” makes one mod for both settings. With older loaders, it uses CPU skinning. If only one mode is available, “Build” uses it and the other options are grayed out."</summary>
     public static string BuildAboutGpuSkinningBuild => Catalog.Get(Rm, nameof(BuildAboutGpuSkinningBuild));
     /// <summary>note · ③ Build page, the GPU skinning explainer, third paragraph: what the Build in compatibility mode button makes · "“Build in compatibility mode” makes a mod that works with older loaders and runs without GPU skinning. It can be slower."</summary>
     public static string BuildAboutGpuSkinningCompatibility => Catalog.Get(Rm, nameof(BuildAboutGpuSkinningCompatibility));

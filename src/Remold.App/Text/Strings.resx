@@ -518,7 +518,7 @@ If you like the tool, support the original game. Buy an outfit, V6 your waifu, s
     <comment>surface: tooltip · where: ③ Build page, footer, the info mark next to the build menu, which opens the GPU skinning explainer · budget: short</comment>
   </data>
   <data name="BuildAboutGpuSkinningBuild" xml:space="preserve">
-    <value>“Build” makes one mod for both settings. With older loaders, leave GPU skinning off. If only one mode is available, “Build” uses it and the other options are grayed out.</value>
+    <value>“Build” makes one mod for both settings. With older loaders, it uses CPU skinning. If only one mode is available, “Build” uses it and the other options are grayed out.</value>
     <comment>surface: note · where: ③ Build page, the GPU skinning explainer, second paragraph: what the Build button makes · budget: paragraph</comment>
   </data>
   <data name="BuildAboutGpuSkinningCompatibility" xml:space="preserve">

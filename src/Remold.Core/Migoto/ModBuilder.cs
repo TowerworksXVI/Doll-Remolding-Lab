@@ -4755,7 +4755,7 @@ public static class ModBuilder
             if (pipelines.Count > 0 || rigids.Count > 0 || skinned.Count > 0)
             {
                 // A palette can read poses from parts the mod never replaces. Their hides and
-                // sightings are shared, but only a dynamic draw may feed the recovery shaders.
+                // sightings are shared, but only a draw palette recovery takes may feed its shaders.
                 if (dual is not null)
                     foreach (var (key, claim) in poolHashOwner)
                     {
@@ -4763,7 +4763,7 @@ public static class ModBuilder
                         var (bundle, mesh, selector) = claim.Mesh;
                         var raw = Mesh.MeshRaw.From(MeshFieldOf(bundle, mesh, selector));
                         uint size = checked((uint)(raw.VertexCount * raw.Stride(raw.StreamIds.IndexOf(0))));
-                        dual.AddSource(key, BufferHash.HashDynamicVertexBuffer(size).ToString("x8"));
+                        dual.AddSource(key, size);
                     }
                 emitted = emitter.Build(new PoolBuildRequest
                 {

@@ -374,7 +374,7 @@ Doll Remolding Lab刻意设计为只读，不会注入或hook任何正在运行�
     <value>关于GPU蒙皮</value>
   </data>
   <data name="BuildAboutGpuSkinningBuild" xml:space="preserve">
-    <value>如果网格支持两种模式，点击“生成”可生成一个在开启或关闭GPU蒙皮时都能使用的Mod。使用旧版加载器时，请关闭GPU蒙皮。如果只支持一种模式，“生成”会使用该模式，其他选项不可用。</value>
+    <value>如果网格支持两种模式，点击“生成”可生成一个在开启或关闭GPU蒙皮时都能使用的Mod。在旧版加载器上，会使用CPU蒙皮。如果只支持一种模式，“生成”会使用该模式，其他选项不可用。</value>
   </data>
   <data name="BuildAboutGpuSkinningCompatibility" xml:space="preserve">
     <value>“以兼容模式生成”的Mod支持旧版加载器，无需开启GPU蒙皮即可运行，但速度可能较慢。</value>
