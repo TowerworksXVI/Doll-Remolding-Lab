@@ -53,7 +53,7 @@ public class KeyOffModeEmissionTests : IDisposable
                 },
             },
         });
-        return File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        return BuiltIni.Read(outDir);
     }
 
     /// <summary>The section one ib hash owns, from its header through the newline ending its last line —
@@ -204,7 +204,7 @@ public class KeyOffModeEmissionTests : IDisposable
                 },
             },
         });
-        string shared = Section(File.ReadAllText(Path.Combine(outDir, "mod.ini")), "[TextureOverride_Cap_shared]");
+        string shared = Section(BuiltIni.Read(outDir), "[TextureOverride_Cap_shared]");
 
         Assert.Equal(2, Regex.Matches(shared, Regex.Escape("handling = skip")).Count);
         Assert.Contains("if $zz_key_f6 == 0\nif $zz_key_f8 == 0\nhandling = skip\nendif\nendif\n", shared);
@@ -239,7 +239,7 @@ public class KeyOffModeEmissionTests : IDisposable
                 },
             },
         });
-        string ini = File.ReadAllText(Path.Combine(pooled, "mod.ini"));
+        string ini = BuiltIni.Read(pooled);
         Assert.Contains("global $zz_key_f6 = 0\n", ini);
         Assert.Contains("global $zz_key_f8 = 1\n", ini);
         Assert.Contains("global $zz_key_f9 = 1\n", ini);
@@ -251,7 +251,7 @@ public class KeyOffModeEmissionTests : IDisposable
             hideHashes: new[] { "dddd4444" }, modKey: "F6",
             hideClaims: new Dictionary<string, IReadOnlyList<HideClaim>> { ["dddd4444"] = new[] { new HideClaim(new KeyRef[] { "F9" }) } },
             keysStartingOff: new[] { "F9" });
-        string overlayIni = File.ReadAllText(Path.Combine(overlay, "mod.ini"));
+        string overlayIni = BuiltIni.Read(overlay);
         Assert.Contains("global $zz_key_f6 = 0\n", overlayIni);
         Assert.Contains("global $zz_key_f9 = 1\n", overlayIni);
     }
@@ -279,7 +279,7 @@ public class KeyOffModeEmissionTests : IDisposable
                 },
             },
         });
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         Assert.Contains("global $zz_key_f8 = 1\n", ini);
         string alpha = Section(ini, "[TextureOverride_Cap_alpha]");
@@ -337,7 +337,7 @@ public class KeyOffModeEmissionTests : IDisposable
                 },
             },
         });
-        return File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        return BuiltIni.Read(outDir);
     }
 
     /// <summary>Reverting to vanilla keeps ONE gate around both roles, which is the emission a rigid
@@ -430,7 +430,7 @@ public class KeyOffModeEmissionTests : IDisposable
                 },
             },
         });
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         Assert.Equal("[TextureOverride_Rigid_frame]\nhash = aaaa0001\nmatch_priority = 0\n"
             + "$zz_seen_vesnassr01 = 1\n"
@@ -465,7 +465,7 @@ public class KeyOffModeEmissionTests : IDisposable
             hideClaims: new Dictionary<string, IReadOnlyList<HideClaim>> { ["dddd4444"] = new[] { new HideClaim(new KeyRef[] { "F9" }) } });
 
         Assert.Contains("hash = dddd4444\nmatch_priority = 0\nif $zz_key_f6 == 0\nif $zz_key_f9 == 0\nhandling = skip\nendif\nendif\n",
-            File.ReadAllText(Path.Combine(outDir, "mod.ini")));
+            BuiltIni.Read(outDir));
     }
 
     // ---- the same pipeline on the pooled route: a donor, and both parts' renderers rooted at A ----
@@ -496,7 +496,7 @@ public class KeyOffModeEmissionTests : IDisposable
                 },
             },
         });
-        return File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        return BuiltIni.Read(outDir);
     }
 
     /// <summary>On the pooled route the passes that write the source part's ring and advance the frame

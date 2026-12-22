@@ -88,7 +88,7 @@ public class MigotoEmitterGoldenTests : IDisposable
     /// <summary>3DMigoto drops a duplicate-named section silently, so every ini these tests emit is checked
     /// for one before anything is asserted about its text.</summary>
     private static void AssertEmittedIniIsClean(string outDir) =>
-        ModBuilderTests.AssertNoDuplicateSections(File.ReadAllText(Path.Combine(outDir, "mod.ini")));
+        ModBuilderTests.AssertNoDuplicateSections(BuiltIni.Read(outDir));
 
     [Fact]
     public void An_untouched_submesh_of_a_mixed_pipeline_binds_no_texture_slot()
@@ -96,7 +96,7 @@ public class MigotoEmitterGoldenTests : IDisposable
         // The whole point of per-draw binds: the vanilla submesh keeps the anchor's real maps, so its draw
         // carries no ps-t assignment of its own — and the one AFTER the authored draws puts back what they
         // stomped rather than inheriting a neighbour's map.
-        string ini = File.ReadAllText(Path.Combine(RunFullBuild(), "mod.ini"));
+        string ini = BuiltIni.Read(RunFullBuild());
         string list = ini[ini.IndexOf("[CommandListDraw_swap]", StringComparison.Ordinal)..];
 
         // everything past the probe's last line is binds and draws, in submesh order. The probe sweeps the
@@ -166,9 +166,9 @@ public class MigotoEmitterGoldenTests : IDisposable
     public void Keyed_build_emits_the_pinned_text_contract()
     {
         string outDir = RunKeyedBuild();
-        HlslCheck.EveryShaderCompilesClean(File.ReadAllText(Path.Combine(outDir, "mod.ini")), outDir);
+        HlslCheck.EveryShaderCompilesClean(BuiltIni.Read(outDir), outDir);
         bool regold = Environment.GetEnvironmentVariable("REMOLD_REGOLD") == "1";
-        string emitted = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string emitted = BuiltIni.Read(outDir);
         string goldenPath = Path.Combine(GoldenDir(), "mod_keyed.ini");
         if (regold)
         {
@@ -186,7 +186,7 @@ public class MigotoEmitterGoldenTests : IDisposable
     [Fact]
     public void A_keyed_build_starts_on_and_gates_both_tiers()
     {
-        var ini = File.ReadAllText(Path.Combine(RunKeyedBuild(), "mod.ini"));
+        var ini = BuiltIni.Read(RunKeyedBuild());
 
         // every key launches at position 0, where nothing is switched yet: the mod's own key on, and each
         // group at the position its content answers, so a keyed mod behaves as an unkeyed one until a key
@@ -248,9 +248,9 @@ public class MigotoEmitterGoldenTests : IDisposable
     public void Scoped_overlay_build_emits_the_pinned_text_contract()
     {
         string outDir = RunScopedOverlayBuild();
-        HlslCheck.EveryShaderCompilesClean(File.ReadAllText(Path.Combine(outDir, "mod.ini")), outDir);
+        HlslCheck.EveryShaderCompilesClean(BuiltIni.Read(outDir), outDir);
         bool regold = Environment.GetEnvironmentVariable("REMOLD_REGOLD") == "1";
-        string emitted = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string emitted = BuiltIni.Read(outDir);
         string goldenPath = Path.Combine(GoldenDir(), "mod_scoped.ini");
         if (regold)
         {
@@ -269,7 +269,7 @@ public class MigotoEmitterGoldenTests : IDisposable
     public void Full_build_emits_the_pinned_text_contract()
     {
         string outDir = RunFullBuild();
-        HlslCheck.EveryShaderCompilesClean(File.ReadAllText(Path.Combine(outDir, "mod.ini")), outDir);
+        HlslCheck.EveryShaderCompilesClean(BuiltIni.Read(outDir), outDir);
         bool regold = Environment.GetEnvironmentVariable("REMOLD_REGOLD") == "1";
 
         foreach (var name in new[] { "mod.ini", "union_swap.json" })
@@ -347,7 +347,7 @@ public class MigotoEmitterGoldenTests : IDisposable
     [Fact]
     public void A_multi_submesh_anchor_routes_each_donor_range_to_its_own_vanilla_draw()
     {
-        string ini = File.ReadAllText(Path.Combine(RunRoutedBuild(), "mod.ini"));
+        string ini = BuiltIni.Read(RunRoutedBuild());
 
         // the capture sections keep capture/skip/compute and lose the draw
         string cap = Section(ini, "[TextureOverride_Cap_beta]");
@@ -435,7 +435,7 @@ public class MigotoEmitterGoldenTests : IDisposable
             },
         });
         AssertEmittedIniIsClean(outDir);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         string s0 = Section(ini, "[TextureOverride_Cap_shared_DrawS0]");
         Assert.Contains("run = CommandListDrawS0_swap1", s0);
@@ -488,7 +488,7 @@ public class MigotoEmitterGoldenTests : IDisposable
             },
         });
         AssertEmittedIniIsClean(outDir);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         Assert.DoesNotContain("Resource_RtxSave", Section(ini, "[TextureOverride_Cap_beta]"));
         string scope = Section(ini, "[TextureOverride_Cap_beta_Scope]");
@@ -521,7 +521,7 @@ public class MigotoEmitterGoldenTests : IDisposable
                 new DrawShapeSet(new[] { new DrawShape(0, 24), new DrawShape(0, 24) }, 24)) },
         });
         AssertEmittedIniIsClean(outA);
-        string iniA = File.ReadAllText(Path.Combine(outA, "mod.ini"));
+        string iniA = BuiltIni.Read(outA);
         string sA = Section(iniA, "[TextureOverride_Cap_beta_DrawS0]");
         for (int di = 0; di < 4; di++) Assert.Contains($"run = CommandListDrawS{di}_swap", sA);
         Assert.DoesNotContain("[TextureOverride_Cap_beta_DrawS1]", iniA);
@@ -537,7 +537,7 @@ public class MigotoEmitterGoldenTests : IDisposable
                 new DrawShapeSet(new[] { new DrawShape(0, 24), new DrawShape(24, 36), new DrawShape(60, 0) }, 60)) },
         });
         AssertEmittedIniIsClean(outB);
-        string iniB = File.ReadAllText(Path.Combine(outB, "mod.ini"));
+        string iniB = BuiltIni.Read(outB);
         string sB1 = Section(iniB, "[TextureOverride_Cap_beta_DrawS1]");
         for (int di = 1; di < 4; di++) Assert.Contains($"run = CommandListDrawS{di}_swap", sB1);
         Assert.DoesNotContain("[TextureOverride_Cap_beta_DrawS2]", iniB);
@@ -551,7 +551,7 @@ public class MigotoEmitterGoldenTests : IDisposable
                 new DrawShapeSet(new[] { new DrawShape(0, 24), new DrawShape(24, 0) }, 24)) },
         });
         AssertEmittedIniIsClean(outC);
-        string iniC = File.ReadAllText(Path.Combine(outC, "mod.ini"));
+        string iniC = BuiltIni.Read(outC);
         Assert.Contains("run = CommandListDraw_swap", Section(iniC, "[TextureOverride_Cap_beta]"));
         Assert.DoesNotContain("_DrawS", iniC);
         Assert.DoesNotContain("[CommandListDrawS0_swap]", iniC);
@@ -579,7 +579,7 @@ public class MigotoEmitterGoldenTests : IDisposable
             },
         });
         AssertEmittedIniIsClean(outDir);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.Contains("run = CommandListDraw_swap", Section(ini, "[TextureOverride_Cap_beta]"));
         Assert.DoesNotContain("_DrawS", ini);
         Assert.DoesNotContain("[CommandListDrawS0_swap]", ini);
@@ -598,9 +598,9 @@ public class MigotoEmitterGoldenTests : IDisposable
     public void Routed_build_emits_the_pinned_text_contract()
     {
         string outDir = RunRoutedBuild();
-        HlslCheck.EveryShaderCompilesClean(File.ReadAllText(Path.Combine(outDir, "mod.ini")), outDir);
+        HlslCheck.EveryShaderCompilesClean(BuiltIni.Read(outDir), outDir);
         bool regold = Environment.GetEnvironmentVariable("REMOLD_REGOLD") == "1";
-        string emitted = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string emitted = BuiltIni.Read(outDir);
         string goldenPath = Path.Combine(GoldenDir(), "mod_routed.ini");
         if (regold)
         {

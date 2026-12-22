@@ -342,7 +342,7 @@ public class ToggleKeyTests : IDisposable
         string outDir = Path.Combine(_root, "keyed");
         new MigotoEmitter().BuildOverlaysOnly(outDir, entries: null,
             hideHashes: new[] { "aaaa1111" }, modKey: "F6");
-        var ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        var ini = Migoto.BuiltIni.Read(outDir);
         string v = ModKeys.VariableFor("F6");
 
         Assert.Contains($"global ${v} = 0", ini);                // starts ON, at position 0 like any key
@@ -368,7 +368,7 @@ public class ToggleKeyTests : IDisposable
             shownFlags: new[]
                 { new ShownFlag("skin", new KeyRef[] { new("F7", 0), new("F7", 2) }) },
             persistToggleKey: true);
-        var ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        var ini = Migoto.BuiltIni.Read(outDir);
 
         Assert.Contains("global persist $zz_key_f6 = 0\n", ini);
         Assert.Contains("global persist $zz_key_f7 = 0\n", ini);
@@ -386,7 +386,7 @@ public class ToggleKeyTests : IDisposable
             hideClaims: new Dictionary<string, IReadOnlyList<HideClaim>>
                 { ["aaaa1111"] = new[] { new HideClaim(new KeyRef[] { "F7" }) } },
             keyCycles: new[] { new KeyCycle("F7", 2, 0, Persist: true) });
-        var ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        var ini = Migoto.BuiltIni.Read(outDir);
 
         Assert.Contains("global $zz_key_f6 = 0\n", ini);
         Assert.Contains("global persist $zz_key_f7 = 0\n", ini);
@@ -409,7 +409,7 @@ public class ToggleKeyTests : IDisposable
             hideHashes: new[] { "aaaa1111" }, modKey: "F6",
             hideClaims: new Dictionary<string, IReadOnlyList<HideClaim>>
                 { ["aaaa1111"] = new[] { new HideClaim(new KeyRef[] { "F9" }) } });
-        Assert.DoesNotContain("persist", File.ReadAllText(Path.Combine(overlayDir, "mod.ini")));
+        Assert.DoesNotContain("persist", Migoto.BuiltIni.Read(overlayDir));
 
         string pooledDir = Path.Combine(_root, "nokeep-pooled");
         SyntheticPool.WritePartDump(Path.Combine(_root, "np", "alpha"), seed: 10, verts: 64,
@@ -431,7 +431,7 @@ public class ToggleKeyTests : IDisposable
                 },
             },
         });
-        Assert.DoesNotContain("persist", File.ReadAllText(Path.Combine(pooledDir, "mod.ini")));
+        Assert.DoesNotContain("persist", Migoto.BuiltIni.Read(pooledDir));
     }
 
     /// <summary>The [Key…] section carries nothing but its binding and its run: 3DMigoto parses it as a
@@ -442,7 +442,7 @@ public class ToggleKeyTests : IDisposable
         string outDir = Path.Combine(_root, "keyshape");
         new MigotoEmitter().BuildOverlaysOnly(outDir, entries: null,
             hideHashes: new[] { "aaaa1111" }, modKey: "F6");
-        var ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        var ini = Migoto.BuiltIni.Read(outDir);
 
         var section = ini.Split("[Key_" + ModKeys.VariableFor("F6") + "]\n")[1].Split("\n\n")[0];
         Assert.DoesNotContain("$", section);
@@ -462,7 +462,7 @@ public class ToggleKeyTests : IDisposable
         new MigotoEmitter().BuildOverlaysOnly(outDir,
             new[] { new RetexEntry("skin", "bbbb2222", dds, "ctrl shift h") },
             hideHashes: new[] { "aaaa1111" }, modKey: "F6");
-        var ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        var ini = Migoto.BuiltIni.Read(outDir);
 
         Assert.Contains("key = no_modifiers F6\n", ini);
         Assert.Contains("key = CTRL SHIFT H\n", ini);
@@ -482,7 +482,7 @@ public class ToggleKeyTests : IDisposable
         new MigotoEmitter().BuildOverlaysOnly(outDir,
             new[] { new RetexEntry("skin", "bbbb2222", dds, ".") },
             hideHashes: new[] { "aaaa1111" }, modKey: "[");
-        var ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        var ini = Migoto.BuiltIni.Read(outDir);
 
         Assert.Contains($"[Key_{ModKeys.VariableFor("[")}]\nkey = no_modifiers VK_OEM_4\n", ini);
         Assert.Contains($"[Key_{ModKeys.VariableFor(".")}]\nkey = no_modifiers PERIOD\n", ini);
@@ -493,7 +493,7 @@ public class ToggleKeyTests : IDisposable
     {
         string outDir = Path.Combine(_root, "unkeyed");
         new MigotoEmitter().BuildOverlaysOnly(outDir, entries: null, hideHashes: new[] { "aaaa1111" });
-        var ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        var ini = Migoto.BuiltIni.Read(outDir);
 
         Assert.DoesNotContain("[Key_", ini);
         Assert.DoesNotContain("[CommandListKey_", ini);
@@ -510,7 +510,7 @@ public class ToggleKeyTests : IDisposable
         FlatDds.Write(dds, (10, 20, 30, 255));
         new MigotoEmitter().BuildOverlaysOnly(outDir,
             new[] { new RetexEntry("skin", "bbbb2222", dds, "F8") }, hideHashes: null, modKey: "F6");
-        var ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        var ini = Migoto.BuiltIni.Read(outDir);
 
         string mod = ModKeys.VariableFor("F6"), change = ModKeys.VariableFor("F8");
         Assert.Contains($"if ${mod} == 0\nif ${change} == 0\nthis = ", ini);

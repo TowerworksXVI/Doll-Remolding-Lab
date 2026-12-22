@@ -76,7 +76,7 @@ public class TierEmissionTests : IDisposable
         GenericPositions(Path.Combine(_root, "beta"), 16);
         new MigotoEmitter().Build(req);
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         int at = ini.IndexOf("[TextureOverride_Cap_alpha]", StringComparison.Ordinal);
         string section = ini[at..ini.IndexOf("\n\n", at, StringComparison.Ordinal)];
         Assert.Contains("run = CustomShaderConvertW_swap", section);
@@ -109,7 +109,7 @@ public class TierEmissionTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         int at = ini.IndexOf("[TextureOverride_Cap_alpha]", StringComparison.Ordinal);
         string section = ini[at..ini.IndexOf("\n\n", at, StringComparison.Ordinal)];
         Assert.Contains("run = CustomShaderConvert_swap", section);
@@ -125,7 +125,7 @@ public class TierEmissionTests : IDisposable
         var req = Request(out string outDir, null, new PoolTier("alpha", "alpha_lod1", "lod1", td, "aaaa0002"));
         new MigotoEmitter().Build(req);
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         int cap = ini.IndexOf("[TextureOverride_Cap_alpha_lod1]", StringComparison.Ordinal);
         Assert.True(cap >= 0);
         string section = ini[cap..ini.IndexOf("\n\n", cap, StringComparison.Ordinal)];
@@ -159,7 +159,7 @@ public class TierEmissionTests : IDisposable
         var req = Request(out string outDir, null, new PoolTier("beta", "beta_lod1", "lod1", td, "bbbb0002"));
         new MigotoEmitter().Build(req);
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         int cap = ini.IndexOf("[TextureOverride_Cap_beta_lod1]", StringComparison.Ordinal);
         Assert.True(cap >= 0);
         string section = ini[cap..ini.IndexOf("\n\n", cap, StringComparison.Ordinal)];
@@ -333,7 +333,7 @@ public class TierEmissionTests : IDisposable
         var req = Request(out string outDir, new[] { "beta" }, new PoolTier("beta", "beta_lod1", "lod1", td, "bbbb0002"));
         new MigotoEmitter().Build(req);
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         int cap = ini.IndexOf("[TextureOverride_Cap_beta_lod1]", StringComparison.Ordinal);
         Assert.True(cap >= 0);
         string section = ini[cap..ini.IndexOf("\n\n", cap, StringComparison.Ordinal)];
@@ -389,7 +389,7 @@ public class TierEmissionTests : IDisposable
         // pass's slot with a neutral paints its raw colour — a magenta NeutralRMO reads as pink geometry.
         var req = Request(out string outDir);
         new MigotoEmitter().Build(req);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.DoesNotContain("Resource_NeutralN", ini);
         Assert.DoesNotContain("Resource_NeutralRMO", ini);
         Assert.False(File.Exists(Path.Combine(outDir, "neutral_n.dds")));
@@ -499,7 +499,7 @@ public class TierEmissionTests : IDisposable
             Assert.Equal((float)BitConverter.ToHalf(primary, v * 20 + 18), BitConverter.ToSingle(variant, v * 24 + 20));
         }
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.Contains("global $zz_vb1_swap = 0\n", ini);
         Assert.Contains("[Resource_NewVB1_swap_v1]\ntype = RWBuffer\nstride = 24\nfilename = combined_vb1_swap_v1.buf\n", ini);
         // every anchor capture names its stream, so the selector never carries a stale value over
@@ -518,7 +518,7 @@ public class TierEmissionTests : IDisposable
 
         Assert.True(File.Exists(Path.Combine(outDir, "combined_vb1_swap_v1.buf")));
         Assert.False(File.Exists(Path.Combine(outDir, "combined_vb1_swap_v2.buf")));
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.Contains("$zz_vb1_swap = 1\n", Section(ini, "[TextureOverride_Cap_alpha_lod1]"));
         Assert.Contains("$zz_vb1_swap = 0\n", Section(ini, "[TextureOverride_Cap_alpha_lod2]"));
         Assert.Contains("$zz_vb1_swap = 1\n", Section(ini, "[TextureOverride_Cap_alpha_lod3]"));
@@ -531,7 +531,7 @@ public class TierEmissionTests : IDisposable
         new MigotoEmitter().Build(req);
 
         Assert.False(File.Exists(Path.Combine(outDir, "combined_vb1_swap_v1.buf")));
-        Assert.DoesNotContain("zz_vb1_", File.ReadAllText(Path.Combine(outDir, "mod.ini")));
+        Assert.DoesNotContain("zz_vb1_", BuiltIni.Read(outDir));
     }
 
     [Fact]
@@ -578,7 +578,7 @@ public class TierEmissionTests : IDisposable
         new MigotoEmitter().Build(req);
 
         Assert.False(File.Exists(Path.Combine(outDir, "combined_vb1_swap_v1.buf")));
-        Assert.DoesNotContain("zz_vb1_", File.ReadAllText(Path.Combine(outDir, "mod.ini")));
+        Assert.DoesNotContain("zz_vb1_", BuiltIni.Read(outDir));
     }
 
     [Fact]

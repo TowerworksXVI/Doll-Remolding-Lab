@@ -22,7 +22,7 @@ public class SharingScopeTests : IDisposable
     /// a duplicate-named section silently, so no assertion below may be read against one.</summary>
     private static string ReadIni(ModBuilder.Result r)
     {
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         return ini;
     }

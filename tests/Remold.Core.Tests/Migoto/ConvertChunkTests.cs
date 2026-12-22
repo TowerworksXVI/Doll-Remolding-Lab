@@ -69,7 +69,7 @@ public class ConvertChunkTests : IDisposable
                 },
             },
         });
-        ModBuilderTests.AssertNoDuplicateSections(File.ReadAllText(Path.Combine(outDir, "mod.ini")));
+        ModBuilderTests.AssertNoDuplicateSections(BuiltIni.Read(outDir));
         return outDir;
     }
 
@@ -103,7 +103,7 @@ public class ConvertChunkTests : IDisposable
         // I1: a pool that fits one convert pass emits the same ini, shaders, file names and palette bytes
         // as before chunking existed
         string outDir = RunPool(8);
-        HlslCheck.EveryShaderCompilesClean(File.ReadAllText(Path.Combine(outDir, "mod.ini")), outDir);
+        HlslCheck.EveryShaderCompilesClean(BuiltIni.Read(outDir), outDir);
         string emitted = Snapshot(outDir);
         string goldenPath = Path.Combine(GoldenDir(), "pool8_emission.txt");
         bool regold = Environment.GetEnvironmentVariable("REMOLD_REGOLD") == "1";
@@ -222,7 +222,7 @@ public class ConvertChunkTests : IDisposable
         // the single convert ran, after every recover and before the ties and skin that read the palette.
         // The tier chain keeps the witness convert.
         string outDir = RunPool(10, anchorTier: true);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         HlslCheck.EveryShaderCompilesClean(ini, outDir);
         Assert.True(File.Exists(Path.Combine(outDir, "convert_cs_swap.hlsl")));
         Assert.True(File.Exists(Path.Combine(outDir, "convert_c1_cs_swap.hlsl")));

@@ -96,7 +96,7 @@ public class TierOrphanTieTests : IDisposable
         Assert.DoesNotContain("PAIR", File.ReadAllText(Path.Combine(outDir, "pose_palette_alpha_swap.hlsl")));
         Assert.False(File.Exists(Path.Combine(outDir, "tiertie_lod1_swap.hlsl")));
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         HlslCheck.EveryShaderCompilesClean(ini, outDir);
         Assert.DoesNotContain("CustomShaderTierTie", ini);
@@ -149,7 +149,7 @@ public class TierOrphanTieTests : IDisposable
         var result = new MigotoEmitter().Build(Request(out string outDir, new[] { A, B }, new[] { A, B }));
 
         Assert.False(File.Exists(Path.Combine(outDir, "tiertie_lod1_swap.hlsl")));
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.DoesNotContain("CustomShaderTierTie", ini);
         Assert.DoesNotContain(result.Warnings, LongerViews);
         Assert.DoesNotContain(result.Diagnostics, d => d.Contains("has no row at this tier"));

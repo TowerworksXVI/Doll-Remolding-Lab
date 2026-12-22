@@ -66,7 +66,7 @@ public class SlotProbeEmissionTests : IDisposable
                 },
             },
         });
-        return (File.ReadAllText(Path.Combine(outDir, "mod.ini")), result.Warnings, result.Diagnostics);
+        return (BuiltIni.Read(outDir), result.Warnings, result.Diagnostics);
     }
 
     private static readonly StockMapTag[] Tags =

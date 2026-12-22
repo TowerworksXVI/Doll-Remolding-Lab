@@ -126,7 +126,7 @@ public sealed class SingleMeshTests
 
         string built = GameModelTests.BuildInto(vm, vfs, game.At("built"), game.At("caches"));
         string ib = BufferHash.Compute(vfs.TryDeobfuscateLogical(BoltBundle)!, Name, pathId).Ib.ToString("x8");
-        string ini = File.ReadAllText(Path.Combine(built, "mod.ini"));
+        string ini = Migoto.BuiltIni.Read(built);
         Assert.Contains($"hash = {ib}", ini, StringComparison.Ordinal);
         Assert.Contains("handling = skip", ini, StringComparison.Ordinal);
 

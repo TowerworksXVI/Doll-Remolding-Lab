@@ -25,9 +25,13 @@ public partial class SkinnedReplaceTests
     /// <summary>The pass work under a face's size-only key: the content pass's, behind a test of slot 1 for
     /// the face's own stream 1 as well as slot 2 for its stream 2.</summary>
     private static string ShapedPassBody(int stream1Tag, int stream2Tag, string pool, string copy, string vb0,
+        string skin, int verts) =>
+        GuardedPass(ShapedPassWork(stream1Tag, stream2Tag, pool, copy, vb0, skin, verts));
+
+    private static string ShapedPassWork(int stream1Tag, int stream2Tag, string pool, string copy, string vb0,
         string skin, int verts)
     {
-        string body = PassBody(stream2Tag, pool, copy, vb0, skin, verts);
+        string body = PassWork(stream2Tag, pool, copy, vb0, skin, verts);
         return $"if vb1 == {stream1Tag} && vb2 == {stream2Tag} && @so0 != 0\n" + body[(body.IndexOf('\n') + 1)..];
     }
 
@@ -39,7 +43,7 @@ public partial class SkinnedReplaceTests
 
         var r = ReleasedBuild.Build(NewProject(), env, _out, zip: false);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, r.OutDir);
         Assert.False(HasPostCommand(ini), "a face's pass runs a command after a draw");
@@ -90,7 +94,7 @@ public partial class SkinnedReplaceTests
 
         var r = ReleasedBuild.Build(NewProject(), env, _out, zip: false);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         var lod0 = Hashes("k0.bundle", Part);
         var lod1 = Hashes("k1.bundle", Tier);
         Assert.Single(SectionsOn(ini, $"{lod0.Vb0:x8}"));
@@ -109,7 +113,7 @@ public partial class SkinnedReplaceTests
 
         var r = ReleasedBuild.Build(NewProject(), env, _out, zip: false);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.DoesNotContain("SkinPassShaped", ini);
         Assert.Empty(SectionsOn(ini, $"{Hashes("k0.bundle", Part).Vb1:x8}"));
     }

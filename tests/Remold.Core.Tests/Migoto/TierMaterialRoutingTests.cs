@@ -91,7 +91,7 @@ public class TierMaterialRoutingTests : IDisposable
                 },
             },
         });
-        return File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        return BuiltIni.Read(outDir);
     }
 
     /// <summary>The part binds three materials at every detail level and the game orders them differently

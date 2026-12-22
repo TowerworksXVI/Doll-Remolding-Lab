@@ -51,7 +51,7 @@ public class StockRampEmissionTests : IDisposable
         string outDir = Path.Combine(_root, $"out-{tag}");
         new MigotoEmitter().BuildOverlaysOnly(outDir, entries: null, hideHashes: hides, modKey: modKey,
             twinGuards: guards, stockRamps: binds);
-        return File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        return BuiltIni.Read(outDir);
     }
 
     private StockRampBind Bind(string? key = null, string? latch = null, string name = "body_lod0_ramp",
@@ -165,7 +165,7 @@ public class StockRampEmissionTests : IDisposable
         string shipped = Path.Combine(outDir, Path.GetFileName(bind.DdsFile));
         Assert.Equal(File.ReadAllBytes(bind.DdsFile), File.ReadAllBytes(shipped));
         Assert.Contains($"filename = {Path.GetFileName(bind.DdsFile)}\n",
-            File.ReadAllText(Path.Combine(outDir, "mod.ini")));
+            BuiltIni.Read(outDir));
     }
 
     // ---- gates ----------------------------------------------------------------------------------------
@@ -296,7 +296,7 @@ public class StockRampEmissionTests : IDisposable
     {
         string outDir = Path.Combine(_root, "out-none");
         new MigotoEmitter().BuildOverlaysOnly(outDir, entries: null, hideHashes: new[] { Ib });
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         Assert.DoesNotContain("zz_sr =", ini);
         Assert.DoesNotContain("zz_slot_rm", ini);
@@ -370,7 +370,7 @@ public class StockRampEmissionTests : IDisposable
                     new[] { new ScopedRetexImage(image, new[] { new ScopedAnchor(Ib, "body_lod0") }) }),
             },
             stockRamps: new[] { Bind() });
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         return Section(ini);
     }

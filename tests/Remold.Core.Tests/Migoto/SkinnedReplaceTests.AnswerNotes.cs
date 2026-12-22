@@ -20,7 +20,7 @@ public partial class SkinnedReplaceTests
 
         var r = BuildAnswers(env, new[] { new[] { "A" }, new[] { "B" } });
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         // each answer's lower level draws from its own restated stream 0, at its own pool
         foreach (string sfx in new[] { "s0", "s1" })
         {

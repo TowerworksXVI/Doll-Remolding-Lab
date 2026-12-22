@@ -133,7 +133,7 @@ public class PoolPoseRouteEmissionTests : IDisposable
         return doc.RootElement.GetProperty("order").EnumerateArray().Select(e => uint.Parse(e.GetString()!)).ToList();
     }
 
-    private static string Ini(string outDir) => File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+    private static string Ini(string outDir) => BuiltIni.Read(outDir);
 
     private static void AssertLoads(string ini, string outDir)
     {

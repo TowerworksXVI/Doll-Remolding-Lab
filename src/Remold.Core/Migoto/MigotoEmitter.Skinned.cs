@@ -26,7 +26,7 @@ namespace Remold.Core.Migoto;
 /// level.</para></summary>
 public sealed record SkinnedTier(string Mesh, string DrawHash, string PassHash, string SkinHash,
     int Stream0Stride, string SkinFile, int SkinStride, string? Stream0File = null,
-    string? ShapedHash = null, string? Stream1Hash = null);
+    string? ShapedHash = null, string? Stream1Hash = null, string? CpuPosedHash = null);
 
 /// <summary>
 /// One replacement the game skins: at each pass that skins the replaced part, the donor is drawn a second
@@ -105,10 +105,11 @@ public sealed partial class MigotoEmitter
     /// take, the shipped skin data with its stride, and which copy of the donor's stream 0 (0 = primary)
     /// the pass binds, or the level's own restated stream 0 and its stride where it has one. A level with
     /// blend shapes also carries the size-only key its pass binds while a shape is active and the stream-1
-    /// key that tells its pass apart there (<see cref="SkinnedTier"/>).</summary>
+    /// key that tells its pass apart there (<see cref="SkinnedTier"/>). <c>CpuPosedHash</c> is the slot-0
+    /// key the level's draws bind while the game's GPU skinning is off.</summary>
     sealed record SkinnedPassEmission(string PassHash, string SkinHash, int PoolStride, string SkinFile,
         int SkinStride, int Vb0Variant, string? OwnVb0File = null, int OwnVb0Stride = 0,
-        string? ShapedHash = null, string? Stream1Hash = null);
+        string? ShapedHash = null, string? Stream1Hash = null, string? CpuPosedHash = null);
 
     /// <summary>The buffer hashes a skinned pass reads by a tag: each level's stream 2, and a level with
     /// blend shapes its stream 1.</summary>
@@ -251,7 +252,8 @@ public sealed partial class MigotoEmitter
                 throw new InvalidOperationException(
                     $"{sfx}: '{t.Mesh}' names its size-only pass key without the stream 1 that tells it apart");
             passes.Add(new SkinnedPassEmission(t.PassHash, t.SkinHash, t.Stream0Stride, file, t.SkinStride,
-                tierVb0.GetValueOrDefault(t.DrawHash), ownFile, ownStride, t.ShapedHash, t.Stream1Hash));
+                tierVb0.GetValueOrDefault(t.DrawHash), ownFile, ownStride, t.ShapedHash, t.Stream1Hash,
+                t.CpuPosedHash));
         }
         diagnostics.Add($"{sfx}: skinned by the game at {passes.Count} detail level(s), {vcount} vertices");
 
@@ -350,6 +352,13 @@ public sealed partial class MigotoEmitter
         IReadOnlyDictionary<string, SkinSlotTag> tags, HashSet<string> tagged, HashSet<string> usedNames)
     {
         var P = new StringBuilder();
+        void EmitPass(string test, int tier)
+        {
+            P.Append(GuardedSkinning.PassGuard);
+            foreach (var r in group) P.Append(test).Append(SkinPassWork(r, tier));
+            P.Append("endif\n\n");
+        }
+
         var first = group[0].Skinned!;
         string groupName = GroupName(group);
         for (int i = 0; i < first.Passes.Count; i++)
@@ -372,17 +381,13 @@ public sealed partial class MigotoEmitter
             string passName = $"SkinPass_{groupName}{SkinTail(i)}";
             while (!usedNames.Add(passName)) passName += "_";
             OpenTextureOverride(P, passName, pass.PassHash);
-            string test = $"if vb2 == {tag.Value} && @so0 != 0\n";
-            foreach (var r in group) P.Append(test).Append(SkinPassWork(r, i));
-            P.Append('\n');
+            EmitPass($"if vb2 == {tag.Value} && @so0 != 0\n", i);
             if (pass.ShapedHash is { } shaped)
             {
                 string shapedName = $"SkinPassShaped_{groupName}{SkinTail(i)}";
                 while (!usedNames.Add(shapedName)) shapedName += "_";
                 OpenTextureOverride(P, shapedName, shaped);
-                string shapedTest = $"if vb1 == {tags[pass.Stream1Hash!].Value} && vb2 == {tag.Value} && @so0 != 0\n";
-                foreach (var r in group) P.Append(shapedTest).Append(SkinPassWork(r, i));
-                P.Append('\n');
+                EmitPass($"if vb1 == {tags[pass.Stream1Hash!].Value} && vb2 == {tag.Value} && @so0 != 0\n", i);
             }
         }
         return P.ToString();

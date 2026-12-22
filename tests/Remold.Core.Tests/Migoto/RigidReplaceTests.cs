@@ -391,7 +391,7 @@ public partial class RigidReplaceTests : IDisposable
         AddReplaceTarget(p);
 
         var r = ReleasedBuild.Build(p, env, _out);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
 
         // the vanilla draw is suppressed and the donor drawn in its place, at BOTH shipped tiers
         Assert.Contains($"[TextureOverride_Rigid_crate_frame]\nhash = {lod0Hash}\nmatch_priority = 0\n{ModBuilderTests.DrawGuard(ini, lod0Hash)}", ini);
@@ -425,7 +425,7 @@ public partial class RigidReplaceTests : IDisposable
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.Contains("run = CommandListRigidS1_crate_frame\n",
             TierSection(ini, "[TextureOverride_Rigid_crate_frame_DrawS1]"));
         Assert.DoesNotContain("[TextureOverride_Rigid_crate_frame_DrawS0]", ini);
@@ -446,7 +446,7 @@ public partial class RigidReplaceTests : IDisposable
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.Contains("run = CommandListRigid_crate_frame\n", ini);
         Assert.Equal(1, ini.Split("drawindexed = ").Length - 1);
         Assert.DoesNotContain("drawindexed = 0,", ini);
@@ -472,7 +472,7 @@ public partial class RigidReplaceTests : IDisposable
         Assert.Contains(r.Diagnostics, d => d.Contains($"{Tier}: 0→none unresolved"));
 
         // the tier's own section still suppresses the vanilla draw, and issues no donor draw at all
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         string tierSection = ini[ini.IndexOf($"hash = {lod1Hash}", StringComparison.Ordinal)..];
         tierSection = tierSection[..tierSection.IndexOf("\n[", StringComparison.Ordinal)];
         Assert.Contains("handling = skip", tierSection);
@@ -505,7 +505,7 @@ public partial class RigidReplaceTests : IDisposable
         Assert.Matches(CatalogShape.Of(CoreStrings.BuildTierNoPlace(CoreStrings.BuildDetailLevelFurthest,
             CatalogShape.Any, CoreStrings.BuildMaterialNamed("m_frame"))), warning);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         // at the tier the matched range draws at the position binding its material, and the unmatched
         // range draws at no position of that tier
         AssertTierRuns(ini, tierPosition: 0, donorRange: 1);
@@ -657,7 +657,7 @@ public partial class RigidReplaceTests : IDisposable
             CatalogShape.Any)), warning);
         Assert.DoesNotContain(r.Warnings, NoPlace.IsMatch);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         // the tier's own section still runs the whole donor behind the guard, and no per-range sections
         // are minted for it
         Assert.Contains("run = CommandListRigid_crate_frame\n",
@@ -692,7 +692,7 @@ public partial class RigidReplaceTests : IDisposable
         AddReplaceTarget(p);
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
 
         int frame = MigotoEmitter.RetexTag(_frameTexHash), panel = MigotoEmitter.RetexTag(_panelTexHash);
         string v = $"zz_tw_{ModBuilderTests.SelectorKey(ini, lod0Hash)}";
@@ -720,7 +720,7 @@ public partial class RigidReplaceTests : IDisposable
         AddReplaceTarget(p);
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
 
         Assert.DoesNotContain("CustomShaderRecover", ini);
         Assert.DoesNotContain("CustomShaderConvert", ini);
@@ -748,7 +748,7 @@ public partial class RigidReplaceTests : IDisposable
         AddReplaceTarget(p);
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
 
         Assert.Contains($"[TextureOverride_Skin_crate_frame]\nhash = {lod0Hash}\nmatch_priority = 0\n{ModBuilderTests.DrawGuard(ini, lod0Hash)}", ini);
         Assert.Contains($"[TextureOverride_Skin_crate_frame_1]\nhash = {lod1Hash}\nmatch_priority = 0\n", ini);
@@ -775,7 +775,7 @@ public partial class RigidReplaceTests : IDisposable
         AddReplaceTarget(p);
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
 
         Assert.Contains($"[TextureOverride_Skin_crate_frame]\nhash = {lod0Hash}\nmatch_priority = 0\n{ModBuilderTests.DrawGuard(ini, lod0Hash)}", ini);
         Assert.Contains("[TextureOverride_SkinPass_crate_frame]", ini);
@@ -801,7 +801,7 @@ public partial class RigidReplaceTests : IDisposable
         });
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
 
         // the draw list saves the ps-t range, probes for the slot, binds the encoded map, and restores
         Assert.Contains("Resource_SaveT0 = ref ps-t0", ini);
@@ -826,7 +826,7 @@ public partial class RigidReplaceTests : IDisposable
 
         var result = ReleasedBuild.Build(project, env, _out, zip: false);
 
-        string ini = File.ReadAllText(Path.Combine(result.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(result.OutDir);
         Assert.Contains($"filter_index = {MigotoEmitter.FilterBlend}", ini);
         Assert.Contains("$zz_slot_b = -1", ini);
         Assert.Contains("ps-t2 = Resource_Tex0", ini);
@@ -854,7 +854,7 @@ public partial class RigidReplaceTests : IDisposable
         });
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
 
         Assert.StartsWith("; Generated by Doll Remolding Lab test-1.0.\n; Replaces the meshes of 2 parts.\n"
             + "; crate_frame's replacement is drawn in place of the original without per-vertex\n"
@@ -944,7 +944,7 @@ public partial class RigidReplaceTests : IDisposable
                 Scoped(stock, NewDds(), ("aaaa0001", "crate_frame_lod0"), ("aaaa0002", "crate_frame_lod1")),
             },
         });
-        string ini = File.ReadAllText(Path.Combine(_out, "mod.ini"));
+        string ini = BuiltIni.Read(_out);
 
         // the tag ships, and the scoped retexture minted no section of its own
         Assert.Contains($"[TextureOverride_RetexTag_{stock}]", ini);
@@ -990,7 +990,7 @@ public partial class RigidReplaceTests : IDisposable
             },
             ScopedRetextures = new[] { Scoped(stock, NewDds(), ("bbbb0001", "crate_lid_lod0")) },
         });
-        string ini = File.ReadAllText(Path.Combine(_out, "mod.ini"));
+        string ini = BuiltIni.Read(_out);
 
         Assert.Contains("[TextureOverride_Rigid_crate_frame]\nhash = aaaa0001\nmatch_priority = 0\n", ini);
         Assert.Contains("[TextureOverride_RetexScope_crate_lid_lod0]\nhash = bbbb0001\nmatch_priority = 0\n", ini);
@@ -1036,7 +1036,7 @@ public partial class RigidReplaceTests : IDisposable
         };
 
         emitter.Build(req);
-        string ini = File.ReadAllText(Path.Combine(_out, "mod.ini"));
+        string ini = BuiltIni.Read(_out);
 
         Assert.Contains("[TextureOverride_Rigid_c_t]\nhash = aaaa0001\nmatch_priority = 0\n", ini);
         Assert.Contains("[TextureOverride_Rigid_c_t_1]\nhash = aaaa0002\nmatch_priority = 0\n", ini);
@@ -1118,7 +1118,7 @@ public partial class RigidReplaceTests : IDisposable
                 },
             },
         });
-        return File.ReadAllText(Path.Combine(_out, "mod.ini"));
+        return BuiltIni.Read(_out);
     }
 
     [Fact]
@@ -1232,7 +1232,7 @@ public partial class RigidReplaceTests : IDisposable
         p.SetChangeKey("Crate", "CrateMk2", Part, EditVerbs.Replace, "F8", hideWhenOff: true);
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
 
         Assert.Contains("if $zz_key_f6 == 0\nhandling = skip\nendif\n"
             + "if $zz_key_f6 == 0\nif $zz_key_f8 == 0\nrun = CommandListRigid_crate_frame\nendif\nendif\n", ini);
@@ -1253,7 +1253,7 @@ public partial class RigidReplaceTests : IDisposable
         p.SetChangeKey("Crate", "CrateMk2", Part, EditVerbs.Replace, "F8");
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
 
         Assert.Contains("if $zz_key_f6 == 0\nif $zz_key_f8 == 0\n"
             + "handling = skip\nrun = CommandListRigid_crate_frame\nendif\nendif\n", ini);
@@ -1272,7 +1272,7 @@ public partial class RigidReplaceTests : IDisposable
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
         // The hide answers the part, so the build never emits the rigid replacement's own section for it
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.Contains($"hash = {lod0Hash}", ini);
         Assert.DoesNotContain("CommandListRigid", ini);
         ModBuilderTests.AssertNoDuplicateSections(ini);

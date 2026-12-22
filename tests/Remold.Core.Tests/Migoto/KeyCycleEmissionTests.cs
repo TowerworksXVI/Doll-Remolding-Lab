@@ -28,7 +28,7 @@ public class KeyCycleEmissionTests : IDisposable
     private static void Golden(string outDir, string name)
     {
         bool regold = Environment.GetEnvironmentVariable("REMOLD_REGOLD") == "1";
-        string emitted = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string emitted = BuiltIni.Read(outDir);
         HlslCheck.EveryShaderCompilesClean(emitted, outDir);
         string path = Path.Combine(GoldenDir(), name);
         if (regold)
@@ -82,7 +82,7 @@ public class KeyCycleEmissionTests : IDisposable
             Pipelines = pipelines,
             KeyCycles = new[] { new KeyCycle("F7", 3, 0) },
         });
-        ModBuilderTests.AssertNoDuplicateSections(File.ReadAllText(Path.Combine(outDir, "mod.ini")));
+        ModBuilderTests.AssertNoDuplicateSections(BuiltIni.Read(outDir));
         return outDir;
     }
 
@@ -145,7 +145,7 @@ public class KeyCycleEmissionTests : IDisposable
                 new HiddenFlag("vesna_ssr01_body", new[] { new KeyRef("F8", 1) }),
             },
         });
-        ModBuilderTests.AssertNoDuplicateSections(File.ReadAllText(Path.Combine(outDir, "mod.ini")));
+        ModBuilderTests.AssertNoDuplicateSections(BuiltIni.Read(outDir));
         return outDir;
     }
 
@@ -162,7 +162,7 @@ public class KeyCycleEmissionTests : IDisposable
     [Fact]
     public void A_three_state_group_declares_one_variable_and_steps_it_through_its_cycle()
     {
-        string ini = File.ReadAllText(Path.Combine(RunCycleBuild(), "mod.ini"));
+        string ini = BuiltIni.Read(RunCycleBuild());
 
         Assert.Single(Regex.Matches(ini, Regex.Escape("global $zz_key_f7 = ")));
         Assert.Contains("global $zz_key_f7 = 0\n", ini);
@@ -180,7 +180,7 @@ public class KeyCycleEmissionTests : IDisposable
     [Fact]
     public void Each_position_of_the_cycle_gates_its_own_content()
     {
-        string ini = File.ReadAllText(Path.Combine(RunCycleBuild(), "mod.ini"));
+        string ini = BuiltIni.Read(RunCycleBuild());
         string section = Section(ini, "[TextureOverride_Cap_beta]");
 
         for (int state = 0; state < 3; state++)
@@ -201,7 +201,7 @@ public class KeyCycleEmissionTests : IDisposable
     [Fact]
     public void A_stacked_hide_recomputes_its_flag_at_load_and_after_every_press()
     {
-        string ini = File.ReadAllText(Path.Combine(RunStackedHideBuild(), "mod.ini"));
+        string ini = BuiltIni.Read(RunStackedHideBuild());
 
         Assert.Contains("global $zz_hid_vesna_ssr01_body = 0\n", ini);
         // the run sits after the key declarations, so the flag is computed from the positions just written
@@ -220,7 +220,7 @@ public class KeyCycleEmissionTests : IDisposable
     [Fact]
     public void A_stacked_hide_gates_the_draw_on_its_flag_and_suppresses_the_vanilla_beside_it()
     {
-        string ini = File.ReadAllText(Path.Combine(RunStackedHideBuild(), "mod.ini"));
+        string ini = BuiltIni.Read(RunStackedHideBuild());
         string section = Section(ini, "[TextureOverride_Cap_beta]");
 
         // the content's own position, then the flag: an ordinal test either way, no negation form needed
@@ -252,7 +252,7 @@ public class KeyCycleEmissionTests : IDisposable
     [Fact]
     public void A_stacked_hide_suppresses_the_hidden_parts_tiers_as_well_as_its_lod0()
     {
-        string ini = File.ReadAllText(Path.Combine(RunStackedHideBuild(), "mod.ini"));
+        string ini = BuiltIni.Read(RunStackedHideBuild());
         string tier = Section(ini, "[TextureOverride_Cap_beta_lod1]");
 
         // this pipeline's own gate, exactly as at lod0
@@ -273,7 +273,7 @@ public class KeyCycleEmissionTests : IDisposable
     [Fact]
     public void A_tier_of_an_unhidden_pool_part_carries_only_its_pipelines_own_gate()
     {
-        string ini = File.ReadAllText(Path.Combine(RunStackedHideBuild(), "mod.ini"));
+        string ini = BuiltIni.Read(RunStackedHideBuild());
         string tier = Section(ini, "[TextureOverride_Cap_alpha_lod1]");
 
         Assert.Contains("if $zz_key_f6 == 0\nif $zz_key_f7 == 0\n"
@@ -331,7 +331,7 @@ public class KeyCycleEmissionTests : IDisposable
             KeyCycles = new[] { new KeyCycle("F8", 2, 0) },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         foreach (var name in new[] { "[TextureOverride_Cap_beta]", "[TextureOverride_Cap_beta_lod1]" })
         {
             string section = Section(ini, name);
@@ -379,7 +379,7 @@ public class KeyCycleEmissionTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.Contains("global $zz_shw_vesna_ssr01_body = 0\n", ini);
         Assert.Contains("global $zz_key_f7 = 0\nrun = CommandListRecomputeHidden\n", ini);
         Assert.Contains("[CommandListRecomputeHidden]\n$zz_shw_vesna_ssr01_body = 0\n"

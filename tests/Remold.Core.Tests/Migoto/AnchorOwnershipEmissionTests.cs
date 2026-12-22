@@ -107,7 +107,7 @@ public class AnchorOwnershipEmissionTests : IDisposable
 
         // alpha's rows reach the anchor's space through the shared bone, recovered live at alpha's draw
         Assert.DoesNotContain(result.Diagnostics, d => d.Contains("shares no sound bone"));
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.Contains("run = CustomShaderRecover_alpha_swap", ini);
     }
 }

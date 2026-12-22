@@ -46,7 +46,7 @@ public class BuildWatermarkTests
 
             ModBuilder.StampCoreBuild(root);
 
-            string ini = File.ReadAllText(Path.Combine(root, "mod.ini")).Replace("\r\n", "\n");
+            string ini = BuiltIni.Read(root).Replace("\r\n", "\n");
             Assert.StartsWith(Header + MarkerPrefix + CoreBuildIdentity.ShortHash + "\n\n[Present]\n", ini,
                 StringComparison.Ordinal);
         }
@@ -73,7 +73,7 @@ public class BuildWatermarkTests
     internal static void AssertStamped(ModBuilder.Result result, bool expectRepair = true)
     {
         string expected = MarkerPrefix + CoreBuildIdentity.ShortHash;
-        string ini = File.ReadAllText(Path.Combine(result.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(result.OutDir);
         AssertOneMarker(ini, expected);
 
         string gf2mod = Path.Combine(result.OutDir, "gf2mod.json");

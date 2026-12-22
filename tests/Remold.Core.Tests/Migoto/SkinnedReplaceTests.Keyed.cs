@@ -99,11 +99,12 @@ public partial class SkinnedReplaceTests
     public void Two_skinned_answers_of_one_part_emit_the_pinned_text_contract()
     {
         string outDir = RunKeyedEmitterBuild();
-        string emitted = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string emitted = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(emitted);
         ModBuilderTests.AssertEveryReferencedFileShips(emitted, outDir);
         PostCheckScan.AssertNone(emitted);
-        Assert.True(emitted.All(c => c < 128), "the emitted ini is not ASCII");
+        Assert.True(emitted.Replace(GuardedSkinning.Folder, "").Replace("\U0001000A", "").All(c => c < 128),
+            "the emitted ini holds more than the guard's own non-ASCII text");
 
         bool regold = Environment.GetEnvironmentVariable("REMOLD_REGOLD") == "1";
         string goldenPath = Path.Combine(GoldenDir(), "mod_skinned_keyed.ini");
@@ -116,7 +117,7 @@ public partial class SkinnedReplaceTests
     [Fact]
     public void Each_skinned_answer_is_skinned_into_its_own_pools_at_one_pass_section_per_level()
     {
-        string ini = File.ReadAllText(Path.Combine(RunKeyedEmitterBuild(), "mod.ini"));
+        string ini = BuiltIni.Read(RunKeyedEmitterBuild());
 
         foreach (var (pass, tail) in new[] { ("5a5a0001", ""), ("5a5a0002", "_1") })
         {
@@ -125,10 +126,10 @@ public partial class SkinnedReplaceTests
             int tag = MigotoEmitter.RetexTag(tail.Length == 0 ? "5b5b0001" : "5b5b0002");
             // each answer's own work, its own donor drawn into its own pool, neither under a key
             Assert.Equal($"[TextureOverride_SkinPass_body{tail}]\nhash = {pass}\nmatch_priority = 0\n"
-                + PassBody(tag, $"PoolSkin_body_s0{tail}", "$zz_copy_body_s0", "Resource_SkinVB0_body_s0",
-                    $"Resource_SkinData_body_s0{tail}", 8).TrimEnd('\n') + "\n"
-                + PassBody(tag, $"PoolSkin_body_s1{tail}", "$zz_copy_body_s1", "Resource_SkinVB0_body_s1",
-                    $"Resource_SkinData_body_s1{tail}", 10), section);
+                + GuardedPass(PassWork(tag, $"PoolSkin_body_s0{tail}", "$zz_copy_body_s0", "Resource_SkinVB0_body_s0",
+                    $"Resource_SkinData_body_s0{tail}", 8)
+                + PassWork(tag, $"PoolSkin_body_s1{tail}", "$zz_copy_body_s1", "Resource_SkinVB0_body_s1",
+                    $"Resource_SkinData_body_s1{tail}", 10)), section);
             Assert.Contains($"[PoolSkin_body_s0{tail}]\n", ini);
             Assert.Contains($"[PoolSkin_body_s1{tail}]\n", ini);
         }
@@ -140,7 +141,7 @@ public partial class SkinnedReplaceTests
     [Fact]
     public void One_section_per_draw_chooses_the_answer_by_the_key_and_the_scoped_bind_reads_both_skips()
     {
-        string ini = File.ReadAllText(Path.Combine(RunKeyedEmitterBuild(), "mod.ini"));
+        string ini = BuiltIni.Read(RunKeyedEmitterBuild());
 
         // the routed full-detail draw: each answer's skip under its own key position and its own pool's mark,
         // one shared skip for the hiding position, and its routed draws under the same gates
@@ -198,7 +199,7 @@ public partial class SkinnedReplaceTests
         var r = ReleasedBuild.Build(NewProject(), env, Path.Combine(_root, $"{folder}-{mode}"), zip: false,
             mode: mode, adapted: project => project.Answers(
                 new TargetPart { Subject = "Bodyx", Outfit = "BodyxSSR01", RendererSlot = Part }, "F7", donors, states));
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, r.OutDir);
         PostCheckScan.AssertNone(ini);
@@ -214,7 +215,7 @@ public partial class SkinnedReplaceTests
 
         var r = BuildAnswers(env, new[] { new[] { "A" }, new[] { "B" } });
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         foreach (var (tail, h) in new[] { ("", Hashes("k0.bundle", Part)), ("_1", Hashes("k1.bundle", Tier)) })
         {
             int tag2 = MigotoEmitter.RetexTag($"{h.Vb2:x8}");
@@ -223,13 +224,13 @@ public partial class SkinnedReplaceTests
                 body(tag2, $"PoolSkin_bodyx_body_{sfx}{tail}", $"$zz_copy_bodyx_body_{sfx}",
                     $"Resource_SkinVB0_bodyx_body_{sfx}", $"Resource_SkinData_bodyx_body_{sfx}{tail}", 6);
             string Shaped(int t2, string pool, string copy, string vb0, string skin, int verts) =>
-                ShapedPassBody(tag1, t2, pool, copy, vb0, skin, verts);
+                ShapedPassWork(tag1, t2, pool, copy, vb0, skin, verts);
             // with no blend shape active, and with one: each answer's work under the same test, in turn
             Assert.Equal(new[] { $"[TextureOverride_SkinPass_bodyx_body{tail}]\nhash = {h.Vb0Content:x8}\n"
-                + "match_priority = 0\n" + Work("s0", PassBody).TrimEnd('\n') + "\n" + Work("s1", PassBody) },
+                + "match_priority = 0\n" + GuardedPass(Work("s0", PassWork) + Work("s1", PassWork)) },
                 SectionsOn(ini, $"{h.Vb0Content:x8}"));
             Assert.Equal(new[] { $"[TextureOverride_SkinPassShaped_bodyx_body{tail}]\nhash = {h.Vb0:x8}\n"
-                + "match_priority = 0\n" + Work("s0", Shaped).TrimEnd('\n') + "\n" + Work("s1", Shaped) },
+                + "match_priority = 0\n" + GuardedPass(Work("s0", Shaped) + Work("s1", Shaped)) },
                 SectionsOn(ini, $"{h.Vb0:x8}"));
             Assert.Single(SectionsOn(ini, $"{h.Vb1:x8}"));
             Assert.Single(SectionsOn(ini, $"{h.Vb2:x8}"));
@@ -246,7 +247,7 @@ public partial class SkinnedReplaceTests
 
         var r = BuildAnswers(env, new[] { new[] { "A" }, NoAnswer, new[] { "B" }, new[] { "C" } }, extraAnswers: 2);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         foreach (string hash in new[] { $"{Hashes("k0.bundle", Part).Ib:x8}", $"{Hashes("k1.bundle", Tier).Ib:x8}" })
             Assert.Equal(new[] { "0: skipped + _s0", "1: drawn", "2: skipped + _s2", "3: skipped + _s3" },
                 GateWalk.Table(ini, hash, "zz_key_f7", 4, AnswerOf));
@@ -267,7 +268,7 @@ public partial class SkinnedReplaceTests
     {
         var env = MakeEnv();
         var built = BuildAnswers(env, new[] { new[] { "A" }, new[] { "B" } }, mode: first, folder: "first");
-        string firstIni = File.ReadAllText(Path.Combine(built.OutDir, "mod.ini"));
+        string firstIni = BuiltIni.Read(built.OutDir);
 
         var inspection = ModImport.Inspect(built.OutDir, gameFilesRead: true, _temp);
         Assert.Null(inspection.Refusal?.Message);
@@ -289,7 +290,7 @@ public partial class SkinnedReplaceTests
         var rebuilt = ModBuilder.Build(AuthoredBuildExecution.Create(imported, plan), env,
             Path.Combine(_root, $"second-{first}-{second}"), log: null, zip: false, mode: second);
 
-        string ini = File.ReadAllText(Path.Combine(rebuilt.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(rebuilt.OutDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, rebuilt.OutDir);
         PostCheckScan.AssertNone(ini);

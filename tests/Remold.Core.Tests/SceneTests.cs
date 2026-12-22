@@ -277,7 +277,7 @@ public sealed class SceneTests
 
         string built = GameModelTests.BuildInto(vm, install.Vfs, game.At("built"), game.At("caches"));
 
-        string ini = File.ReadAllText(Path.Combine(built, "mod.ini"));
+        string ini = Migoto.BuiltIni.Read(built);
         var bytes = install.Vfs.TryDeobfuscateLogical(SceneBundleName)!;
         string ib = BufferHash.Compute(bytes, "rock", new MeshSelector(install.Rock, null, 1)).Ib.ToString("x8");
         Assert.Contains($"hash = {ib}", ini, StringComparison.Ordinal);
@@ -321,7 +321,7 @@ public sealed class SceneTests
 
         // one section on the wall's own index buffer: the game's draw is skipped and the new buffers are
         // drawn in its place, with no bone of any model to pose them by
-        string ini = File.ReadAllText(Path.Combine(built, "mod.ini"));
+        string ini = Migoto.BuiltIni.Read(built);
         string ib = BufferHash.Compute(install.Vfs.TryDeobfuscateLogical(MeshBundleName)!, "wall",
             new MeshSelector(install.Wall)).Ib.ToString("x8");
         string section = ini.Split((char)10 + "[").Single(part => part.StartsWith("TextureOverride_Rigid", StringComparison.Ordinal));

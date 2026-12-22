@@ -67,7 +67,7 @@ public class TieUnderlayEmissionTests : IDisposable
         string shader = File.ReadAllText(Path.Combine(outDir, "tiefill_alpha_swap.hlsl"));
         Assert.Contains("static const uint2 PAIR[1] = { uint2(0,1) };", shader);
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         Assert.Contains("[CustomShaderTie_alpha_swap]\ncs = tiefill_alpha_swap.hlsl\n"
                       + "cs-t0 = copy Resource_PaletteConv_swap\n"
@@ -105,7 +105,7 @@ public class TieUnderlayEmissionTests : IDisposable
         Assert.Contains("static const uint PAIRS=0, SEEDS=1;", shader);
         Assert.Contains("static const uint  SEED[1] = { 0 };", shader);
         Assert.Contains("if $zz_gate_src_alpha == 0\nrun = CustomShaderTie_alpha_swap\nendif\n",
-            File.ReadAllText(Path.Combine(outDir, "mod.ini")));
+            BuiltIni.Read(outDir));
         Assert.Contains(result.Diagnostics,
             d => d.Contains("bone 'hand' has no anchor-owned skeleton ancestor"));
     }
@@ -121,7 +121,7 @@ public class TieUnderlayEmissionTests : IDisposable
         Assert.Contains(result.Diagnostics, d => d.Contains("0x00000065") && d.Contains("no skeleton path"));
         // the recover gate still stands: absence of ties never re-opens the poisoned-copy route
         Assert.Contains("if $zz_gate_src_alpha == 1\nrun = CustomShaderRecover_alpha_swap\nendif\n",
-            File.ReadAllText(Path.Combine(outDir, "mod.ini")));
+            BuiltIni.Read(outDir));
     }
 
     [Fact]
@@ -135,7 +135,7 @@ public class TieUnderlayEmissionTests : IDisposable
             [C] = "root",
         }, new[] { new PoolTier("alpha", "alpha_lod1", "lod1", at, "aaaa0002") }));
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         // ONE latch per part: the tie fires on its complement, so no mesh-up/mesh-down state can run
         // neither the recover nor the fill

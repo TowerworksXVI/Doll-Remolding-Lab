@@ -47,6 +47,7 @@ internal static class GateWalk
                 && !s.Contains("\nmatch_first_index", StringComparison.Ordinal)
                 && !s.Contains("\nfilter_index", StringComparison.Ordinal)
                 && !s.StartsWith("[TextureOverride_SkinPass", StringComparison.Ordinal)
+                && !s.StartsWith("[TextureOverride_GpuSkinningOff", StringComparison.Ordinal)
                 && !Regex.IsMatch(s, @"^\[TextureOverride_\w+_Scope\]"))
             .ToList();
         return Assert.Single(owners);

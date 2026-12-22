@@ -1,13 +1,23 @@
 [
   {
+    "path": "DISABLED_GPU_\u81EA\u52A8/gpu.ini",
+    "length": 2901,
+    "sha256": "604419cfec11b2714438553d90abe5e9209618eee31d5e27e5b204ce155fee6c"
+  },
+  {
     "path": "gf2mod.json",
     "length": 837,
     "sha256": "727e66b4f6802e26a58a0ca56cedb1d9cdca49742eb824af6d0c34c11ec705ec"
   },
   {
+    "path": "gpu_skinning_notice.hlsl",
+    "length": 1037,
+    "sha256": "be8b49a17b9f554d1b9c63cdf0b20ce47268a595a1ec06c210f0ef7ac2ded8e5"
+  },
+  {
     "path": "mod.ini",
-    "length": 3885,
-    "sha256": "d2ce9b5cff7c74378e1af6c0d30fd0a2c11f6c1d39d71f388b8e69207ae0acef"
+    "length": 2826,
+    "sha256": "1561b80d8416e92e6596e5fb8fac9a7d4e9a891347791223926bec095afaf91a"
   },
   {
     "path": "repair.json",

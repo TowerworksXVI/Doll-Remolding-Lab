@@ -388,7 +388,7 @@ public class OperatorConditioningTests : IDisposable
         // A part replaced on its own bones recovers inside its per-copy palette pass, which is stamped with
         // the same operator body the recover shader carries.
         string hlsl = File.ReadAllText(Path.Combine(outDir, "pose_palette_size_swap.hlsl"));
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         if (!slims)
         {
             Assert.Contains($"static const uint N={verts}", hlsl);
@@ -601,7 +601,7 @@ public class OperatorConditioningTests : IDisposable
 
         string hlsl = File.ReadAllText(Path.Combine(outDir, "pose_palette_pair_swap.hlsl"));
         Assert.Contains("Off    : register(t4)", hlsl);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.Contains("[Resource_pair_Off]", ini);
         Assert.Contains("ps-t4 = Resource_pair_Off", ini);
     }

@@ -23,7 +23,7 @@ internal static class DdsWriter
     public const int HeaderBytes = 4 + 124 + 20;
 
     public const uint R16G16B16A16_FLOAT = 10, R8G8B8A8_UNORM = 28, R8G8B8A8_UNORM_SRGB = 29,
-        BC7_UNORM = 98, BC7_UNORM_SRGB = 99;
+        R8_UNORM = 61, BC7_UNORM = 98, BC7_UNORM_SRGB = 99;
 
     /// <summary>True for the block-compressed tags this writer emits: their header field is a
     /// whole-level byte count, where the uncompressed ones use a row pitch.</summary>
@@ -36,6 +36,7 @@ internal static class DdsWriter
     {
         R16G16B16A16_FLOAT => 8,
         R8G8B8A8_UNORM or R8G8B8A8_UNORM_SRGB => 4,
+        R8_UNORM => 1,
         _ => 0,
     };
 

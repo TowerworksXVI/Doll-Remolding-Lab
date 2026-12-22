@@ -87,7 +87,7 @@ public partial class ModBuilderTests
         var result = ModBuilder.Build(AuthoredBuildExecution.Create(project, plan), env, _out, zip: false,
             mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(result.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(result.OutDir);
         AssertNoDuplicateSections(ini);
         Assert.Equal(1, CountOf(ini, "[ShaderOverride_MaterialPass_" + colorHash + "]"));
         Assert.Contains("hash = " + colorHash + "\nfilter_index = 12486895", ini);
@@ -155,7 +155,7 @@ public partial class ModBuilderTests
                 project => LongCycle(project, Slot("c_vesna01_body_lod0"), "F7")),
             env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         // the key cycles three positions and launches at the first
         Assert.Contains("global $zz_key_f7 = 0\n", ini);
         Assert.Contains("if $zz_key_f7 == 3\n", ini);
@@ -191,7 +191,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.Contains("global $zz_key_f7 = 0\n", ini);
         // two positions, stepped and wrapped the one way every key is
         Assert.Contains("$zz_key_f7 = $zz_key_f7 + 1\nif $zz_key_f7 == 2\n$zz_key_f7 = 0\nendif\n", ini);
@@ -219,7 +219,7 @@ public partial class ModBuilderTests
             Slot("c_vesna01_mate_lod0"), Slot("c_vesna01_body_lod0"), "F7")), env, _out, zip: false,
                 mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         const string flag = "$zz_shw_vesna_vesnassr01_c_vesna01_mate_lod0";
         // declared at load, beside the key it is computed from
         Assert.Contains($"global {flag} = 0\n", ini);
@@ -262,7 +262,7 @@ public partial class ModBuilderTests
             Slot("c_vesna01_body_lod0"), Slot("c_vesna01_mate_lod0"), "F7")), env, _out, zip: false,
                 mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         const string flag = "$zz_shw_vesna_vesnassr01_c_vesna01_body_lod0";
         Assert.Contains($"global {flag} = 0\n", ini);
         Assert.Contains($"{flag} = 0\nif $zz_key_f7 == 0\n{flag} = 1\nendif\n"
@@ -300,7 +300,7 @@ public partial class ModBuilderTests
         var shipped = Directory.GetFiles(r.OutDir, "combined_ib_*.buf").Select(Path.GetFileName).ToList();
         Assert.Equal(new[] { "combined_ib_vesna_body_s0_2.buf", "combined_ib_vesna_body_s1_3.buf" },
             shipped.OrderBy(name => name, StringComparer.Ordinal));
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         // both answers really do stand on a content flag rather than a position term — the shape whose
         // pipelines a name read off the position term alone cannot tell apart
         Assert.Equal(2, Regex.Matches(ini, @"global \$zz_shw_").Count);
@@ -326,7 +326,7 @@ public partial class ModBuilderTests
         Assert.Equal(new[] { "combined_ib_vesna_body_s0.buf", "combined_ib_vesna_body_s1.buf" },
             shipped.OrderBy(name => name, StringComparer.Ordinal));
         // one position each, so neither answer mints a content flag and the name is the position itself
-        Assert.DoesNotContain("$zz_shw_", File.ReadAllText(Path.Combine(r.OutDir, "mod.ini")));
+        Assert.DoesNotContain("$zz_shw_", BuiltIni.Read(r.OutDir));
     }
 
     /// <summary>A part with ONE answer. Route: the same. Its shipped files carry no state in their names,
@@ -374,7 +374,7 @@ public partial class ModBuilderTests
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
         Assert.Single(Directory.GetFiles(r.OutDir, "donor_*.dds"));
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.Equal(1, CountOf(ini, "[Resource_Tex0]"));
         Assert.DoesNotContain("Resource_Tex1", ini);
         // the first submesh binds that one resource and the second, wanting the same, rebinds nothing
@@ -411,7 +411,7 @@ public partial class ModBuilderTests
 
         // both maps ship, and the anchor's own normal is tagged so the authored one has a slot to bind at
         Assert.Equal(2, Directory.GetFiles(r.OutDir, "donor_*.dds").Length);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.Contains($"filter_index = {MigotoEmitter.FilterNormal}", ini);
         Assert.DoesNotContain(r.Warnings, w => w.Contains("No original normal on ") && w.Contains("could be matched to a texture slot"));
 
@@ -459,7 +459,7 @@ public partial class ModBuilderTests
         Assert.True(File.Exists(Path.Combine(r.OutDir, "neutral_n.dds")));
         Assert.True(File.Exists(Path.Combine(r.OutDir, "neutral_rmo.dds")));
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         string list = ini[ini.IndexOf("[CommandListDraw_", StringComparison.Ordinal)..];
         var chunks = list.Split("drawindexed");
         string second = chunks[1][(chunks[1].IndexOf('\n') + 1)..];
@@ -497,7 +497,7 @@ public partial class ModBuilderTests
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
         Assert.Single(Directory.GetFiles(r.OutDir, "donor_*.dds"));
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.Contains($"filter_index = {MigotoEmitter.FilterRmo}", ini);
         Assert.DoesNotContain(r.Warnings, w => w.Contains("No original RMO on ") && w.Contains("could be matched to a texture slot"));
 
@@ -535,7 +535,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         string list = ini[ini.IndexOf("[CommandListDraw_", StringComparison.Ordinal)..];
         var chunks = list.Split("drawindexed");
         Assert.Contains("if $zz_slot_a == 0\nps-t0 = Resource_Tex0\nendif\n", chunks[0]);
@@ -581,7 +581,7 @@ public partial class ModBuilderTests
         Assert.True(File.Exists(Path.Combine(r.OutDir, "neutral_n.dds")));
         Assert.False(File.Exists(Path.Combine(r.OutDir, "neutral_rmo.dds")));
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         string list = ini[ini.IndexOf("[CommandListDraw_", StringComparison.Ordinal)..];
         var chunks = list.Split("drawindexed");
         Assert.Contains("if $zz_slot_n == 0\nps-t0 = Resource_NeutralN\nendif\n", chunks[0]);
@@ -609,7 +609,7 @@ public partial class ModBuilderTests
 
         var r = ModBuilder.Build(Authored(p, env, _ => { }), env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         string ssr01 = SkinnedKey("s0.bundle", "c_vesna01_body_lod0");
         string alt = SkinnedKey("ssametoken.bundle", "c_vesna01_body_lod0");
@@ -642,7 +642,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.Contains("vesna_body_lod1", ini);
         Assert.DoesNotContain("vesna_body_Fight", ini);
     }
@@ -660,7 +660,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         string ib = SkinnedIb("s0.bundle", "c_vesna01_body_lod0");
         Assert.Contains($"[TextureOverride_Cap_vesna_body]\nhash = {ib}\nmatch_priority = 0\n", ini);
         Assert.Equal("", DrawGuard(ini, ib));
@@ -700,7 +700,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         string expected = slot == "vb1" ? body.Vb1! : body.Vb2!;
         Assert.Equal($"if {slot} == {MigotoEmitter.RetexTag(expected)}\n", DrawGuard(ini, ib));
         Assert.DoesNotContain(slot == "vb1" ? "vb2 ==" : "vb1 ==", ini);
@@ -719,7 +719,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         string shared = SkinnedIb("s0.bundle", "c_vesna01_body_lod0");
         Assert.Equal(SkinnedIb("s2.bundle", "c_vesna01_body2_lod0"), shared);
@@ -764,7 +764,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         string shared = SkinnedIb("s0.bundle", "c_vesna01_body_lod0");
         string v = $"zz_tw_{SelectorKey(ini, shared)}";
@@ -796,7 +796,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         string shared = SkinnedIb("sd1.bundle", "c_vesna01_dress1_lod0");
         Assert.Equal(SkinnedIb("sd2.bundle", "c_vesna01_dress2_lod0"), shared);
@@ -841,7 +841,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         AssertEveryReferencedFileShips(ini, r.OutDir);
         HlslCheck.EveryShaderCompilesClean(ini, r.OutDir);
@@ -867,7 +867,7 @@ public partial class ModBuilderTests
 
         // pooled like any measured part, not held back and not narrow-restricted
         Assert.Contains("pool (vesna_body): c_vesna01_body_lod0 (anchor c_vesna01_body_lod0)", r.Diagnostics);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         AssertEveryReferencedFileShips(ini, r.OutDir);
         HlslCheck.EveryShaderCompilesClean(ini, r.OutDir);
@@ -892,7 +892,7 @@ public partial class ModBuilderTests
         Assert.Contains("pool (vesna_body): c_vesna01_body_lod0 (anchor c_vesna01_body_lod0)", r.Diagnostics);
         Assert.Contains(r.Diagnostics, d => d == "pool (vesna_body): left out: 'c_vesna01_acc_lod0' · "
             + "it stores one influence per vertex, so only a mesh edit on that part itself can use it");
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.DoesNotContain("vesna_acc", ini);
         // every union bone recovered from the body's own draw: the shape only such a pool takes
         Assert.Contains("CustomShaderPosePalette_vesna_body_vesna_body", ini);
@@ -916,7 +916,7 @@ public partial class ModBuilderTests
         // the body tables the shared bone too, so both pool — and the draw lands on the replaced part
         Assert.Contains("pool (vesna_acc): c_vesna01_body_lod0, c_vesna01_acc_lod0 (anchor c_vesna01_acc_lod0)",
             r.Diagnostics);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         AssertEveryReferencedFileShips(ini, r.OutDir);
         HlslCheck.EveryShaderCompilesClean(ini, r.OutDir);
@@ -956,7 +956,7 @@ public partial class ModBuilderTests
 
         Assert.Contains(r.Diagnostics, d =>
             d.Contains("part 'face' excluded from pool derivation") && d.Contains("21 blend shapes"));
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.DoesNotContain("vesna_face", ini);
         AssertNoDuplicateSections(ini);
     }
@@ -1058,7 +1058,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.Contains(r.Infos, i => i.Contains("shares meshes with Karst"));
         AssertNoDuplicateSections(ini);
         Assert.DoesNotContain("[TextureOverride_Witness_", ini);
@@ -1092,7 +1092,7 @@ public partial class ModBuilderTests
             && d.Contains("It is not changed"));
         Assert.DoesNotContain(r.Infos, i => i.Contains("is built alongside"));
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         // The draw section remains because routing/suppression ownership is independent of recovery.
         Assert.Contains($"[TextureOverride_Cap_vesna_cloth]\nhash = {SkinnedIb("sc.bundle", "c_vesna01_cloth_lod0")}\nmatch_priority = 0\n{DrawGuard(ini, SkinnedIb("sc.bundle", "c_vesna01_cloth_lod0"))}", ini);
@@ -1128,7 +1128,7 @@ public partial class ModBuilderTests
 
         Assert.Contains(r.Diagnostics, d => d == "pool (vesna_body): c_vesna01_body_lod0 (anchor c_vesna01_body_lod0)");
         Assert.DoesNotContain(r.Diagnostics, d => d.Contains("is built alongside"));
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         Assert.DoesNotContain("[TextureOverride_Cap_vesna_cloth]", ini);
         // the tier still recovers — the unposed bone cost it nothing
@@ -1278,7 +1278,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         string body = SectionBody(ini, "[TextureOverride_Cap_vesna_body]");
         Assert.All(SkipGuards(body), g =>
         {
@@ -1300,7 +1300,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string body = SectionBody(File.ReadAllText(Path.Combine(r.OutDir, "mod.ini")),
+        string body = SectionBody(BuiltIni.Read(r.OutDir),
             "[TextureOverride_Cap_vesna_body]");
         Assert.NotEmpty(SkipGuards(body));
         Assert.All(SkipGuards(body), g =>
@@ -1359,7 +1359,7 @@ public partial class ModBuilderTests
             Authored(p, env, HideTheBodyFrom("c_vesna01_mate_lod0")), env, _out, zip: false,
             mode: mode);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         // pooled, so the body has no hide section of its own to carry the skip
         Assert.DoesNotContain("[TextureOverride_Hide_", ini);
         // and the hiding position skips it in the one section its draw does own
@@ -1406,7 +1406,7 @@ public partial class ModBuilderTests
             project.Keyed(Slot("c_vesna01_mate_lod0"), "F7").States[1].ActiveEditIds.Add(hide);
         }), env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         // pooled, so the body has no hide section of its own to carry the skip
         Assert.DoesNotContain("[TextureOverride_Hide_", ini);
         var guards = SkipGuards(SectionBody(ini, "[TextureOverride_Cap_vesna_body]"));
@@ -1495,7 +1495,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         string shared = SkinnedIb("sm.bundle", "c_vesna01_mate_lod0");
         Assert.Equal(SkinnedIb("sc.bundle", "c_vesna01_cloth_lod0"), shared);
@@ -1524,7 +1524,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         string tierIb = SkinnedIb("s1.bundle", "c_vesna01_body_lod1");
         Assert.Equal(SkinnedIb("smt.bundle", "c_vesna01_mate_lod1"), tierIb);
@@ -1564,7 +1564,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         Assert.DoesNotContain("[TextureOverride_Witness_", ini);
         // the OUTFIT sighting rides ahead of the guard (either sibling's draw proves the outfit is on
@@ -1655,7 +1655,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         string v = $"zz_tw_{SelectorKey(ini, SkinnedIb("sd1.bundle", "c_vesna01_dress1_lod0"))}";
         string belt1 = SkinnedIb("sb1.bundle", "c_vesna01_belt1_lod0");
@@ -1773,7 +1773,7 @@ public partial class ModBuilderTests
         Assert.Contains(result.Diagnostics, d => d.Contains("pool (") && d.Contains("mate"));
         Assert.DoesNotContain(result.Infos, CatalogShape.Of(
             CoreStrings.BuildReplacementSharesMeshes(CatalogShape.Any, CatalogShape.Any, CatalogShape.Any)).IsMatch);
-        Assert.Contains("$zz_gate_vesnassr01", File.ReadAllText(Path.Combine(result.OutDir, "mod.ini")));
+        Assert.Contains("$zz_gate_vesnassr01", BuiltIni.Read(result.OutDir));
     }
 
     [Fact]
@@ -1796,7 +1796,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         Assert.DoesNotContain("[TextureOverride_RetexScope_", ini);
         // the block landed in the capture section that owns the mate's hash, after its chain lines
@@ -1888,7 +1888,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         AssertEveryReferencedFileShips(ini, r.OutDir);
         HlslCheck.EveryShaderCompilesClean(ini, r.OutDir);
@@ -1926,7 +1926,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         AssertNoDuplicateSections(ini);
         AssertEveryReferencedFileShips(ini, r.OutDir);
         HlslCheck.EveryShaderCompilesClean(ini, r.OutDir);
@@ -1960,7 +1960,7 @@ public partial class ModBuilderTests
             CatalogShape.Of(CoreStrings.EmitterMergedTierWarning(CatalogShape.Any, CatalogShape.Any)).IsMatch);
         var map = File.ReadAllBytes(Path.Combine(r.OutDir, "vesna_mate_lod1_map_vesna_body.buf"));
         AssertSentinelAtCompactBone(map, tierBones, ClothBones[0]);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.DoesNotContain("handling = skip",
             SectionBody(ini, "[TextureOverride_Cap_vesna_mate_lod1]"));
     }
@@ -1985,7 +1985,7 @@ public partial class ModBuilderTests
             "pool (vesna_body): c_vesna01_mate_lod0, c_vesna01_body_lod0",
             StringComparison.Ordinal));
         Assert.Contains(CoreStrings.EmitterMergedTierWarning("body", "'cloth'"), r.Warnings);
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.Contains("[TextureOverride_Cap_vesna_body_lod1]", ini);
         var map = File.ReadAllBytes(Path.Combine(r.OutDir, "vesna_body_lod1_map_vesna_body.buf"));
         AssertSentinelAtCompactBone(map, targetTierBones, ClothBones[0]);
@@ -2011,7 +2011,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         var bodySkips = SkipGuards(SectionBody(ini, "[TextureOverride_Cap_vesna_body]"));
         var mateSkips = SkipGuards(SectionBody(ini, "[TextureOverride_Cap_vesna_mate]"));
         Assert.NotEmpty(bodySkips);
@@ -2065,7 +2065,7 @@ public partial class ModBuilderTests
         var result = ModBuilder.Build(AuthoredBuildExecution.Create(project, plan), env, _out,
             zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(result.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(result.OutDir);
         AssertNoDuplicateSections(ini);
         foreach (string suffix in new[] { "vesna_body", "vesna_mate" })
         {
@@ -2100,7 +2100,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         string sharedIb = SkinnedIb("s0.bundle", "c_vesna01_body_lod0");
         string bodyVb1 = SkinnedVb1("s0.bundle", "c_vesna01_body_lod0");
         Assert.Equal(SkinnedIb("s2.bundle", "c_vesna01_body2_lod0"), sharedIb);
@@ -2162,7 +2162,7 @@ public partial class ModBuilderTests
             AddEditedTexture(p);
         }
         var result = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
-        string ini = File.ReadAllText(Path.Combine(result.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(result.OutDir);
         AssertNoDuplicateSections(ini);
         Assert.DoesNotContain("global $zz_tw_", ini);
         Assert.DoesNotContain(result.Warnings,
@@ -2193,7 +2193,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         var bodySkips = SkipGuards(SectionBody(ini, "[TextureOverride_Cap_vesna_body]"));
         var mateSkips = SkipGuards(SectionBody(ini, "[TextureOverride_Cap_vesna_mate]"));
         Assert.NotEmpty(bodySkips);
@@ -2229,7 +2229,7 @@ public partial class ModBuilderTests
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         string shared = SkinnedIb("smid.bundle", "c_vesna01_body_lodm0");
         Assert.Equal(shared, SkinnedIb("smt.bundle", "c_vesna01_mate_lodm0"));
         Assert.Equal(1, SectionsOn(ini, shared));

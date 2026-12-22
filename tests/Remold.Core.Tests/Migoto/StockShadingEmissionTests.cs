@@ -57,7 +57,7 @@ public class StockShadingEmissionTests : IDisposable
         Directory.CreateDirectory(outDir);
         new MigotoEmitter().BuildOverlaysOnly(outDir, entries: null, hideHashes: hides, modKey: modKey,
             twinGuards: guards, materialPatches: patches, stockDraws: sites);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         return ini;
     }
@@ -85,7 +85,7 @@ public class StockShadingEmissionTests : IDisposable
             new MigotoEmitter { ProgramFilters = () => catalog }.BuildOverlaysOnly(dir, entries: null,
                 stockDraws: new[] { Site() },
                 materialPatches: new[] { Value() with { PixelShaderHashes = hashes } });
-            return File.ReadAllText(Path.Combine(dir, "mod.ini"));
+            return BuiltIni.Read(dir);
         }
 
         var one = Build("one", first, Program, shared);

@@ -2233,7 +2233,7 @@ public static class ModBuilder
             combine &= skinnedWork.Count > 0;
             if (combine) pooledWork.AddRange(skinnedWork);
             replaceWork = pooledWork;
-            var dual = combine ? new DualSkinning(packageName) : null;
+            var dual = combine ? new DualSkinning() : null;
             var gpuSuffixes = new Dictionary<BuildWorkItem, string>();
 
             // hashing a stock texture reads and CRCs its whole mip 0, and one map is commonly bound
@@ -3403,7 +3403,8 @@ public static class ModBuilder
                     new(name, ownSig.Key, Hex(lod0Hashes.Vb0Content, name), Hex(lod0Hashes.Vb2, name),
                         lod0.Stream0Stride, lod0Skin,
                         compiled.Streams.FirstOrDefault(s => s.Stream == Mesh.SkinLayout.SkinStream).Stride,
-                        ShapedHash: lod0Face.Shaped, Stream1Hash: lod0Face.Stream1),
+                        ShapedHash: lod0Face.Shaped, Stream1Hash: lod0Face.Stream1,
+                        CpuPosedHash: lod0Hashes.Vb0.ToString("x8")),
                 };
                 var skinIbs = new HashSet<string>(StringComparer.Ordinal) { ownSig.Key };
                 var claimed = new HashSet<string>(StringComparer.Ordinal) { ownSig.Key };
@@ -3471,7 +3472,8 @@ public static class ModBuilder
                     File.WriteAllBytes(tierSkinFile, tierSkin.Stream);
                     skinTiers.Add(new SkinnedTier(tName, tierSig.Key, Hex(tierHashes.Vb0Content, tName),
                         Hex(tierHashes.Vb2, tName), tier.Stream0Stride, tierSkinFile, tierSkin.Stride,
-                        tierStream0File, tierFace.Shaped, tierFace.Stream1));
+                        tierStream0File, tierFace.Shaped, tierFace.Stream1,
+                        tierHashes.Vb0.ToString("x8")));
                     skinShapes[tierSig.Key] = ShapesOf(tBid, tName, tPid);
                     skinLayouts[tierSig.Key] = new RigidTierLayout(tName, tier.Channels);
                     int mapWarned = warnings.Count;
@@ -4767,6 +4769,8 @@ public static class ModBuilder
                 {
                     Pipelines = pipelines,
                     Dual = dual,
+                    PackageName = packageName,
+                    ModName = string.IsNullOrWhiteSpace(project.Info.Name) ? packageName : project.Info.Name,
                     Rigids = rigids.Count > 0 ? rigids : null,
                     Skinned = skinned.Count > 0 ? skinned : null,
                     OutDir = tmpMod,

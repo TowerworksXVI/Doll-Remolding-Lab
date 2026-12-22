@@ -53,7 +53,7 @@ public sealed class SharedModKeyEmissionTests : IDisposable
             new[] { new RetexEntry("part_base_cccc7777", "cccc7777", dds, new KeyRef("F6", 0)) },
             hideHashes: null, modKey: "F6");
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.Contains("hash = cccc7777\nmatch_priority = 0\nif $zz_key_f6 == 0\nthis = ", ini);
         Assert.DoesNotContain("if $zz_key_f6 == 0\nif $zz_key_f6 ==", ini);
     }
@@ -115,7 +115,7 @@ public sealed class SharedModKeyEmissionTests : IDisposable
             },
             hideHashes: null, modKey: modKey);
 
-        return File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        return BuiltIni.Read(outDir);
     }
 
     /// <summary>The first variable this section holds open at two different values, or null when it holds
@@ -171,7 +171,7 @@ public sealed class SharedModKeyEmissionTests : IDisposable
             {
                 ["dddd4444"] = new[] { new HideClaim(new KeyRef[] { hideKey }) },
             });
-        return File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        return BuiltIni.Read(outDir);
     }
 
     private static string GoldenDir([System.Runtime.CompilerServices.CallerFilePath] string self = "") =>

@@ -52,7 +52,7 @@ public partial class ModBuilderTests
                 extra?.Invoke(project);
             }),
             env, Path.Combine(_root, $"answers-{mode}"), zip: false, mode: mode);
-        string ini = File.ReadAllText(Path.Combine(result.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(result.OutDir);
         AssertNoDuplicateSections(ini);
         AssertEveryReferencedFileShips(ini, result.OutDir);
         PostCheckScan.AssertNone(ini);
@@ -227,10 +227,8 @@ public partial class ModBuilderTests
                 binding.ProjectAssetId = "picture-b";
         }), env, _out, zip: false, mode: mode);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         string prefix = mode == BuildMode.Automatic ? "gpu_" : "";
-        if (mode == BuildMode.Automatic)
-            ini += File.ReadAllText(Path.Combine(r.OutDir, DualSkinning.GpuFolder, "gpu.ini"));
         AssertNoDuplicateSections(ini);
         AssertEveryReferencedFileShips(ini, r.OutDir);
         Assert.Equal(2, Directory.GetFiles(r.OutDir, "donor_*.dds").Length);

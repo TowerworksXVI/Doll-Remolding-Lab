@@ -290,7 +290,7 @@ public class PoseRouteEmissionTests : IDisposable
     {
         var req = SinglePart(out string outDir);
         new MigotoEmitter().Build(req);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, outDir);
         HlslCheck.EveryShaderCompilesClean(ini, outDir);
@@ -411,7 +411,7 @@ public class PoseRouteEmissionTests : IDisposable
         var req = SinglePart(out string outDir);
         // the window forced down to four vertices: the eight-vertex donor's ranges cut into several pieces
         var result = new MigotoEmitter { PoseWindowVertices = 4 }.Build(req);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, outDir);
         HlslCheck.EveryShaderCompilesClean(ini, outDir);
@@ -448,7 +448,7 @@ public class PoseRouteEmissionTests : IDisposable
         GenericPositions(td, 24);
         var req = SinglePart(out string outDir, new PoolTier("alpha", "alpha_lod1", "lod1", td, "aaaa0002"));
         new MigotoEmitter().Build(req);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, outDir);
@@ -485,7 +485,7 @@ public class PoseRouteEmissionTests : IDisposable
     {
         var req = TwoParts(out string outDir, shareBone: true);
         var result = new MigotoEmitter().Build(req);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         Assert.Contains("if $zz_done_swap == 0\n", ini);
         Assert.Contains("[CustomShaderSkin_swap]", ini);
@@ -501,7 +501,7 @@ public class PoseRouteEmissionTests : IDisposable
     {
         var req = TwoParts(out string outDir, shareBone: true);
         new MigotoEmitter().Build(req);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         Assert.Contains("run = CustomShaderConvertW_swap", ini);
         Assert.DoesNotContain("copy vs-cb1", ini);
@@ -512,7 +512,7 @@ public class PoseRouteEmissionTests : IDisposable
     {
         var req = TwoParts(out string outDir, shareBone: false);
         new MigotoEmitter().Build(req);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         Assert.Contains("run = CustomShaderConvert_swap", ini);
         Assert.Contains("Resource_alpha_CB = copy vs-cb1\n", ini);
@@ -568,7 +568,7 @@ public class PoseRouteEmissionTests : IDisposable
         File.WriteAllBytes(Path.Combine(td, "stream0.buf"), s0);
         var req = SinglePart(out string outDir, new PoolTier("alpha", "alpha_lod1", "lod1", td, "aaaa0002"));
         var result = new MigotoEmitter().Build(req);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, outDir);
@@ -622,7 +622,7 @@ public class PoseRouteEmissionTests : IDisposable
                 },
             },
         });
-        string ini = File.ReadAllText(Path.Combine(mixed, "mod.ini"));
+        string ini = BuiltIni.Read(mixed);
         Assert.Contains("[CustomShaderPosePalette_alpha_own]", ini);
         Assert.Contains("[CustomShaderRecover_alpha_pool]\ncs = recover_alpha_cs.hlsl\n", ini);
         // the chain reading alpha keeps its copy of the posed buffer; only the route reads the packet
@@ -643,7 +643,7 @@ public class PoseRouteEmissionTests : IDisposable
     {
         // on the route alone: the palette pass reads the list through its packet and binds the offsets
         new MigotoEmitter().Build(OneBone("slim", verts: 64, out string routed));
-        string ini = File.ReadAllText(Path.Combine(routed, "mod.ini"));
+        string ini = BuiltIni.Read(routed);
         Assert.True(File.Exists(Path.Combine(routed, "packet_sel_slim.buf")), "the fixture is meant to ship slim");
         Assert.False(File.Exists(Path.Combine(routed, "slim_sel.buf")));
         Assert.DoesNotContain("_Sel]", ini);
@@ -656,7 +656,7 @@ public class PoseRouteEmissionTests : IDisposable
 
         // two parts under one chain: each recover binds its part's list
         new MigotoEmitter().Build(TwoParts(out string chain, shareBone: true));
-        string chainIni = File.ReadAllText(Path.Combine(chain, "mod.ini"));
+        string chainIni = BuiltIni.Read(chain);
         foreach (string part in new[] { "alpha", "beta" })
         {
             Assert.True(File.Exists(Path.Combine(chain, $"{part}_sel.buf")), $"the fixture is meant to ship {part} slim");
@@ -705,7 +705,7 @@ public class PoseRouteEmissionTests : IDisposable
     {
         var req = OneBone("slim", verts: 64, out string outDir);
         new MigotoEmitter().Build(req);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, outDir);
         HlslCheck.EveryShaderCompilesClean(ini, outDir);
@@ -740,7 +740,7 @@ public class PoseRouteEmissionTests : IDisposable
     {
         var req = OneBone("dense", verts: 32, out string outDir);
         new MigotoEmitter().Build(req);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, outDir);
         HlslCheck.EveryShaderCompilesClean(ini, outDir);
@@ -787,7 +787,7 @@ public class PoseRouteEmissionTests : IDisposable
             Pipelines = pipelines,
             KeyCycles = new[] { new KeyCycle("F7", 2, 0) },
         });
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, outDir);
         HlslCheck.EveryShaderCompilesClean(ini, outDir);
@@ -814,7 +814,7 @@ public class PoseRouteEmissionTests : IDisposable
     {
         var req = RoutedSinglePart(out string outDir);
         new MigotoEmitter().Build(req);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, outDir);
 
@@ -850,7 +850,7 @@ public class PoseRouteEmissionTests : IDisposable
         var tierShapes = new DrawShapeSet(new[] { new DrawShape(0, 30), new DrawShape(30, 42) }, 72);
         var req = RoutedSinglePart(out string outDir, new PoolTier("alpha", "alpha_lod1", "lod1", td, "aaaa0002", Shapes: tierShapes));
         new MigotoEmitter().Build(req);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, outDir);
 
@@ -884,7 +884,7 @@ public class PoseRouteEmissionTests : IDisposable
         var tierShapes = new DrawShapeSet(new[] { new DrawShape(0, 30), new DrawShape(30, 42) }, 72);
         var req = RoutedSinglePart(out string outDir, new PoolTier("alpha", "alpha_lod1", "lod1", td, "aaaa0002", Shapes: tierShapes));
         var result = new MigotoEmitter().Build(req);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, outDir);
 
@@ -916,7 +916,7 @@ public class PoseRouteEmissionTests : IDisposable
         var req = RoutedSinglePart(out string outDir,
             new PoolTier("alpha", "alpha_lod1", "lod1", td, "aaaa0002", Shapes: tierShapes, Map: map));
         new MigotoEmitter().Build(req);
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
 
         // the dropped range's piece is skinned nowhere at this tier: nothing here draws it
@@ -960,7 +960,7 @@ public class PoseRouteEmissionTests : IDisposable
             Pipelines = pipelines,
             KeyCycles = new[] { new KeyCycle("F7", 2, 0) },
         });
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
 
         string cap = Section(ini, "[TextureOverride_Cap_alpha]");

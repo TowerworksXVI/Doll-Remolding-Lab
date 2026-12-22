@@ -87,7 +87,7 @@ public partial class SkinnedReplaceTests
     {
         var request = FaceRequest();
         new MigotoEmitter().Build(request);
-        string emitted = File.ReadAllText(Path.Combine(request.OutDir, "mod.ini"));
+        string emitted = BuiltIni.Read(request.OutDir);
         ModBuilderTests.AssertNoDuplicateSections(emitted);
         ModBuilderTests.AssertEveryReferencedFileShips(emitted, request.OutDir);
         Assert.False(HasPostCommand(emitted));
@@ -108,7 +108,7 @@ public partial class SkinnedReplaceTests
 
         new MigotoEmitter().Build(request);
 
-        string ini = File.ReadAllText(Path.Combine(request.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(request.OutDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         string section = Assert.Single(SectionsOn(ini, stream1));
         Assert.StartsWith($"[TextureOverride_SlotTag_{stream1}]", section);

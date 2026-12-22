@@ -159,7 +159,7 @@ public class SharedNoPostTests : IDisposable
                     SkipDraw: true, IsEffect: true),
             },
             stockDraws: new[] { new StockDrawSite("body_m1", Ib, Range, "body", new KeyRef("F10")) });
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         return ini;
     }
@@ -262,7 +262,7 @@ public class SharedNoPostTests : IDisposable
                 }),
             },
         });
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
 
         string owner = Section(ini, "[TextureOverride_Cap_beta]");

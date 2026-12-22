@@ -361,7 +361,7 @@ public partial class ModImportTests : IDisposable
     private static void AssertMapsDecodeAlike(string first, string second)
     {
         string[] Maps(string dir) => Directory.GetFiles(dir, "*.dds")
-            .Select(Path.GetFileName).OfType<string>()
+            .Select(Path.GetFileName).OfType<string>().Where(name => name != GpuSkinningNotice.ImageFile)
             .OrderBy(name => name, StringComparer.Ordinal).ToArray();
         Assert.Equal(Maps(first), Maps(second));
 
@@ -991,7 +991,7 @@ public partial class ModImportTests : IDisposable
         var plan = AuthoredBuildPlanner.Plan(imported, new ProductionAuthoredBuildBackend(resolver.ResolvePart));
         var second = ModBuilder.Build(AuthoredBuildExecution.Create(imported, plan), env,
             Path.Combine(_root, "rebuild-covered"), log: null, zip: false);
-        Assert.Contains("handling = skip\n", File.ReadAllText(Path.Combine(second.OutDir, "mod.ini")));
+        Assert.Contains("handling = skip\n", BuiltIni.Read(second.OutDir));
         Assert.Empty(Directory.GetFiles(second.OutDir, "*.dds"));
     }
 
@@ -2216,7 +2216,7 @@ public partial class ModImportTests : IDisposable
         project.KeyGroups.Single().States[1].Shortcut = "CTRL F9";
         string built = BuildAuthored(project, env, "shortcut");
 
-        string ini = File.ReadAllText(Path.Combine(built, "mod.ini"));
+        string ini = BuiltIni.Read(built);
         Assert.Contains("[Key_zz_key_ctrl_f9]\nkey = CTRL F9\nrun = CommandListKey_zz_key_ctrl_f9\n", ini);
         Assert.Contains("[CommandListKey_zz_key_ctrl_f9]\n$zz_key_f7 = 1\n", ini);
         using (var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(built, "repair.json"))))

@@ -52,7 +52,7 @@ public class RetexEmissionTests : IDisposable
             }),
         }, hideHashes: null);
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.Contains("[Resource_Rtx0]\nfilename = red_a.dds\n", ini);
         Assert.Contains("[Resource_Rtx1]\nfilename = blue_a.dds\n", ini);
         Assert.Contains("[TextureOverride_Retex_ilse_face_a]\nhash = 3ff9db6d\nmatch_priority = 0\n"
@@ -119,7 +119,7 @@ public class RetexEmissionTests : IDisposable
                     }),
             });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.Contains(
             "[TextureOverride_Retex_ilse_face_a]\n"
             + $"hash = {hash}\n"
@@ -141,7 +141,7 @@ public class RetexEmissionTests : IDisposable
             new RetexEntry("ilse_face_a", "3ff9db6d", Dds("face_a.dds")),
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.Contains(
             "[Resource_Rtx0]\n"
             + "filename = face_a.dds\n"
@@ -169,7 +169,7 @@ public class RetexEmissionTests : IDisposable
             new RetexEntry("body_n", "aaaa0002", Dds("n.dds")),
             new RetexEntry("body_r", "aaaa0003", Dds("r.dds")),
         });
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         Assert.Contains("[TextureOverride_Retex_body_a]\nhash = aaaa0001\nmatch_priority = 0\nthis = Resource_Rtx0\n", ini);
         Assert.Contains("[TextureOverride_Retex_body_n]\nhash = aaaa0002\nmatch_priority = 0\nthis = Resource_Rtx1\n", ini);
@@ -186,7 +186,7 @@ public class RetexEmissionTests : IDisposable
             new RetexEntry("one", "aaaa0001", shared),
             new RetexEntry("two", "aaaa0002", shared),
         });
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         Assert.Equal(1, CountOf(ini, "filename = shared.dds"));
         Assert.Contains("[TextureOverride_Retex_one]\nhash = aaaa0001\nmatch_priority = 0\nthis = Resource_Rtx0\n", ini);
@@ -230,7 +230,7 @@ public class RetexEmissionTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         string golden = File.ReadAllText(Path.Combine(
             Path.GetDirectoryName(GoldenSelfPath())!, "golden", "mod.ini"));
         static string Body(string text) => text[text.IndexOf("\n\n", StringComparison.Ordinal)..];
@@ -288,7 +288,7 @@ public class RetexEmissionTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         Assert.DoesNotContain("[TextureOverride_RetexScope_", ini);
 
@@ -382,7 +382,7 @@ public class RetexEmissionTests : IDisposable
                 }),
             });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.Single(Regex.Matches(ini, Regex.Escape("hash = abcd1234")));
         Assert.DoesNotContain("[TextureOverride_RetexScope_", ini);
         string section = Section(ini, "[TextureOverride_Hide_0]");
@@ -412,7 +412,7 @@ public class RetexEmissionTests : IDisposable
                 }, "Effect map on body"),
             });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         string section = Section(ini, "[TextureOverride_RetexScope_body]");
         foreach (int slot in new[] { 9, 10 })
         {
@@ -457,7 +457,7 @@ public class RetexEmissionTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.Single(Regex.Matches(ini, Regex.Escape("hash = abcd1234")));
         Assert.DoesNotContain("[TextureOverride_RetexScope_", ini);
         string section = Section(ini, "[TextureOverride_Hide_0]");
@@ -493,7 +493,7 @@ public class RetexEmissionTests : IDisposable
             }),
         }, hideHashes: null);
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         Assert.Equal("[TextureOverride_RetexCheck_vesna_body_lod0]\nhash = abcd1234\nmatch_priority = 0\n"
             + Checks(0, 1, 2, 3, 4, 5, 6, 7), Section(ini, "[TextureOverride_RetexCheck_vesna_body_lod0]"));
@@ -525,7 +525,7 @@ public class RetexEmissionTests : IDisposable
             }),
         }, hideHashes: new[] { "abcd1234" });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.Single(Regex.Matches(ini, Regex.Escape("hash = abcd1234")));
         Assert.DoesNotContain("[TextureOverride_RetexCheck_", ini);
         Assert.Equal("[TextureOverride_Hide_0]\nhash = abcd1234\nmatch_priority = 0\nhandling = skip\n"
@@ -554,7 +554,7 @@ public class RetexEmissionTests : IDisposable
             }),
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         Assert.Single(Regex.Matches(ini, Regex.Escape("hash = abcd1234")));
         Assert.DoesNotContain("[TextureOverride_RetexCheck_", ini);
         string section = Section(ini, "[TextureOverride_RetexScope_vesna_body_lod0]");
@@ -605,7 +605,7 @@ public class RetexEmissionTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         Assert.Single(Regex.Matches(ini, Regex.Escape("hash = aaaa1111")));
         string capture = Section(ini, "[TextureOverride_Cap_alpha]");

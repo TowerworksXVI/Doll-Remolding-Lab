@@ -229,7 +229,7 @@ public sealed class OutfitTextureReachTests : IDisposable
 
     private static string Ini(ModBuilder.Result result)
     {
-        string ini = File.ReadAllText(Path.Combine(result.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(result.OutDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         return ini;
     }

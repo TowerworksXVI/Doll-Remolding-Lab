@@ -60,8 +60,9 @@ public class LabPathsTests
     [Fact]
     public void DurableRoot_UnderTheTestRunner_IsTheTestBaseDirectory()
     {
-        // the live property, exercised under this very runner: the foreign-host guard must hold here
-        Assert.Equal(System.AppContext.BaseDirectory, LabPaths.DurableRoot);
+        // this very runner's own inputs: the foreign-host guard must hold here
+        Assert.Equal(System.AppContext.BaseDirectory,
+            LabPaths.DurableRootFor(System.Environment.ProcessPath, System.AppContext.BaseDirectory));
     }
 
     [Fact]

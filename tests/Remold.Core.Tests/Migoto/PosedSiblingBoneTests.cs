@@ -239,7 +239,7 @@ public class PosedSiblingBoneTests : IDisposable
         // 1. no refusal: the bone IS posed, by the mate — Build returned instead of throwing, and a mod
         // folder came out the far end rather than the half-built state a failed run cleans up
         Assert.True(Directory.Exists(r.OutDir));
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
 
         // 2. the mate joined the pool, and is captured so its palette rows can be recovered
         Assert.Contains(r.Diagnostics, d => d ==

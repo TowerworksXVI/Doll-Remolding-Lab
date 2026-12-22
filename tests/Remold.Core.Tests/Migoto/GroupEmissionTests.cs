@@ -180,7 +180,7 @@ public class GroupEmissionTests : IDisposable
                 File.ReadAllBytes(Path.Combine(emptyRun, f!)));
 
         // nothing of the feature reaches an ini that carries no group
-        string ini = File.ReadAllText(Path.Combine(nullRun, "mod.ini"));
+        string ini = BuiltIni.Read(nullRun);
         Assert.DoesNotContain("zz_grp_seen", ini);
         Assert.DoesNotContain("zz_grp_cb", ini);
         Assert.DoesNotContain("CustomShaderGroup_", ini);
@@ -296,7 +296,7 @@ public class GroupEmissionTests : IDisposable
     public void A_member_lod0_section_rebases_from_witness_geometry()
     {
         Build(Fixture(out string outDir, out _));
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
 
         Assert.Contains("[TextureOverride_Cap_mv1]\nhash = aaaa0011\nmatch_priority = 0\n"
@@ -325,7 +325,7 @@ public class GroupEmissionTests : IDisposable
     public void A_member_tier_section_rebases_from_witness_geometry()
     {
         Build(Fixture(out string outDir, out _));
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         // the tier capture takes no constant buffer at all
         Assert.Contains("[TextureOverride_Cap_mv1_lod1]\nhash = aaaa0012\nmatch_priority = 0\nResource_mv1_lod1_Posed = ref vb0\n", ini);
@@ -350,7 +350,7 @@ public class GroupEmissionTests : IDisposable
     public void A_member_sharing_no_sound_bone_with_the_anchor_falls_back_to_its_own_draw()
     {
         var result = Build(Fixture(out string outDir, out _, m1Bones: new[] { G, G2 }));
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         Assert.DoesNotContain("[CustomShaderGroup_mv1_lod1_swap]", ini);
         Assert.False(File.Exists(Path.Combine(outDir, "grpfuse_mv1_lod1_swap.hlsl")));
@@ -414,7 +414,7 @@ public class GroupEmissionTests : IDisposable
         });
 
         // every entry of its map sentinelled leaves the member nothing to write, so it ships no section
-        Assert.DoesNotContain("[CustomShaderGroup_mv1_swap]", File.ReadAllText(Path.Combine(outDir, "mod.ini")));
+        Assert.DoesNotContain("[CustomShaderGroup_mv1_swap]", BuiltIni.Read(outDir));
         Assert.False(File.Exists(Path.Combine(outDir, "mv1_gmap_swap.buf")));
         Assert.Contains(result.Diagnostics,
             d => d.Contains("mv1") && d.Contains("0x0000012d") && d.Contains("ill-conditioned"));
@@ -494,7 +494,7 @@ public class GroupEmissionTests : IDisposable
         Assert.False(File.Exists(Path.Combine(outDir, "alpha_map_swap.buf")));
         Assert.False(File.Exists(Path.Combine(outDir, "alpha_cpinv.buf")));
         Assert.DoesNotContain("[CustomShaderRecover_alpha_swap]",
-            File.ReadAllText(Path.Combine(outDir, "mod.ini")));
+            BuiltIni.Read(outDir));
     }
 
     // ---- the presence latch ---------------------------------------------------------------------------
@@ -508,7 +508,7 @@ public class GroupEmissionTests : IDisposable
     public void Every_member_dispatch_runs_from_the_chains_behind_its_latch()
     {
         Build(Fixture(out string outDir, out _));
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         foreach (var m in new[] { "mv1", "mv1_lod1", "mv2" })
         {
@@ -582,7 +582,7 @@ public class GroupEmissionTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         Assert.DoesNotContain("zz_grp_cb", ini);
         Assert.DoesNotContain("zz_grp_seen", ini);
@@ -611,7 +611,7 @@ public class GroupEmissionTests : IDisposable
     {
         var req = Fixture(out string outDir, out _);
         Build(req with { Pipelines = new[] { req.Pipelines[0] with { ToggleKey = "F8" } } });
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         // the whole chain — members included — opens behind the key
         Assert.Contains("if $zz_key_f8 == 0\nif $zz_done_swap == 0\n", ini);
@@ -673,7 +673,7 @@ public class GroupEmissionTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(ini, @"^hash = aaaa0011$",
             System.Text.RegularExpressions.RegexOptions.Multiline));
@@ -711,7 +711,7 @@ public class GroupEmissionTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         string hidden = Section(ini, "[TextureOverride_Cap_mv1]");
         Assert.Contains("handling = skip\n", hidden);
@@ -748,7 +748,7 @@ public class GroupEmissionTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
 
         // mv1 shares no sound bone with the anchor, so its tier ships no fused section at all
@@ -820,7 +820,7 @@ public class GroupEmissionTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
 
         // both arms capture at their own hashes and sight their latches, exactly as two variants of a
@@ -870,7 +870,7 @@ public class GroupEmissionTests : IDisposable
     public void The_group_build_emits_the_pinned_text_contract()
     {
         Build(Fixture(out string outDir, out _));
-        HlslCheck.EveryShaderCompilesClean(File.ReadAllText(Path.Combine(outDir, "mod.ini")), outDir);
+        HlslCheck.EveryShaderCompilesClean(BuiltIni.Read(outDir), outDir);
         bool regold = Environment.GetEnvironmentVariable("REMOLD_REGOLD") == "1";
         foreach (var (emittedFile, goldenFile) in new[]
                  {

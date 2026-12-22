@@ -37,7 +37,7 @@ public partial class RigidReplaceTests
         }).ToList();
         var result = ReleasedBuild.Build(p, env, Path.Combine(_root, $"{folder}-{mode}"), zip: false, mode: mode,
             adapted: project => project.Answers(FrameTarget, "F7", donors, states));
-        string ini = File.ReadAllText(Path.Combine(result.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(result.OutDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, result.OutDir);
         PostCheckScan.AssertNone(ini);
@@ -174,7 +174,7 @@ public partial class RigidReplaceTests
                      "rigid_ib_crate_frame_s0.buf", "rigid_ib_crate_frame_s1.buf" })
             Assert.Equal(File.ReadAllBytes(Path.Combine(first.OutDir, file)),
                 File.ReadAllBytes(Path.Combine(second.OutDir, file)));
-        string secondIni = File.ReadAllText(Path.Combine(second.OutDir, "mod.ini"));
+        string secondIni = BuiltIni.Read(second.OutDir);
         PostCheckScan.AssertNone(secondIni);
         string lod0 = Regex.Match(firstIni, @"\[TextureOverride_Rigid_crate_frame\]\nhash = (\w+)\n").Groups[1].Value;
         Assert.Equal(GateWalk.Table(firstIni, lod0, "zz_key_f7", 2, AnswerOf),

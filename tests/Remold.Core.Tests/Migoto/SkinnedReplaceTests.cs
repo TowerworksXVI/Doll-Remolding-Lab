@@ -216,13 +216,20 @@ public partial class SkinnedReplaceTests : IDisposable
     /// bound, mark the copy, draw the donor into the copy's element, and put back slots 0, 2 and the
     /// output target.</summary>
     private static string PassBody(int tag, string pool, string copy, string vb0, string skin, int verts) =>
+        GuardedPass(PassWork(tag, pool, copy, vb0, skin, verts));
+
+    /// <summary>A pass section's commands behind its check that the loader can run them.</summary>
+    private static string GuardedPass(string work) => GuardedSkinning.PassGuard + work + "endif\n\n";
+
+    private static string PassWork(int tag, string pool, string copy, string vb0, string skin, int verts) =>
         $"if vb2 == {tag} && @so0 != 0\n{copy} = @so0\n${pool}[{copy}] = 1\n"
         + "Resource_SaveVB0 = ref vb0\nResource_SaveVB2 = ref vb2\nResource_SaveSO0 = ref so0\n"
         + $"vb0 = {vb0}\nvb2 = {skin}\nso0 = ref {pool}[{copy}]\ndraw = {verts}, 0\n"
-        + "vb0 = Resource_SaveVB0\nvb2 = Resource_SaveVB2\nso0 = ref Resource_SaveSO0\nendif\n\n";
+        + "vb0 = Resource_SaveVB0\nvb2 = Resource_SaveVB2\nso0 = ref Resource_SaveSO0\nendif\n";
 
     /// <summary>Whether any line of <paramref name="ini"/> is a command run after a draw.</summary>
-    private static bool HasPostCommand(string ini) => Regex.IsMatch(ini, @"(?m)^\s*post\s");
+    private static bool HasPostCommand(string ini) => ini.Split("\n[")
+        .Any(section => !section.StartsWith("Present]") && Regex.IsMatch(section, @"(?m)^\s*post\s"));
 
     [Fact]
     public void A_build_whose_only_replacement_is_skinned_has_no_command_run_after_a_draw()
@@ -234,11 +241,11 @@ public partial class SkinnedReplaceTests : IDisposable
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.Contains("[TextureOverride_SkinPass_bodyx_body]", ini);
         Assert.False(HasPostCommand(ini), "a skinned build runs a command after a draw");
         // the emitter-level build with a routed draw and an authored picture neither
-        Assert.False(HasPostCommand(File.ReadAllText(Path.Combine(RunEmitterBuild(), "mod.ini"))));
+        Assert.False(HasPostCommand(BuiltIni.Read(RunEmitterBuild())));
     }
 
     [Fact]
@@ -250,7 +257,7 @@ public partial class SkinnedReplaceTests : IDisposable
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, r.OutDir);
         var lod0 = Hashes("k0.bundle", Part);
@@ -289,7 +296,7 @@ public partial class SkinnedReplaceTests : IDisposable
         // no pooled-route artefacts at all
         var shipped = Directory.GetFiles(r.OutDir).Select(Path.GetFileName).ToList();
         Assert.DoesNotContain(shipped, f => f!.StartsWith("combined_") || f!.StartsWith("rigid_")
-            || f!.EndsWith(".hlsl") || f!.Contains("_cpinv"));
+            || (f!.EndsWith(".hlsl") && f != GpuSkinningNotice.ShaderFile) || f!.Contains("_cpinv"));
         // the record names the route
         using var repair = JsonDocument.Parse(File.ReadAllText(Path.Combine(r.OutDir, "repair.json")));
         Assert.Equal("skinned", repair.RootElement.GetProperty("changes")[0].GetProperty("route").GetString());
@@ -334,7 +341,7 @@ public partial class SkinnedReplaceTests : IDisposable
 
         var r = ReleasedBuild.Build(p, env, _out, zip: false);
 
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         Assert.Contains($"[TextureOverride_SkinPass_bodyx_body]\nhash = {Hashes("k0.bundle", Part).Vb0Content:x8}\n", ini);
         Assert.Contains($"[TextureOverride_SkinPass_bodyx_body_1]\nhash = {Hashes("k1.bundle", Tier).Vb0Content:x8}\n", ini);
         // the spring vertices are skinned by the chain's bone at both levels
@@ -577,7 +584,7 @@ public partial class SkinnedReplaceTests : IDisposable
         Assert.Contains(r.Diagnostics, d => d.Contains(
             "2 donor vertices restated (0 on bones that moved by different amounts)", StringComparison.Ordinal));
         // the lower level's pass draws from its own stream 0; the full-detail pass keeps the donor's
-        string ini = File.ReadAllText(Path.Combine(r.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(r.OutDir);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, r.OutDir);
         Assert.Contains("[Resource_SkinVB0_bodyx_body_t1]\ntype = Buffer\nstride = 40\n"
             + "filename = skin_vb0_bodyx_body_t1.buf\n", ini);
@@ -1140,13 +1147,14 @@ public partial class SkinnedReplaceTests : IDisposable
     public void A_skinned_replacement_emits_the_pinned_text_contract()
     {
         string outDir = RunEmitterBuild();
-        string emitted = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string emitted = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(emitted);
         ModBuilderTests.AssertEveryReferencedFileShips(emitted, outDir);
-        Assert.True(emitted.All(c => c < 128), "the emitted ini is not ASCII");
+        Assert.True(emitted.Replace(GuardedSkinning.Folder, "").Replace("\U0001000A", "").All(c => c < 128),
+            "the emitted ini holds more than the guard's own non-ASCII text");
         // nothing the pooled route prepares is written by a build with no pipeline
         Assert.DoesNotContain(Directory.GetFiles(outDir).Select(Path.GetFileName),
-            f => f!.EndsWith(".hlsl") || f!.Contains("_cpinv") || f!.StartsWith("combined_"));
+            f => (f!.EndsWith(".hlsl") && f != GpuSkinningNotice.ShaderFile) || f!.Contains("_cpinv") || f!.StartsWith("combined_"));
 
         bool regold = Environment.GetEnvironmentVariable("REMOLD_REGOLD") == "1";
         string goldenPath = Path.Combine(GoldenDir(), "mod_skinned.ini");
@@ -1181,9 +1189,12 @@ public partial class SkinnedReplaceTests : IDisposable
         };
     }
 
-    /// <summary>Every section of <paramref name="ini"/> keyed on <paramref name="hash"/>.</summary>
+    /// <summary>Every section of <paramref name="ini"/> keyed on <paramref name="hash"/>, but for the ones that
+    /// only watch for GPU skinning being off.</summary>
     private static List<string> SectionsOn(string ini, string hash) =>
-        Regex.Split(ini, @"(?m)(?=^\[)").Where(s => s.Contains($"\nhash = {hash}\n", StringComparison.Ordinal)).ToList();
+        Regex.Split(BuiltIni.WithoutNotice(ini), @"(?m)(?=^\[)").Where(s =>
+            s.Contains($"\nhash = {hash}\n", StringComparison.Ordinal)
+            && !s.StartsWith("[TextureOverride_DrawTag_", StringComparison.Ordinal)).ToList();
 
     [Fact]
     public void A_one_level_pass_tags_its_stream_2_and_acts_before_the_games_draw()
@@ -1192,7 +1203,7 @@ public partial class SkinnedReplaceTests : IDisposable
 
         new MigotoEmitter().Build(request);
 
-        string ini = File.ReadAllText(Path.Combine(request.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(request.OutDir);
         int tag = MigotoEmitter.RetexTag("5b5b0001");
         // nothing else tags the stream, so the replacement mints the tag from its hash
         Assert.Equal(new[] { $"[TextureOverride_SkinTag_5b5b0001]\nhash = 5b5b0001\nfilter_index = {tag}\n"
@@ -1232,7 +1243,7 @@ public partial class SkinnedReplaceTests : IDisposable
 
         new MigotoEmitter().Build(request);
 
-        string ini = File.ReadAllText(Path.Combine(request.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(request.OutDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         // one section carries the stream's one tag; the pass tests the value that section carries
         string section = Assert.Single(SectionsOn(ini, stream2));

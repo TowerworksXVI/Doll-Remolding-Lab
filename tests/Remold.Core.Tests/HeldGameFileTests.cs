@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -52,9 +54,18 @@ public class HeldGameFileTests
             RendererBundle: Logical, RendererPathId: 9),
     }, Skeleton: null, Problems: Array.Empty<string>());
 
-    /// <summary>Open the way the running game opens its files: reading denied to everyone else.</summary>
-    private static FileStream Hold(string path) =>
-        new(path, FileMode.Open, FileAccess.Read, FileShare.None);
+    /// <summary>Open the way the running game opens its files: reading denied to everyone else. Another program
+    /// can be reading a file this new, a virus scanner for one, so a refused open is tried again for a few
+    /// seconds.</summary>
+    private static FileStream Hold(string path)
+    {
+        var waited = Stopwatch.StartNew();
+        while (true)
+        {
+            try { return new(path, FileMode.Open, FileAccess.Read, FileShare.None); }
+            catch (IOException) when (waited.Elapsed < TimeSpan.FromSeconds(5)) { Thread.Sleep(20); }
+        }
+    }
 
     [Fact]
     public void A_held_bundle_reads_as_held_and_reads_once_released()
@@ -99,6 +110,8 @@ public class HeldGameFileTests
         using var settings = new SettingsSnapshot();
         using var g = new TempGame();
         var (vfs, path) = Install(g);
+        // held before the window has the install, so no read of its own gets there first
+        using var hold = Hold(path);
         var vm = new MainWindowViewModel(startLoad: false, cacheRootFor: () => g.At("cache"),
             pageDispatch: PumpedUiThread.Current!.Dispatch) { IsScanning = false };
         vm.SetLoadedInstallForTest(vfs, g.Root, new[]
@@ -112,11 +125,13 @@ public class HeldGameFileTests
 
         EditNodeVm PartRow() => Assert.Single(Assert.Single(vm.EditPage.Nodes).Children, node => node.IsPart);
 
-        using (Hold(path))
+        using (hold)
         {
             vm.SelectedStep = WorkflowStep.Edit;
-            await vm.EditPage.InstallReadsLandedAsync();
-            await Task.Yield();
+            // a read's redraw is queued after the read itself completes, so wait for the line it draws
+            var waited = Stopwatch.StartNew();
+            while (PartRow().OriginalsNote is null && waited.Elapsed < TimeSpan.FromSeconds(10))
+                await Task.Delay(10);
             Assert.Equal(GameFilesGate.Held, PartRow().OriginalsNote);
 
             vm.EditPage.NewEditCommand.Execute(PartRow());

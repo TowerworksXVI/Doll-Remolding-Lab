@@ -48,7 +48,12 @@ public static class LabPaths
     /// settings — stays at the root they see); in a flat layout the exe's folder and
     /// <see cref="AppContext.BaseDirectory"/> are the same place. A foreign host process (the test
     /// runner) fails the structural guard and stays on the base directory.</summary>
-    public static string DurableRoot => DurableRootFor(Environment.ProcessPath, AppContext.BaseDirectory);
+    public static string DurableRoot => DurableRootOverride
+        ?? DurableRootFor(Environment.ProcessPath, AppContext.BaseDirectory);
+
+    /// <summary>A test process's own durable root, so two runs of one build never share a settings file or
+    /// a default library. Null in the app.</summary>
+    internal static string? DurableRootOverride { get; set; }
 
     /// <summary>The <see cref="DurableRoot"/> rule on explicit inputs: the exe's folder when the base
     /// directory IS that folder or sits directly under it, else the base directory. The direct-child

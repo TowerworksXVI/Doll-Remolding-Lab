@@ -36,7 +36,7 @@ public partial class SkinnedReplaceTests
     [Fact]
     public void A_scoped_retexture_folded_into_a_skinned_part_draws_only_where_the_part_is_not_replaced()
     {
-        string ini = File.ReadAllText(Path.Combine(RunEmitterBuildWithScope(), "mod.ini"));
+        string ini = BuiltIni.Read(RunEmitterBuildWithScope());
         ModBuilderTests.AssertNoDuplicateSections(ini);
         PostCheckScan.AssertNone(ini);
 
@@ -64,8 +64,8 @@ public partial class SkinnedReplaceTests
     [Fact]
     public void A_fold_leaves_the_skinning_pass_sections_as_they_are()
     {
-        string withScope = File.ReadAllText(Path.Combine(RunEmitterBuildWithScope(), "mod.ini"));
-        string plain = File.ReadAllText(Path.Combine(_root, "plain", "mod.ini"));
+        string withScope = BuiltIni.Read(RunEmitterBuildWithScope());
+        string plain = BuiltIni.Read(Path.Combine(_root, "plain"));
         foreach (string pass in new[] { "[TextureOverride_SkinPass_body]", "[TextureOverride_SkinPass_body_1]" })
             Assert.Equal(SectionOf(plain, pass), SectionOf(withScope, pass));
         foreach (Match list in Regex.Matches(plain, @"^\[CommandListSkin[^\]]*\]", RegexOptions.Multiline))

@@ -159,7 +159,7 @@ public partial class ModImportTests
         project.KeyGroups.Single().States[1].Shortcut = "CTRL F9";
         string built = BuildAuthored(project, env, "shortcut", mode: BuildMode.Compatibility);
 
-        string ini = File.ReadAllText(Path.Combine(built, "mod.ini"));
+        string ini = BuiltIni.Read(built);
         Assert.Contains("[Key_zz_key_ctrl_f9]\nkey = CTRL F9\nrun = CommandListKey_zz_key_ctrl_f9\n", ini);
         Assert.Contains("[CommandListKey_zz_key_ctrl_f9]\n$zz_key_f7 = 1\n", ini);
         using (var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(built, "repair.json"))))

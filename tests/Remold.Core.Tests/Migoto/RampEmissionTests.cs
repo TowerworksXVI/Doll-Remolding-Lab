@@ -69,7 +69,7 @@ public class RampEmissionTests : IDisposable
                 },
             },
         });
-        return File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        return BuiltIni.Read(outDir);
     }
 
     /// <summary>A 256x16 fp16 ramp, written through the same container a shipped one goes out in.</summary>
@@ -244,7 +244,7 @@ public class RampEmissionTests : IDisposable
                 },
             },
         });
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
 
         foreach (string list in new[] { RangeList(ini, 0), RangeList(ini, 1) })

@@ -131,7 +131,7 @@ public sealed class HideClaimEmissionTests : IDisposable
             hideHashes: new[] { Hash }, modKey: "F6",
             hideClaims: new Dictionary<string, IReadOnlyList<HideClaim>> { [Hash] = claims },
             keyCycles: cycles);
-        return Section(File.ReadAllText(Path.Combine(outDir, "mod.ini")));
+        return Section(BuiltIni.Read(outDir));
     }
 
     private string HideGuarded(int[] ownVerdicts, params HideClaim[] claims)
@@ -148,7 +148,7 @@ public sealed class HideClaimEmissionTests : IDisposable
                     new TwinProbeTag("22bb33cc", MigotoEmitter.RetexTag("22bb33cc"), 2),
                 }),
             });
-        return Section(File.ReadAllText(Path.Combine(outDir, "mod.ini")));
+        return Section(BuiltIni.Read(outDir));
     }
 
     /// <summary>The hide section's body, from its hash line to the blank line that ends it.</summary>

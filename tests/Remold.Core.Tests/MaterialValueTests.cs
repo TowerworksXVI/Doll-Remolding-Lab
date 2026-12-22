@@ -203,7 +203,7 @@ public sealed class MaterialValueTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = Migoto.BuiltIni.Read(outDir);
         Migoto.ModBuilderTests.AssertNoDuplicateSections(ini);
         // each program keeps its own tag across mods
         Assert.Contains("[ShaderOverride_MaterialPass_45dbffd6cb513d80]\nhash = 45dbffd6cb513d80\n"
@@ -288,7 +288,7 @@ public sealed class MaterialValueTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = Migoto.BuiltIni.Read(outDir);
         const string wrap = "local $zz_material_ps_swap_s1 = ps";
         string full = Section(ini, "[CommandListDraw_swap]");
         Assert.Equal(4, full.Split("drawindexed").Length - 1);
@@ -331,7 +331,7 @@ public sealed class MaterialValueTests : IDisposable
             },
         });
 
-        string full = Section(File.ReadAllText(Path.Combine(outDir, "mod.ini")),
+        string full = Section(Migoto.BuiltIni.Read(outDir),
             "[CommandListDraw_swap]");
         Assert.Equal(4, full.Split("drawindexed").Length - 1);
         Assert.Equal(1, full.Split("local $zz_material_ps_swap_s0 = ps").Length - 1);
@@ -384,7 +384,7 @@ public sealed class MaterialValueTests : IDisposable
 
         string outDir = Path.Combine(_root, "zero-drawable");
         new MigotoEmitter().Build(Request("zero-drawable", 1));
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = Migoto.BuiltIni.Read(outDir);
         const string wrap = "local $zz_material_ps_swap_s1 = ps";
         string full = Section(ini, "[CommandListDraw_swap]");
         Assert.Equal(1, full.Split(wrap).Length - 1);
@@ -609,7 +609,7 @@ public sealed class MaterialValueTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = Migoto.BuiltIni.Read(outDir);
         const string wrap = "local $zz_material_ps_swap_s0 = ps";
         Assert.Contains(wrap, Section(ini, "[CommandListRigidS0_swap]"));
         foreach (string header in new[]
@@ -671,7 +671,7 @@ public sealed class MaterialValueTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = Migoto.BuiltIni.Read(outDir);
         // the patch rides the donor range that folds onto lod0 position 1
         Assert.Contains("local $zz_material_ps_swap_s1 = ps", Section(ini, "[CommandListRigidS1_swap]"));
         // and at the tier that range draws at the one shape the tier carries it under
@@ -789,7 +789,7 @@ public sealed class MaterialValueTests : IDisposable
             },
         });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = Migoto.BuiltIni.Read(outDir);
         Assert.Contains("local $zz_material_ps_swap_s1 = ps", Section(ini, "[CommandListDrawS1_swap]"));
         string tierDraw = Section(ini, "[TextureOverride_Cap_alpha_lod1_DrawS0]");
         Assert.Contains("match_first_index = 0\nmatch_index_count = 72", tierDraw);

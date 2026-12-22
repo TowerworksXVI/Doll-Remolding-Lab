@@ -40,7 +40,7 @@ public partial class SkinnedReplaceTests
         var rebuilt = ModBuilder.Build(AuthoredBuildExecution.Create(imported, plan), env,
             Path.Combine(_root, $"second-{first}-{second}"), log: null, zip: false, mode: second);
 
-        string ini = File.ReadAllText(Path.Combine(rebuilt.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(rebuilt.OutDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         ModBuilderTests.AssertEveryReferencedFileShips(ini, rebuilt.OutDir);
         if (second == BuildMode.GpuSkinning)

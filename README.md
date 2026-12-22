@@ -4,7 +4,7 @@ An authoring app for 3DMigoto mods for **Girls' Frontline 2: Exilium** that full
 
 The app reads the installed game's files to find every character, outfit, enemy and weapon, hands meshes to Blender for editing, and packs the results into the buffers, textures and `mod.ini` that make up a 3DMigoto mod. The game install itself is never modified.
 
-As of version 1.0.0, methods have been discovered for GFL2: Exilium to be modded to include GPU skinning, and Doll Remolding Lab requires that active by default. CPU skinning mods can still be built in Compatibility Mode.
+As of version 1.0.0, methods have been discovered for GFL2: Exilium to be modded to include GPU skinning. Mods produced by Doll Remolding Lab 1.1.0 and higher support GPU skinning when it's enabled. This requires a compatible loader (based on XXMI 1.2.3 or higher), such as [Epiphyllum Mod Loader](https://github.com/TowerworksXVI/Epiphyllum-Mod-Loader) or [MIMITools](https://github.com/StarBobis/MIMITools). If either condition is not met, they automatically fall back to using CPU skinning.
 
 **New to the Lab? Start with the [usage guide](https://docs.google.com/document/d/1ro1edRyNvT9rdRcQ_VapNkm8KevvTO9kpP-KeNpEa6Q/), a screenshot-led walkthrough from install to a working mod.** The [FAQ](FAQ.md) covers everything else.
 
@@ -38,7 +38,7 @@ Any number of **toggle keys** may also be set up, as well as a mod-wide on/off k
 
 Press the "Build" button, and the Lab will assemble a working 3DMigoto mod for you. Build writes the mod folder plus a `.zip` for sharing.
 
-By default, built mods require GPU skinning to be turned on, which requires a supported mod loader (see Requirements). Build in Compatibility Mode produces mods which work without GPU skinning, but may be less performant.
+By default, built mods contain instructions for both GPU skinning and CPU skinning. The dropdown on the Build button can make a mod for only one of the two. If a mod replaces a face or a part with spring bones, GPU skinning is required.
 
 ### Install and Launch
 

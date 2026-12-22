@@ -55,7 +55,7 @@ public sealed class GenericTextureAuthoringTests : IDisposable
 
         var result = Build(fixture);
 
-        string ini = File.ReadAllText(Path.Combine(result.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(result.OutDir);
         ModBuilderTests.AssertNoDuplicateSections(ini);
         Assert.Equal(1, CountOf(ini, $"[TextureOverride_RetexTag_{_world.StockTexHash}]"));
         Assert.Equal(1, CountOf(ini, $"[TextureOverride_RetexTag_{fixture.SecondHash}]"));
@@ -90,7 +90,7 @@ public sealed class GenericTextureAuthoringTests : IDisposable
 
         var result = Build(fixture);
 
-        string ini = File.ReadAllText(Path.Combine(result.OutDir, "mod.ini"));
+        string ini = BuiltIni.Read(result.OutDir);
         Assert.Equal(1, CountOf(ini, "[TextureOverride_Retex_"));
         Assert.DoesNotContain("[TextureOverride_RetexScope_", ini);
         using var repair = JsonDocument.Parse(File.ReadAllText(Path.Combine(result.OutDir, "repair.json")));

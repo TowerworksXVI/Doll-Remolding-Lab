@@ -59,7 +59,7 @@ public class MultiPipelineEmissionTests : IDisposable
     public void A_shared_part_gets_one_merged_capture_serving_both_pipelines()
     {
         new MigotoEmitter().Build(Request(out string outDir));
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         // exactly one section carries the shared hash
         Assert.Single(Regex.Matches(ini, @"^hash = cccc0001$", RegexOptions.Multiline));
@@ -168,7 +168,7 @@ public class MultiPipelineEmissionTests : IDisposable
             CaptureHashes = new Dictionary<string, string> { ["shared"] = "dddd0001", ["beta"] = "bbbb0001" },
         };
         new MigotoEmitter().Build(req with { Pipelines = pipes });
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
 
         var headers = Regex.Matches(ini, @"^\[TextureOverride_[^\]]+\]$", RegexOptions.Multiline)
             .Select(m => m.Value).ToList();

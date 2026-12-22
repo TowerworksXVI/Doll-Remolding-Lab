@@ -287,7 +287,7 @@ public sealed class SingleImageTests : IDisposable
             Path.Combine(_root, "out"), zip: false);
 
         // every variable a rebind tests is one the mod declares and sets, or the image never changes in game
-        string ini = File.ReadAllText(Path.Combine(built.OutDir, "mod.ini"));
+        string ini = Migoto.BuiltIni.Read(built.OutDir);
         var tested = System.Text.RegularExpressions.Regex.Matches(ini, @"^\s*(?:else )?if (\$[A-Za-z0-9_]+)",
                 System.Text.RegularExpressions.RegexOptions.Multiline)
             .Select(match => match.Groups[1].Value).Distinct().ToList();
@@ -311,7 +311,7 @@ public sealed class SingleImageTests : IDisposable
         var built = ModBuilder.Build(AuthoredBuildExecution.Create(project, plan), world.Env,
             Path.Combine(_root, "out"), zip: false);
 
-        string ini = File.ReadAllText(Path.Combine(built.OutDir, "mod.ini"));
+        string ini = Migoto.BuiltIni.Read(built.OutDir);
         var dds = Assert.Single(Directory.GetFiles(built.OutDir, "*.dds"));
         foreach (string hash in world.Hashes)
         {
@@ -586,7 +586,7 @@ public sealed class SingleImageTests : IDisposable
             .Where(binding => binding.Decision.BlocksBuild).Select(binding => binding.Decision.Reason)
             .Concat(planning.Plan.Conflicts.Select(conflict => conflict.ToString()))));
         string built = GameModelTests.BuildInto(vm, vfs, game.At("built"), game.At("caches"));
-        string ini = File.ReadAllText(Path.Combine(built, "mod.ini"));
+        string ini = Migoto.BuiltIni.Read(built);
         Assert.Contains("hash = " + hash, ini, StringComparison.Ordinal);
         Assert.Single(Directory.GetFiles(built, "*.dds"));
 

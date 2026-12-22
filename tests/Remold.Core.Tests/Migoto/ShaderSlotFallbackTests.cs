@@ -43,7 +43,7 @@ public class ShaderSlotFallbackTests : IDisposable
                     new[] { new TwinProbeTag(hash, MigotoEmitter.RetexTag(hash), 1) }),
             });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         foreach (int s in ShaderSlotPlan.StockFloor.StockMaps)
             Assert.Contains($"$zz_t = ps-t{s}\n", ini);
         Assert.Contains($"if $zz_t == {MigotoEmitter.RetexTag(hash)}\n$zz_tw_aaaa1111 = 1\nendif\n", ini);
@@ -69,7 +69,7 @@ public class ShaderSlotFallbackTests : IDisposable
                 }),
             });
 
-        string ini = File.ReadAllText(Path.Combine(outDir, "mod.ini"));
+        string ini = BuiltIni.Read(outDir);
         foreach (int s in ShaderSlotPlan.StockFloor.StockMaps)
         {
             Assert.Contains($"Resource_RtxSave{s} = ref ps-t{s}\n", ini);

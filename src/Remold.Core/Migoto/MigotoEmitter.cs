@@ -326,6 +326,12 @@ public sealed record PoolBuildRequest
     public IReadOnlyList<SkinnedReplace>? Skinned { get; init; }
     internal DualSkinning? Dual { get; init; }
 
+    /// <summary>Names the namespace a mod holding a skinned replacement's two files share.</summary>
+    internal string PackageName { get; init; } = "mod";
+
+    /// <summary>The mod's name as its author wrote it, for a warning shown in game.</summary>
+    internal string ModName { get; init; } = "mod";
+
     /// <summary>ib hashes of outfit meshes to skip. Must not repeat any pipeline's capture hash —
     /// the runtime runs every section whose match filters pass on a hash, so a hide beside a capture
     /// would act on the same draws the capture's skip already covers.</summary>
@@ -4297,7 +4303,9 @@ public sealed partial class MigotoEmitter
                 .Concat((req.StockDraws ?? Array.Empty<StockDrawSite>()).Select(s => s.IbHash))
                 .Concat(RetexMeshKeys(req.Retextures))
                 .Concat((req.TwinSightings ?? Array.Empty<TwinSighting>()).Select(t => t.Hash)))
-                .Concat(req.Dual?.BufferHashes.Select(h => (Hash: h, Part: "")) ?? Enumerable.Empty<(string Hash, string Part)>())
+                .Concat(req.Dual?.BufferHashes.Select(h => (Hash: h, Part: ""))
+                    ?? reqSkinned.SelectMany(s => s.Tiers).Where(t => t.CpuPosedHash is not null)
+                        .Select(t => (Hash: t.CpuPosedHash!, Part: req.MeshLabels?.GetValueOrDefault(t.DrawHash) ?? "")))
                 // each skinning pass reads its level's stream 2 by a tag on that buffer, and a level with
                 // blend shapes its stream 1 too
                 .Concat(reqSkinned.SelectMany(s => s.Tiers.SelectMany(t =>
@@ -4410,7 +4418,7 @@ public sealed partial class MigotoEmitter
             req.ScopedRetextures ?? Array.Empty<ScopedRetexEntry>(), allLatches,
             req.KeysStartingOff, guards, req.StockRamps, materialPatches, req.KeyCycles,
             req.HiddenFlags, hideScope, req.ShownFlags, req.PersistToggleKey, req.StockDraws, req.AppVersion, req.MeshLabels,
-            tail: retexIni, skinTags: skinTags, dual: req.Dual);
+            tail: retexIni, skinTags: skinTags, dual: req.Dual, modName: req.ModName);
         // A slim operator's vertex list is written with the operator and declared with the mesh; a mesh
         // that only cached pipelines recover reads it through its packet instead, so a list no section
         // binds is neither declared nor shipped. Its offsets stay: the kernel binds them.
@@ -4424,7 +4432,12 @@ public sealed partial class MigotoEmitter
             if (!boundSel.Contains(name))
                 File.Delete(Path.Combine(req.OutDir, $"{name}_sel.buf"));
         string lowered = DrawSelectorIni.Lower(ini, req.Dual?.BufferHashes);
-        if (req.Dual is { } dual) dual.Write(req.OutDir, lowered);
+        if (reqSkinned.Count > 0)
+        {
+            GuardedSkinning.Write(req.OutDir, req.PackageName, lowered);
+            if (lowered.Contains($"${GpuSkinningNotice.Needed}", StringComparison.Ordinal))
+                GpuSkinningNotice.WriteFiles(req.OutDir, req.ModName);
+        }
         else File.WriteAllText(Path.Combine(req.OutDir, "mod.ini"), lowered);
         // A recover shader is written for every solved operator; a mesh whose every pipeline caches
         // reads its operator from the cache kernel instead, and the shader is read by nothing.
@@ -6049,7 +6062,7 @@ public sealed partial class MigotoEmitter
         IReadOnlyList<ShownFlag>? shownFlags = null, bool persistModKey = false,
         IReadOnlyList<StockDrawSite>? stockDraws = null, string? appVersion = null,
         IReadOnlyDictionary<string, string>? meshLabels = null, string tail = "",
-        IReadOnlyDictionary<string, SkinSlotTag>? skinTags = null, DualSkinning? dual = null)
+        IReadOnlyDictionary<string, SkinSlotTag>? skinTags = null, DualSkinning? dual = null, string modName = "mod")
     {
         var P = new StringBuilder();
         var guards = twinGuards ?? new Dictionary<string, TwinGuard>(StringComparer.Ordinal);
@@ -6101,6 +6114,12 @@ public sealed partial class MigotoEmitter
             .Concat(rigids.Where(r => r.Vb0Variants.Count > 0).Select(r => RigidStreamVar(r.Sfx, 0)))
             .Concat(rigids.Where(r => r.Vb1Variants.Count > 0).Select(r => RigidStreamVar(r.Sfx, 1)))
             .Concat(rigids.SelectMany(SkinnedVars)).ToList();
+        bool anySkinned = rigids.Any(r => r.Skinned is not null);
+        if (anySkinned) stickyFlags.Add(GuardedSkinning.ProbeSize);
+        // A mod with no compatibility route shows nothing of its replacements while the game's GPU skinning
+        // is off, so it says so on screen.
+        bool notice = dual is null && rigids.Any(r => r.Skinned?.Passes.Any(p => p.CpuPosedHash is not null) == true);
+        if (notice) stickyFlags.AddRange(GpuSkinningNotice.Variables);
         // The pooled route's textures start cleared when the mod loads: every ring slot at frame 0 with no
         // rows, and the frame number at 1, so no slot a previous load or no draw wrote matches a frame. The
         // [Present] pass advances the number once a frame while any pooled pipeline is on.
@@ -6125,6 +6144,7 @@ public sealed partial class MigotoEmitter
             framePresent.Add("endif");
             framePresent.Add("$zz_cpu_draw = 0");
         }
+        if (notice) (framePresent ??= new()).AddRange(GpuSkinningNotice.PresentLines(modKey));
         P.Append(FlagsIni(doneFlags, slotTags, modKey,
             changeKeys,
             latches, sightings, scopedRetextures is { Count: > 0 }, scopedHashes, keysStartingOff,
@@ -6510,6 +6530,9 @@ public sealed partial class MigotoEmitter
                     skinTags ?? throw new InvalidOperationException("a skinned replacement reached the ini with no slot-2 tags"),
                     skinTagged, usedPassNames));
         }
+        if (notice) P.Append(GpuSkinningNotice.Sections(rigids.Where(r => r.Skinned is not null)
+            .SelectMany(r => r.Hashes.Zip(r.Skinned!.Passes, (key, pass) => (key, pass.CpuPosedHash)))
+            .Where(d => d.CpuPosedHash is not null).Select(d => (d.key, d.CpuPosedHash!)), modName));
 
         // hides: a hash captured by any pipeline is never ALSO a hide (refused in Build)
         {
