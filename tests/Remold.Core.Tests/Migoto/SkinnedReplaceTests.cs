@@ -87,16 +87,21 @@ public partial class SkinnedReplaceTests : IDisposable
     /// <summary>The body: its full-detail mesh on <paramref name="lod0Bones"/>, its lower level on
     /// <paramref name="tierBones"/> read <paramref name="tierWidth"/> bones per vertex, with
     /// <paramref name="tierBinds"/> stating a bone apart from the identity every other bind takes, and each
-    /// mesh declaring <paramref name="lod0Shapes"/> and <paramref name="tierShapes"/> blend shapes.</summary>
+    /// mesh declaring <paramref name="lod0Shapes"/> and <paramref name="tierShapes"/> blend shapes. With
+    /// <paramref name="tierStatic"/> the lower level stores no bones and no skin weights.</summary>
     private BuildEnv MakeEnv(uint[]? lod0Bones = null, uint[]? tierBones = null, int tierWidth = 4,
-        IReadOnlyDictionary<uint, Matrix4x4>? tierBinds = null, int lod0Shapes = 0, int tierShapes = 0)
+        IReadOnlyDictionary<uint, Matrix4x4>? tierBinds = null, int lod0Shapes = 0, int tierShapes = 0,
+        bool tierStatic = false)
     {
         string b0 = Path.Combine(_root, "k0.bundle");
         string b1 = Path.Combine(_root, "k1.bundle");
         SyntheticBundle.BuildOneSkinnedMesh(b0, Part, Cloud(32, 5), WrappedTris(32), lod0Bones ?? new[] { Root, Hip, Tail },
             blendShapes: lod0Shapes);
-        SyntheticBundle.BuildOneSkinnedMesh(b1, Tier, Cloud(24, 9), WrappedTris(24), tierBones ?? new[] { Root, Hip, Tail },
-            skinWidth: tierWidth, bindPoses: tierBinds, blendShapes: tierShapes);
+        if (tierStatic)
+            SyntheticBundle.BuildOneMesh(b1, Tier, Cloud(24, 9), WrappedTris(24));
+        else
+            SyntheticBundle.BuildOneSkinnedMesh(b1, Tier, Cloud(24, 9), WrappedTris(24), tierBones ?? new[] { Root, Hip, Tail },
+                skinWidth: tierWidth, bindPoses: tierBinds, blendShapes: tierShapes);
         var bytes = new Dictionary<string, byte[]>
         {
             ["bundle0"] = File.ReadAllBytes(b0),
@@ -443,6 +448,60 @@ public partial class SkinnedReplaceTests : IDisposable
 
         Assert.Equal(CoreStrings.BuildSkinnedOffTable(ShownPart,
             CoreStrings.BuildSkinnedOffTableBone_Other(Joint(Stray), 2)), ex.Message);
+    }
+
+    [Theory]
+    [InlineData(BuildMode.GpuSkinning)]
+    [InlineData(BuildMode.Automatic)]
+    [InlineData(BuildMode.Compatibility)]
+    public void A_lower_level_storing_no_skin_weights_keeps_its_original_mesh_and_the_build_says_so(BuildMode mode)
+    {
+        var env = MakeEnv(tierStatic: true);
+        var p = NewProject();
+        WriteCyclingDonor();
+
+        var r = ReleasedBuild.Build(p, env, _out, zip: false, mode: mode);
+
+        // one line names the part and the level, whichever route the mode builds
+        Assert.Single(r.Warnings, CatalogShape.Of(CoreStrings.BuildTierUnprepared(
+            CoreStrings.BuildDetailLevelFurthest, ShownPart, CatalogShape.Any)).IsMatch);
+        string ini = BuiltIni.Read(r.OutDir);
+        ModBuilderTests.AssertNoDuplicateSections(ini);
+        ModBuilderTests.AssertEveryReferencedFileShips(ini, r.OutDir);
+        // the full-detail level is replaced; no section replaces or hides the lower level's draw
+        Assert.NotEmpty(SectionsOn(ini, $"{Hashes("k0.bundle", Part).Ib:x8}"));
+        var lod1 = Hashes("k1.bundle", Tier);
+        Assert.DoesNotContain($"{lod1.Ib:x8}", ini);
+        Assert.DoesNotContain($"{lod1.Vb0Content:x8}", ini);
+    }
+
+    [Fact]
+    public void A_lower_level_storing_no_skin_weights_is_named_with_its_reason_in_a_gpu_skinning_build()
+    {
+        var env = MakeEnv(tierStatic: true);
+        var p = NewProject();
+        WriteCyclingDonor();
+
+        var r = ReleasedBuild.Build(p, env, _out, zip: false);
+
+        Assert.Equal(new[]
+        {
+            CoreStrings.BuildTierUnprepared(CoreStrings.BuildDetailLevelFurthest, ShownPart,
+                CoreStrings.SkinReasonNoWeights),
+        }, r.Warnings);
+    }
+
+    [Fact]
+    public void A_lower_level_whose_skin_no_pass_reads_still_stops_the_build()
+    {
+        // three bones per vertex is a width the game's skinning pass does not read
+        var env = MakeEnv(tierWidth: 3);
+        var p = NewProject();
+        WriteCyclingDonor();
+
+        var ex = Assert.Throws<AuthoredRefusalException>(() => ReleasedBuild.Build(p, env, _out, zip: false));
+
+        Assert.Equal(CoreStrings.BuildCantBeReplaced(ShownPart, CoreStrings.SkinReasonUnreadableLayout), ex.Message);
     }
 
     [Fact]

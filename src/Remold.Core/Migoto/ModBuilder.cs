@@ -3299,6 +3299,9 @@ public static class ModBuilder
             // mesh's own skinning pass; each lower detail level gets the donor's skin data re-indexed onto
             // its own bone table (SkinnedCompile). The draw side is the rigid replacement's.
             var skinned = new List<SkinnedReplace>();
+            // draws of a replaced part's lower levels that keep their original mesh: the hide pass leaves
+            // them to the game as it leaves a claimed draw to its replacement
+            var keptOriginalDraws = new HashSet<string>(StringComparer.Ordinal);
             foreach (var (edit, model, part) in skinnedWork)
             {
                 int skinWarned = warnings.Count;
@@ -3421,10 +3424,28 @@ public static class ModBuilder
                 bool lowerLevelsAdjusted = false;
                 foreach (var (tName, tBid, tPid) in tiers.Skip(1))
                 {
+                    var tField = MeshFieldOf(tBid, tName, tPid);
+                    // A level storing no skin weights is one the game draws unposed: there is no skinning
+                    // pass to draw the donor at, so the level keeps its original mesh and nothing of this
+                    // replacement claims its draws.
+                    if (StreamDump.Route(tField, BuildMode.GpuSkinning) == StreamDump.ReplaceRoute.Rigid)
+                    {
+                        // a build carrying both routes has said so on the other one
+                        if (!combine)
+                        {
+                            int staticWarned = warnings.Count;
+                            PartLine(warnings, CoreStrings.BuildTierUnprepared(DetailLevel(tName),
+                                PartShown(skinLabel), CoreStrings.SkinReasonNoWeights));
+                            PartWarning(staticWarned);
+                        }
+                        diagnostics.Add($"'{edit.Mesh}' at {tName}: the level stores no skin weights and keeps "
+                            + "its original mesh");
+                        keptOriginalDraws.Add(SigOf(model, tBid, tName, tPid).Key);
+                        continue;
+                    }
                     var tierSig = SigOf(model, tBid, tName, tPid);
                     skinIbs.Add(tierSig.Key);
                     if (!claimed.Add(tierSig.Key)) continue;   // a key already claimed is the same mesh
-                    var tField = MeshFieldOf(tBid, tName, tPid);
                     // each level is skinned by its own pass, which reads the level's own skin stream
                     if (StreamDump.Route(tField, BuildMode.GpuSkinning) != StreamDump.ReplaceRoute.Skinned)
                         throw new AuthoredRefusalException(CoreStrings.BuildCantBeReplaced(Shown(edit),
@@ -3579,6 +3600,7 @@ public static class ModBuilder
                 {
                     var hideSig = SigOf(model, bid, name, pid);
                     string h = hideSig.Key;
+                    if (e.Verb == EditVerbs.Replace && keptOriginalDraws.Contains(h)) continue;
                     if (allCaptureHashes.Contains(h))
                     {
                         // One hash owns one override section, and a pipeline already claimed this one for
